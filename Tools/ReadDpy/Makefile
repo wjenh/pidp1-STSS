@@ -25,7 +25,7 @@ all: readdpy
 install: readdpy
 	cp readdpy $(PIDP1)/bin
 	strip $(PIDP1)/bin/readdpy
-	sudo ln -s $(PIDP1)/bin/readdpy /usr/local/bin/readdpy
+	sudo ln -sf $(PIDP1)/bin/readdpy /usr/local/bin/readdpy
 else
 all install:
 	@echo "The SDL3 development files were not found, readdpy can't be built."

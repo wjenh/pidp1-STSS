@@ -603,7 +603,7 @@ These shell variables shorten the commands.
 ```sh
 ZEUSSRC=~/zeus/Src
 ZD="/opt/pidp1-mods/STSS/zeusdisk -d /opt/pidp1-mods/bin/dsk1301"
-IMG=/opt/pidp1-mods/STSS/ibm1301m%d
+IMG=/opt/pidp1-mods/ibm1301m%d
 ```
 
 Assemble the program  giving `hello.rim`.

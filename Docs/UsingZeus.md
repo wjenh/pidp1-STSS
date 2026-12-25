@@ -33,25 +33,25 @@ TVEDIT, the display editor, is Tolliver's version from 1970, directly implemente
 
 ## Setting up
 
-Zeus needs these settings in `pidp1.config`"
+Zeus needs these settings in `pidp1.config`:
 
 | Setting | Value | What it does |
 |---|---|---|
 | all1D | on | Turns on the PDP-1D's memory protection and clock |
 | ibm1301modules | 2 | Gives the IBM 1301 disk two modules |
-| ibm1301file | /opt/pidp1-mods/STSS/ibm1301m%d | Names the disk's image files, `%d` the module |
+| ibm1301file | /opt/pidp1-mods/ibm1301m%d | Names the disk's image files, `%d` the module |
 | ibm1301format | off | Keeps the images from being formatted |
 | ibm1301sbs | 2 | Puts the disk's sbs break on channel 2 |
 | philcoread | on | Turns on the display consoles |
 | philcoport | 3420 | Sets the port the display consoles connect to |
-| ad1port | 1044 | Sets the port ad1 uses to boot Zeus |
+| ad1port | 1044 | Sets the port fastload uses to boot Zeus |
 
 Most of these are the default settings, use *pdp1central* to easily view and modify them.
 
 The sbs16 setting can be on or off, it is automatically managed.
 Zeus uses the drum file, `pdp23drum`, and writes over what it holds, save it first if you need to.
 
-`zeuskit.sh install` makes these settings and puts the disk images in /opt/pidp1-mods.
+`zeuskit.sh install` puts the disk images in /opt/pidp1-mods. It does not change `pidp1.config`.
 `README.md` in the directory that has `zeuskit.sh` describes the installation.
 
 ## Starting and stopping

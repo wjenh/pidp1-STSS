@@ -18,13 +18,13 @@ The system tape and the disk images are prebuilt so nothing needs to be assemble
 
 ## Checking it out
 
-git clone --depth 1https://github.com/wjenh/pidp1-STSS.git
+git clone --depth 1 https://github.com/wjenh/pidp1-STSS.git
 
 ## What is here
 
 | File | What it is |
 |---|---|
-| zeuskit.sh | The script that installs, boots. and uninstalls Zeus |
+| zeuskit.sh | The script that installs and boots Zeus |
 | zeus.config | The settings Zeus needs in pidp1.config |
 | prebuilt/zeussys.rim | The system rim tape which puts Zeus on the drum and starts it |
 | prebuilt/ibm1301m0.gz, ibm1301m1.gz | The two IBM 1301 disk modules, gzipped |
@@ -77,9 +77,9 @@ The install does these steps:
 
 1. It checks that the installation has what Zeus needs and builds zeusdisk and readdpy.
 2. It copies zeussys.rim and zeusdisk to /opt/pidp1-mods/STSS.
-3. It unpacks the disk images to /opt/pidp1-mods/STSS.
+3. It unpacks the disk images to /opt/pidp1-mods.
 If there is already a drum image or disk images in pidp1-mods, they are copied to .bak versions in STSS.
-4. If readdpy is not installed, Tools/Readdpy is added then readdpy built and installed.
+4. If readdpy is not installed and SDL3 is, Tools/Readdpy is added then readdpy built and installed.
 
 After the install the emulator runs Zeus.
 
@@ -151,6 +151,8 @@ Stop the emulator and run the uninstall from this directory.
 make uninstall
 ```
 
-/opt/pidp1-mods/STSS is deleted and /usr/local/bin/readdpy and /opt/pidp1-mods/bin/readdpy deleted.
+This deletes /opt/pidp1-mods/STSS, /opt/pidp1-mods/Tools/Readdpy, /opt/pidp1-mods/bin/readdpy,
+and /usr/local/bin/readdpy.\
+The Zeus disk images, /opt/pidp1-mods/ibm1301m0 and ibm1301m1, are left.
 
 **IMPORTANT!** If you want to keep the disk and drum backups, copy them out of STSS first.

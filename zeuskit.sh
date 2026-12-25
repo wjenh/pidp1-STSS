@@ -9,15 +9,15 @@
 #        zeuskit.sh boot
 #        zeuskit.sh readdpy [console] [readdpy options]
 # where:
-# install   - builds zeusdisk and copies it to /opt/pidp1-mods/STSS and
-#             into /opt/pidp1-mods/ibm1301m0.
+# install   - builds zeusdisk and copies it to /opt/pidp1-mods/STSS, and unpacks the
+#             disk images into /opt/pidp1-mods/ibm1301m0 and ibm1301m1.
 #             If /opt/pidp1-mods has a pdp23drum, it is copied to STSS as
-#             pdpe3drum.bak before it is overwritten.
+#             pdp23drum.bak before it is overwritten.
 #             If /opt/pidp1-mods has a ibm1301m0 or m1, it is copied to STSS as
-#             ibm1301m0.bak or ibm1301m1.back before it is overwritten.
+#             ibm1301m0.bak or ibm1301m1.bak before it is overwritten.
 #             It also installs the readdpy files into /opt/pidp1-mods/Tools/Readdpy
-#             and runs its 'make install'.
-#             zeussys.rim is alco copied to STSS, and is the rim to load to start the system.
+#             and runs its 'make install', if readdpy is not there and SDL3 is.
+#             zeussys.rim is also copied to STSS, and is the rim to load to start the system.
 # newdisks  - unpacks the prebuilt disk images again.
 #             This will lose anything already on the disk, but as for install, a copy is made first.
 # boot      - loads the zeussys.rim tape into the running emulator using fastload, which also starts it.
@@ -55,13 +55,16 @@ check_install() {
     command -v make > /dev/null || die "make is not installed"
 }
 
-# Builds zeusdisk in the kit's directory, installs readdpy in /opt/pidp1-mods/Tools
+have_sdl3() {
+    command -v pkg-config > /dev/null && pkg-config --exists sdl3
+}
+
+# Builds zeusdisk and readdpy in the kit's directory
 build() {
     echo "== building zeusdisk"
     make -s -C "$KIT/Src" zeusdisk
-    if command -v pkg-config > /dev/null && pkg-config --exists sdl3; then
-        echo "== installing and building readdpy"
-
+    if have_sdl3; then
+        echo "== building readdpy"
         make -s -C "$KIT/Tools/ReadDpy" PIDP1="$OPT" readdpy
     else
         echo "== readdpy not built: the SDL3 development files were not found"
@@ -92,6 +95,19 @@ make_disks() {
     echo "== new disk images installed in $OPT: accounts GUEST G100 and STAFF S965, and the text file 500 SAMPLE"
 }
 
+# Installs readdpy when it is not there already.
+# Zeus runs without it, so a failure here is reported and does not stop the install.
+install_readdpy() {
+    if [ -x "$OPT/bin/readdpy" ] || ! have_sdl3; then
+        return 0
+    fi
+    echo "== installing readdpy"
+    mkdir -p "$OPT/Tools/Readdpy"
+    cp -r "$KIT/Tools/ReadDpy/." "$OPT/Tools/Readdpy"
+    make -C "$OPT/Tools/Readdpy" PIDP1="$OPT" install ||
+        echo "== readdpy's install did not finish; Zeus is installed and runs without it"
+}
+
 install() {
     while [ $# -gt 0 ]; do
         case $1 in
@@ -110,11 +126,8 @@ install() {
     cp "$KIT/Src/zeusdisk" "$Z/"
     cp "$KIT/Src/passtape" "$Z/"
     cp "$KIT/Src/tv2pass" "$Z/"
-    if [ ! -x "$OPT/bin/readdpy" ]; then
-        cp -r "$KIT/Tools/ReadDpy" "$OPT/Tools/Readdpy/"
-        cd "$OPT/Tools/Readdpy" ; make install
-    fi
     make_disks
+    install_readdpy
     echo "== installed; start the emulator, then run zeuskit.sh boot or load zeussys.rim from here."
 }
 
@@ -127,7 +140,7 @@ newdisks() {
 boot() {
     [ -e "$Z/zeussys.rim" ] || die "run zeuskit.sh install first"
     pgrep -x pdp1 > /dev/null || die "the emulator is not running"
-    "$OPT/bin/fastload" "$Z/zeussys.rim"
+    "$OPT/bin/fastload" -y "$Z/zeussys.rim"
     echo "== Zeus is starting; telnet localhost 2030 for a teletype, zeuskit.sh readdpy for a display"
 }
 
@@ -148,5 +161,5 @@ install) install "$@" ;;
 newdisks) newdisks ;;
 boot) boot ;;
 readdpy) readdpy "$@" ;;
-*) sed -n '7,11p' "$0" | sed 's/^# //' >&2; exit 2 ;;
+*) sed -n '7,10p' "$0" | sed 's/^# //' >&2; exit 2 ;;
 esac

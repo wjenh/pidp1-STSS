@@ -8,7 +8,7 @@ It sends the console's keys from the host's keyboard and its light pen informati
 Twelve copies of readdpy can connect simultaneosly to STSS.
 
 READ itself, its IOTs and the protocol readdpy speaks are described in `UsingPhilcoREAD.md`.\
-READ must be enabled, `philcoread=on` in `pidp1.config`, before readdpy can connect.
+READ must be enabled, `philcoread=on` in `pidp1.config`, the default, before readdpy can connect.
 
 ## Building
 

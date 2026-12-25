@@ -17,13 +17,13 @@ READ shares devices 36 and 46 with the IBM 1301 disk's 131D data channel, as it 
 Stanford, so READ is part of the disk's IOT, `IOT_10`.
 `IOT_37` is an alias of `IOT_10` for the keyboards.
 
-Set `philcoread=on` in `pidp1.config` to turn READ on.\
-With `philcoread=off`, the default, the IOTs that READ adds to devices 36 and 46 do nothing,\
+READ is on by default. Set `philcoread=off` in `pidp1.config` to turn it off.\
+With `philcoread=off`, the IOTs that READ adds to devices 36 and 46 do nothing,\
 `rkb` leaves IO as 0 and no client can connect.
 
 | Setting | What it does | Default |
 |---|---|---|
-| philcoread | Turns READ on | off |
+| philcoread | Turns READ on | on |
 | philcoport | The TCP port the display clients connect to | 3420 |
 
 Both are read when the IOT loads and again at a reload and take effect at the next start.

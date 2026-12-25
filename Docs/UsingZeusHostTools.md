@@ -5,7 +5,7 @@ They install and boot Zeus, manage its disk, and transfer programs and text file
 
 | Tool | What it does |
 |---|---|
-| zeuskit.sh | Installs, boots, and uninstalls Zeus, and opens a display console |
+| zeuskit.sh | Installs and boots Zeus, and opens a display console |
 | zeusdisk | Makes the disk images and accounts, transfers files to and from the disk |
 | passtape | Assembles a PASS file on the host into a tape that zeusdisk can use |
 | tv2pass | Turns TVEDIT's source into a PASS source file |
@@ -18,7 +18,7 @@ The am1 and ad1 programs are also used, as installed in a standard pidp1-mods in
 ## The disk and the emulator
 
 The Zeus disk is two image files, `ibm1301m0` and `ibm1301m1`, the two modules of an IBM 1301.\
-`zeuskit.sh install` puts them in `/opt/pidp1-mods/STSS`.\
+`zeuskit.sh install` puts them in `/opt/pidp1-mods`.\
 Copy both to keep a backup, with the emulator stopped.
 
 **IMPORTANT!** Stop the emulator before `zeusdisk` changes a disk.\
@@ -32,15 +32,16 @@ Run it from the directory it is in.
 
 | Command | What it does | Emulator |
 |---|---|---|
-| zeuskit.sh install | Installs Zeus, and unpacks the disk images if not present | Stopped |
-| zeuskit.sh install -f | Installs Zeus and unpacks the disk images, replacing any ones there | Stopped |
+| zeuskit.sh install | Installs Zeus and unpacks the disk images, replacing any ones there | Stopped |
 | zeuskit.sh newdisks | Unpacks the disk images again | Stopped |
 | zeuskit.sh boot | Loads the system rim tape and starts it | Running |
 | zeuskit.sh readdpy console options | Opens the display console, 1 to 12, 1 when none is given. The options go to readdpy | Running |
-| zeuskit.sh uninstall | Puts back the settings and files that the first install saved | Stopped |
 
-`install -f` and `newdisks` lose every file and saved program on the disk.\
-`README.md` in the same directory describes the steps of the installation.
+`install` and `newdisks` lose every file and saved program on the disk.\
+`install` first copies the images there to `ibm1301m0.bak` and `ibm1301m1.bak` in `/opt/pidp1-mods/STSS`.
+
+`make uninstall` in the same directory removes Zeus.\
+`README.md` there describes the steps of the installation and what the uninstall deletes.
 
 You can also load Zeus directly from its rim tape and connect directly with readdpy or telnet.
 
@@ -59,7 +60,7 @@ These shell variables shorten the examples in this document:
 ```sh
 ZEUSSRC=~/zeus/Src
 ZD="/opt/pidp1-mods/STSS/zeusdisk -d /opt/pidp1-mods/bin/dsk1301"
-IMG=/opt/pidp1-mods/STSS/ibm1301m%d
+IMG=/opt/pidp1-mods/ibm1301m%d
 ```
 
 | Command | What it does |
@@ -136,7 +137,7 @@ The charge number `SYS`, which needs no account, owns the installed programs.
 `list` shows the label, the accounts, the files, the free segments, and the accounting entries.
 
 ```
-Zeus disk /opt/pidp1-mods/STSS/ibm1301m%d, made 23-Dec-2026 13:20:37
+Zeus disk /opt/pidp1-mods/ibm1301m%d, made 23-Dec-2026 13:20:37
 
 accounts, 2 of 32
   0 GUEST        G100   no world
@@ -204,8 +205,9 @@ The source text is `build/zeustv.txt`.
 - `dsk1301` makes, lists, and copies the records of an IBM 1301 disk image.
   `UsingIBM1301Disk.md` describes it and the disk's settings.
 - `am1` is the assembler, `UsingAM1.md`.
+- `fastload` loads a rim tape into the running emulator and starts it, `UsingAM1.md`.
+  `zeuskit.sh boot` runs `fastload -y /opt/pidp1-mods/STSS/zeussys.rim`.
 - `ad1` is the debugger, `UsingAD1.md`.
-  `zeuskit.sh boot` gives it the commands `load /opt/pidp1-mods/STSS/zeussys.rim`, `start` and `quit`.
 - Any telnet client is a teletype on port 2030.
 
   ```sh
@@ -233,7 +235,7 @@ To build all of Zeus and install it with new disks, stop the emulator and run:
 
 ```sh
 make -C $ZEUSSRC prebuilt
-bash $ZEUSSRC/../zeuskit.sh install -f
+bash $ZEUSSRC/../zeuskit.sh install
 ```
 
 To replace the system rim tape alone and keep the disk, run:
