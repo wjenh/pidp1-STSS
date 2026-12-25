@@ -1,0 +1,198 @@
+#ifndef ZEUSTAPE
+Zeus bootstrap
+#endif
+// The bootstrap of Zeus, in bank ZBBOOT (6).
+// It reads the in-core section's image from drum fields ZFCOR0-ZFCOR2 (27, 30 and 31) into banks 0,
+// 1 and ZBEXT (2).
+// It reads field ZFCON (37) into the console bank ZBCON (11) and field ZFCOR10 (36) into the
+// display service's bank ZBDSV (10).
+// It reads core 6's span of table C's code, from ZCHRO up (zeustabc.am1), from field ZFCOR6 (34).
+// It then starts the in-core section at zinit.
+// An installer writes core 6's span with zbsav, and the console and display service banks with
+// zbcsv.
+// Read in alone, this is the start tape for a drum that already holds Zeus.
+// A tape that carries the bootstrap with other parts defines ZEUSTAPE and includes this file, which
+// then gives neither its title nor its start.
+// Such a tape jumps to zboot itself.
+// Built with ZBOOTNOREAD, the bootstrap reads nothing.
+// It needs the Type 23 drum and extend mode's jump to bank 0.
+// 12-Dec-2026, Claude, created for the in-core section's skeleton.
+// 12-Dec-2026, Claude, bank 4 read from field 7.
+// 14-Dec-2026, Claude, memo 39's maps, in bank 6, banks 0-2 read from fields 27-31.
+// 14-Dec-2026, Claude, core 6's span of table C's code read from field 34, and zbsav.
+#include "zeus.ah"
+#include <RESTRICT/restrict.ah>
+#include <DRUM/type23drumdefs.ah>
+
+bank ZBBOOT
+100/
+
+// Entered by a jump with any machine state.
+// Breaks stay off.
+// The drum's end breaks are held, and zinit clears them before it turns breaks on.
+zboot,
+    lsm
+    cbs
+    lrm
+#ifndef ZBOOTNOREAD
+    lac [drmrd | (ZFCOR0<<0d12)]
+    dac zbf
+    lac [ZBEXEC<<0d12]
+    dac zbb
+    jsp zbrd
+    lac [drmrd | (ZFCOR1<<0d12)]
+    dac zbf
+    lac [ZBTAB<<0d12]
+    dac zbb
+    jsp zbrd
+    lac [drmrd | (ZFCOR2<<0d12)]
+    dac zbf
+    lac [ZBEXT<<0d12]
+    dac zbb
+    jsp zbrd
+    lac [drmrd | (ZFCON<<0d12)]
+    dac zbf
+    lac [ZBCON<<0d12]
+    dac zbb
+    jsp zbrd
+    lac [drmrd | (ZFCOR10<<0d12)]
+    dac zbf
+    lac [ZBDSV<<0d12]
+    dac zbb
+    jsp zbrd
+    lio [drmrd | (ZFCOR6<<0d12) | ZCHRO]
+    dia
+    lio [ZCHRN]                 // no write
+    dwc
+    lio [(ZBCHR<<0d12) | ZCHRO]
+    dcl
+    jsp zbwt
+#endif
+    eem
+    jmp i [ZINIT]
+
+// Reads an entire drum field into an entire bank and waits for the end.
+// The transfer starts at the drum's position plus 77, so the 250 us settle does not cost a
+// revolution.
+// Drum word k still meets core word k, since the core address wraps within the bank.
+// Called via jsp, with zbf the read bit and the field in bits 1-5, and zbb the bank in bits 2-5.
+// AC and IO are not preserved.
+    local zbrx, zba
+zbrd,
+    dap zbrx
+    dra
+    lai
+    add [77]
+    and [7777]
+    dac zba
+    ior zbf
+    lia
+    dia
+    cli                         // count 0, no write, the entire track, read only
+    dwc
+    lac zba
+    ior zbb
+    lia
+    dcl
+    jsp zbwt
+zbrx,
+    jmp .
+
+zba, 0
+    endloc
+
+// Writes core 6's span of table C's code, ZCHRO to ZCHRO+ZCHRN-1, to the same addresses of field
+// ZFCOR6, for the bootstrap to read back, and waits for the end.
+// It is for an installer, which shares this bank.
+// Called via jsp.
+// AC and IO are not preserved.
+    local zbsx
+zbsav,
+    dap zbsx
+    lio [ZCHRO]                 // the drum address, no read
+    dia
+    lio [drmwrt | (ZFCOR6<<0d12) | ZCHRN]
+    dwc
+    lio [(ZBCHR<<0d12) | ZCHRO]
+    dcl
+    jsp zbwt
+zbsx,
+    jmp .
+    endloc
+
+// Writes all of the console bank, ZBCON, to field ZFCON and all of the display service's bank,
+// ZBDSV, to field ZFCOR10, for the bootstrap to read back.
+// Then clears both, so that only the bootstrap's read can fill them.
+// It is for an installer, which shares this bank and calls it after its last write into the console
+// bank.
+// Called via jsp.
+// AC and IO are not preserved.
+    local zbcx
+zbcsv,
+    dap zbcx
+    lac [drmwrt | (ZFCON<<0d12)]
+    dac zbf
+    lac [ZBCON<<0d12]
+    dac zbb
+    jsp zbwc
+    lac [drmwrt | (ZFCOR10<<0d12)]
+    dac zbf
+    lac [ZBDSV<<0d12]
+    dac zbb
+    jsp zbwc
+zbcx,
+    jmp .
+    endloc
+
+// Writes all of bank zbb to drum field zbf, from drum address 0, waits for the end, then clears the
+// bank.
+// Called via jsp, with zbf the write bit and the field in bits 1-5, and zbb the bank in bits 2-5.
+// AC and IO are not preserved.
+    local zbc1, zbwx, zbcp
+zbwc,
+    dap zbwx
+    cli                         // the drum address 0, no read
+    dia
+    lio zbf                     // count 0, the entire track
+    dwc
+    lio zbb
+    dcl
+    jsp zbwt
+    lac zbb
+    dac zbcp
+zbc1,
+    dzm i zbcp
+    idx zbcp
+    sub zbb
+    sas [010000]                // skip when the bank is clear
+    jmp zbc1
+zbwx,
+    jmp .
+
+zbcp, 0
+    endloc
+
+// Waits for the drum's transfer to end.
+// Called via jsp.
+// AC and IO are not preserved.
+    local zbw, zbwx
+zbwt,
+    dap zbwx
+zbw,
+    cks
+    lai
+    and [cksdrm]
+    sza                         // skip when the drum is no longer busy
+    jmp zbw
+zbwx,
+    jmp .
+    endloc
+
+zbf, 0
+zbb, 0
+
+constants
+
+#ifndef ZEUSTAPE
+start zboot:ZBBOOT
+#endif

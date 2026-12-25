@@ -1,0 +1,276 @@
+// A disk request of several records.
+// This file has the pieces level 2 moves the request in (zmfst, zmnxt), for zeus1301.am1, and the
+// words a disk slot asks for in one request (zmslt), for zeusfile.am1.
+// It also has the slots that name core five (zm5sl, zm5dr), for crel in zeusext.am1.
+// It is in the console bank, which no drum transfer reaches while the system runs.
+// Included by zeuscore.am1 after that bank's tables.
+// A request is records of one track, ZUDRC the first and ZUDCT the words of all.
+// The 7631 can move an entire track by one order, DVTN, or find one record, DVSR.
+// An order given at a record's end misses the next record and is in time for the one after it.
+// A read of two records or more from record 1, or a write from record 1 that reaches the last
+// record, is one DVTN.
+// A read whose words run out ends with the record they ran out in, or the next.
+// A write by DVTN that stopped short would fill the next record with zeros, so it is never given.
+// Any other request is a DVSR for each record, the first and every second one, then those between.
+// A write whose words end within a record has the rest of that record filled with zeros, by either
+// order.
+// either order.
+
+// Returns the first piece of user zdkcu's request.
+// Its order's record character is in zdor, its first word's address in zdpa and its words in zdpn.
+// The address is in the user bank or, for a request marked ZFSC5, in core five.
+// zmnxt returns the next piece the same way.
+// Called via jsp i at level 2, extend mode on.
+// Exit, IO the order's operation code and AC not 0.
+// From zmnxt AC is 0 when the request has no piece left, and IO is then not preserved.
+    local zm0, zm0a, zm1, zm2, zm3, zm5, zm6, zm7, zm8, zm9, zmx, zmu, zmp, zmr, zmf, zml, zma, zmb
+    addlocal zmn, zmt, zmw
+zmfst,
+    dac zmx
+    lac i [zdkcu:ZBEXEC]
+    dac zmu
+    ZUP(udrc, zmu, zmp)
+    lac i zmp
+    dac zmr
+    dac zmf
+    dac zml
+    ZUP(udad, zmu, zmp)
+    lac i zmp
+    sma                         // skip for core five
+    jmp zm0
+    and [7777]
+    ior [ZBCF<<0d12]
+    jmp zm0a
+zm0,
+    ior [ZBUSER<<0d12]
+zm0a,
+    dac zma
+    dac zmb
+    ZUP(udct, zmu, zmp)
+    lac i zmp
+    dac zmt
+    dac zmn
+    dzm zmw
+
+// The last record, and the words left for it.
+zm1,
+    lac zmn
+    sub [ZDRWD+1]
+    spa                         // skip while more than a record's words are left
+    jmp zm2
+    add [1]
+    dac zmn
+    idx zml
+    jmp zm1
+zm2,
+    lac zml
+    sad zmf                     // skip when there are several
+    jmp zm5
+    lac zmf
+    sas [1]                     // skip from the track's first record
+    jmp zm5
+    ZUP(udop, zmu, zmp)
+    lac i zmp
+    sza i                       // skip for a write
+    jmp zm3
+    lac zml
+    sas [ZDRTK]                 // skip when it reaches the track's last record
+    jmp zm5
+
+// The entire track's order, the request's one piece.
+zm3,
+    law ZDRTK
+    dac zmr
+    idx zmw
+    dzm i [zdor:ZBEXEC]
+    lac zmt
+    dac i [zdpn:ZBEXEC]
+    lac zma
+    dac i [zdpa:ZBEXEC]
+    lio [S_DVTN]
+    law 1
+    jmp i zmx
+
+// Record zmr's, at zma.
+zm5,
+    lac zmr
+    dac i [zdor:ZBEXEC]
+    sas zml                     // skip for the last record
+    jmp zm6
+    lac zmn
+    jmp zm7
+zm6,
+    law ZDRWD
+zm7,
+    dac i [zdpn:ZBEXEC]
+    lac zma
+    dac i [zdpa:ZBEXEC]
+    lio [S_DVSR]
+    law 1
+    jmp i zmx
+
+zmnxt,
+    dac zmx
+    lac zmr
+    add [2]
+    dac zmr
+    lac zml
+    sub zmr
+    sma                         // skip past the last record
+    jmp zm8
+
+// The records between, once.
+    lac zmw
+    sza                         // skip when they are still to do
+    jmp zm9
+    idx zmw
+    lac zmf
+    add [1]
+    dac zmr
+    lac zml
+    sub zmr
+    spa                         // skip when there is one
+    jmp zm9
+    lac zmb
+    add [ZDRWD]
+    dac zma
+    jmp zm5
+zm8,
+    lac zma
+    add [2*ZDRWD]
+    dac zma
+    jmp zm5
+zm9,
+    cla
+    jmp i zmx
+
+zmx, 0
+zmu, 0                          // the user
+zmp, 0
+zmr, 0                          // the piece's record
+zmf, 0                          // the request's first record and its last
+zml, 0
+zma, 0                          // the piece's address, and the request's
+zmb, 0
+zmn, 0                          // the last record's words, and the request's
+zmt, 0
+zmw, 0                          // 1 once the records between are begun, or for an entire track
+    endloc
+
+// Returns the words slot zfgs asks for in one request, from record IO, 1-5, of a track.
+// They are the words of all its records left, or of those to the track's end.
+// Called via jsp i at level 16 or 17, extend mode on.
+// Exit, AC the words.
+// IO is preserved.
+    local zms1, zms2, zmsx, zmsp, zmsc, zmsk, zmsw
+zmslt,
+    dac zmsx
+    dio zmsk
+    lac i [zfgs:ZBCHR]
+    dac zmsp
+    lac i zmsp
+    and [ZFSCN]
+    dac zmsc
+    dzm zmsw
+zms1,
+    lac zmsw
+    add [ZDRWD]
+    dac zmsw
+    idx zmsk
+    sad [ZDRTK+1]               // skip while the track has more
+    jmp zms2
+    lac zmsc
+    sub [ZFSC1]
+    dac zmsc
+    sza                         // skip when the slot has no more
+    jmp zms1
+zms2,
+    lac zmsw
+    jmp i zmsx
+
+zmsx, 0
+zmsp, 0
+zmsc, 0                         // the slot's records left, in ZFSCN's place
+zmsk, 0                         // the record
+zmsw, 0
+    endloc
+
+// Core five and disk's slots (M39 p104-105).
+// zm5sl tells whether a disk slot of user IO's names core five.
+// zm5dr empties each slot that does, since the user's place in core five's group is gone.
+// It also drops the user's request when the request names core five, as zdcan in bank 0 drops it.
+// Nothing is typed, since memo 39 has no reason for it.
+// That is a reconstruction.
+// The request can be seeking but never transferring.
+// A transfer runs only while its program is in the user bank, and the caller's is there.
+// Called via jsp i at level 16, extend mode on.
+// Exit from zm5sl, AC not 0 when a slot names core five.
+// AC and IO are not preserved.
+    local zm51, zm52, zm53, zm54, zm5x, zm5u, zm5d, zm5f, zm5p, zm5q, zm5n
+zm5sl,
+    dac zm5x
+    dzm zm5d
+    jmp zm51
+zm5dr,
+    dac zm5x
+    law 1
+    dac zm5d
+zm51,
+    dio zm5u
+    dzm zm5f
+    lac zm5u
+    add [ZFSL]
+    dac zm5p
+    law i 3
+    dac zm5n
+zm52,
+    lac i zm5p
+    sza i                       // skip when the slot is busy
+    jmp zm53
+    lac zm5p
+    add [ZFSR-ZFSL]
+    dac zm5q
+    lac i zm5q
+    sma                         // skip when it names core five
+    jmp zm53
+    idx zm5f
+    lac zm5d
+    sza                         // skip unless it is to be emptied
+    dzm i zm5p
+zm53,
+    lac zm5p
+    add [ZNUSER]
+    dac zm5p
+    isp zm5n
+    jmp zm52
+    lac zm5d
+    sza i                       // skip to drop the request
+    jmp zm54
+    ZUP(udst, zm5u, zm5p)
+    lac i zm5p
+    sza i                       // skip when the user has a request
+    jmp zm54
+    ZUP(udad, zm5u, zm5p)
+    lac i zm5p
+    sma                         // skip when it names core five
+    jmp zm54
+    ZUP(udcn, zm5u, zm5p)
+    law 1
+    dac i zm5p
+    dac i [zdkcf:ZBEXEC]
+    isb (ZCHDSK<<6)
+zm54,
+    lac zm5f
+    jmp i zm5x
+
+zm5x, 0
+zm5u, 0                         // the user
+zm5d, 0                         // 1 to empty the slots
+zm5f, 0                         // the slots that name core five
+zm5p, 0
+zm5q, 0
+zm5n, 0                         // slots left to look at, as a negative count
+    endloc
+
+constants
+assert . <= 010000, "the request's pieces run past the console bank"

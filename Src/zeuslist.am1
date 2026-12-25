@@ -1,0 +1,452 @@
+Zeus list
+// LIST, the program of Zeus that types a text file on a teletype (memo 39, Appendix V).
+// It is an ordinary user program on memo 39's calls, kept on the disk as file 340 list, which the
+// command LIST loads and starts at 0.
+// The user opens the text as internal file 1 first, and it stays open.
+// LIST asks "Begin at page      ?", which is answered with a page's number and a semicolon or a
+// return.
+// It asks again for a page the text does not have.
+// Then it asks "Full pages?  Type N if not".
+// With N each page is typed at its actual length, with GAP blank lines between pages.
+// Any other answer, or a return alone, gives sheets of 11 inches at six lines to the inch.
+// A sheet is SHEET lines, the first and last MARG of them blank, and each page of the text begins a
+// new sheet.
+// A line past WIDE columns goes on to the next line, and both are counted.
+// A tab goes to the next eighth column, in spaces.
+// A call in the text is passed over.
+// If it were typed, it would begin a line to the Interpreter, which would carry out the rest of the
+// text's line as a command.
+// It needs zeusulib.am1 and zeustext.am1.
+// 23-Dec-2026, Claude, created.
+// 24-Dec-2026, Claude, the comments cleaned for release.
+#include "zeus.ah"
+
+#define WIDE 0d72               // a Model 33's columns
+#define SHEET 0d66              // a sheet's lines
+#define MARG 3                  // the blank lines at its top, and at its foot
+#define GAP 6                   // the blank lines between pages that are not full
+#define ANSC 0d72               // the codes asked of an answer (zurdb), three to a word
+#define KN 037                  // n, in either case
+#define WTN 024                 // the characters in wtb, which print as a name
+#define WT2 5                   // the first of them, whose names have two letters
+
+0/
+    jmp go                      // started at 0
+
+0100/
+
+#include "zeustext.am1"
+
+go,
+    jsp zuini
+    law 1
+    dac zuif
+    jsp ztopn
+    sza i                       // skip unless a text
+    jmp ask1
+    sad [1]                     // skip when a file is open
+    jmp no1
+    law mntx
+    lio [027]
+    jmp quit
+no1,
+    law mnop
+    lio [025]
+
+// Types the message at AC, IO codes of it, and stops.
+// When LIST is started again there, it stops again.
+quit,
+    jda zutyb
+qu1,
+    ZCTHOR
+    jmp qu1
+
+// The two questions.
+ask1,
+    law mbeg
+    lio [030]
+    jda zutyb
+    jsp pgn
+    jsp ztpag
+    sza i                       // skip unless the page is there
+    jmp ask2
+    law mnsp
+    lio [020]
+    jda zutyb
+    jmp ask1
+ask2,
+    law mful
+    lio [042]
+    jda zutyb
+    law 1
+    dac ful
+    jsp ans
+    jsp anc
+    sad [KN]                    // skip unless N
+    dzm ful
+
+// The answers took ztcod's words, so the page is found again.
+    lio pgv
+    jsp ztpag
+    sza                         // skip when there
+    jmp bad
+    jsp nl
+    dzm lin
+    lac ful
+    sza                         // skip unless full pages
+    jsp top
+
+// Types the text, a character at a time.
+ml,
+    jsp ztgch
+    dac ch
+    sad [ZPCR]                  // skip unless a line's end
+    jmp mcr
+    sad [ZTMRK]                 // skip unless a page's end
+    jmp mpg
+    sad [ZTEND]                 // skip unless the text's end
+    jmp mnd
+    sad [ZTBAD]                 // skip unless unreadable
+    jmp bad
+    sad [ZPCALL]                // skip unless a call
+    jmp ml
+    sad [ZPTAB]                 // skip unless a tab
+    jmp mtb
+    lio ch
+    jsp put
+    jmp ml
+mtb,
+    lio [0]
+    jsp put
+    lac col
+    and [7]
+    sza                         // skip at an eighth column
+    jmp mtb
+    jmp ml
+
+// A line's end.
+// A blank line, whose column is still 0, may be the first on its sheet, so chk is called for it
+// here as put calls it for the other lines.
+mcr,
+    lac col
+    sza i                       // skip unless a blank line
+    jsp chk
+    jsp nl
+    jmp ml
+
+mpg,
+    lac ful
+    sza i                       // skip for full pages
+    jmp mp1
+    jsp fin
+    jsp top
+    jmp ml
+mp1,
+    law i GAP
+    dac cnt
+mp2,
+    jsp nl
+    isp cnt
+    jmp mp2
+    jmp ml
+
+mnd,
+    lac ful
+    sza                         // skip unless full pages
+    jsp fin
+    jmp qu1
+
+bad,
+    law mbad
+    lio [027]
+    jmp quit
+
+ful, 0                          // 1 for full pages
+ch, 0                           // the character
+cnt, 0
+lin, 0                          // the lines typed on the sheet
+col, 0                          // the columns typed on the line
+
+// Types the character in IO, on the next line when the line has no room for it.
+// Called via jsp.
+// AC and IO are not preserved.
+    local pu1, pux, puc, puw
+put,
+    dap pux
+    dio puc
+    jsp wid
+    dac puw
+    add col
+    sub [WIDE+1]
+    spa                         // skip when it does not fit
+    jmp pu1
+    jsp nl
+pu1,
+    lac col
+    sza i                       // skip unless the line's first
+    jsp chk
+    lio puc
+    jsp tch
+    lac col
+    add puw
+    dac col
+pux,
+    jmp .
+
+puc, 0                          // the character
+puw, 0                          // its columns
+    endloc
+
+// Finds the columns the character in IO prints.
+// They are 1, or 3 or 4 for a character that has no ASCII, printed as @ and its name
+// (zeuschars.am1, zpnm).
+// The few codes that print nothing are counted as 1.
+// Called via jsp.
+// AC is the columns, IO is preserved.
+    local wi1, wi2, wi3, wix, wic, wip, win
+wid,
+    dap wix
+    dio wic
+    lac [wtb]
+    dac wip
+    law i WTN
+    dac win
+wi1,
+    lac i wip
+    sad wic                     // skip unless this one
+    jmp wi2
+    idx wip
+    isp win
+    jmp wi1
+    law 1
+    jmp wix
+wi2,
+    lac wip
+    sub [wtb+WT2]
+    spa                         // skip past the names of two letters
+    jmp wi3
+    law 4
+    jmp wix
+wi3,
+    law 3
+wix,
+    jmp .
+
+wic, 0
+wip, 0
+win, 0
+    endloc
+
+// The characters with a name and no ASCII.
+// First are pi, the left and the right quote, union and or, whose names have two letters, then
+// those of three.
+wtb,
+    0113; 0117; 0121; 0164; 0163
+    0112; 0110; 0111; 0114; 0116; 0165; 0162; 0157
+    0103; 0161; 0166; 0160; 0105; 0102; 0155
+
+// Types the character in IO, with a case code first when type has the other case (zutcs).
+// Called via jsp.
+// AC and IO are not preserved.
+    local tc1, tcx, tcc
+tch,
+    dap tcx
+    dio tcc
+    lac tcc
+    and [ZCUPR]
+    sza                         // skip in the lower case
+    law 1
+    sad zutcs                   // skip when the case changes
+    jmp tc1
+    dac zutcs
+    lio [ZPLWS]
+    sza                         // skip in the lower case
+    lio [ZPUPS]
+    ZCTYPE
+tc1,
+    lac tcc
+    and [077]
+    lia
+    ZCTYPE
+tcx,
+    jmp .
+
+tcc, 0
+    endloc
+
+// Ends the line.
+// Called via jsp.
+// AC and IO are not preserved.
+    local nlx
+nl,
+    dap nlx
+    lio [ZPCR]
+    jsp tch
+    dzm col
+    idx lin
+nlx,
+    jmp .
+    endloc
+
+// Begins a new sheet, for full pages, when the text's lines have filled this one.
+// Called via jsp before a line is begun.
+// AC and IO are not preserved.
+    local ckx
+chk,
+    dap ckx
+    lac ful
+    sza i                       // skip for full pages
+    jmp ckx
+    lac lin
+    sas [SHEET-MARG]            // skip when full
+    jmp ckx
+    jsp fin
+    jsp top
+ckx,
+    jmp .
+    endloc
+
+// Types the blank lines to the sheet's foot.
+// Called via jsp.
+// AC and IO are not preserved.
+    local fi1, fix
+fin,
+    dap fix
+fi1,
+    lac lin
+    sad [SHEET]                 // skip above the foot
+    jmp fix
+    jsp nl
+    jmp fi1
+fix,
+    jmp .
+    endloc
+
+// Types the blank lines at a sheet's top.
+// Called via jsp.
+// AC and IO are not preserved.
+    local to1, tox
+top,
+    dap tox
+    dzm lin
+to1,
+    jsp nl
+    lac lin
+    sas [MARG]                  // skip after the last
+    jmp to1
+tox,
+    jmp .
+    endloc
+
+// Reads an answer, for anc to take from its start.
+// Called via jsp.
+// AC and IO are not preserved.
+    local anx
+ans,
+    dap anx
+    law abuf
+    lio [ANSC]
+    jda zurdb
+    law abuf
+    dac ztp
+    dzm ztk
+anx,
+    jmp .
+    endloc
+
+// Takes the answer's next code, passing over the spaces and the case codes.
+// Called via jsp.
+// AC is the code, IO is preserved.
+    local an1, acx
+anc,
+    dap acx
+an1,
+    jsp ztcod
+    sza i                       // skip unless a space
+    jmp an1
+    sad [ZPUPS]                 // skip unless a case code
+    jmp an1
+    sad [ZPLWS]                 // skip unless a case code
+    jmp an1
+acx,
+    jmp .
+    endloc
+
+// Reads an answer that is a page's number, kept in pgv.
+// Called via jsp.
+// IO is the number, 0 for an answer that is none.
+// AC is not preserved.
+    local pg1, pg2, pg9, pgx, pgd
+pgn,
+    dap pgx
+    dzm pgv
+    jsp ans
+pg1,
+    jsp anc
+    sad [ZPCR]                  // skip unless the answer's end
+    jmp pg9
+    sad [ZPSEM]                 // skip unless the answer's end
+    jmp pg9
+    sub [010]
+    spa                         // skip from 0
+    jmp pg2
+    dac pgd
+    sub [012]
+    sma                         // skip through 9
+    jmp pg2
+    lac pgv
+    ral 2s
+    add pgv
+    ral 1s
+    add pgd                     // times 10, plus the digit
+    dac pgv
+
+// A number past the most pages a text may have is taken as 0, so more digits cannot overflow it.
+    sub [ZTDMXP+1]
+    spa                         // skip past the most
+    jmp pg1
+pg2,
+    dzm pgv
+pg9,
+    lio pgv
+pgx,
+    jmp .
+
+pgd, 0                          // the digit
+    endloc
+
+pgv, 0                          // the page to begin at
+
+// The messages.
+// They are streams from the lower case, three codes a word.
+mbeg,                           // "Begin at page      ? ", 30 codes
+    0702372; 0263032; 0370022; 0450041; 0223026; 0000000; 0000000; 0706700
+mful,                           // a return, "Full pages?  Type N if not ", 42 codes
+    0737027; 0724635; 0350041; 0223026; 0447067; 0000045; 0725241; 0260070
+    0370072; 0322700; 0374045; 0007777
+mnsp,                           // a return, "No such page", a return, 20 codes
+    0737037; 0724000; 0444624; 0310041; 0223026; 0737777
+mnop,                           // "File 1 is not open", a return, 25 codes
+    0702772; 0323526; 0001100; 0324400; 0374045; 0004041; 0263773
+mntx,                           // "File 1 is not a text", a return, 27 codes
+    0702772; 0323526; 0001100; 0324400; 0374045; 0002200; 0452651; 0457377
+mbad,                           // a return, "Text cannot be read", a return, 27 codes
+    0737045; 0722651; 0450024; 0223737; 0404500; 0232600; 0432622; 0257377
+
+// The library without zuopn and zuend, and with a line ended by a semicolon as well.
+#define ZULEAN
+#define ZUSEMI
+#include "zeusulib.am1"
+
+    constants
+
+// The text's record, and the word after it, which stops the reader.
+// Then an answer's stream, and the fillers that end the longest one.
+ztbuf,
+    table ZDRWD
+    ZTGRD
+abuf,
+    table ANSC/3
+    0777777
+
+start go

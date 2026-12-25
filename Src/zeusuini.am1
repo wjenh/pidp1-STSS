@@ -1,0 +1,34 @@
+// The start of a utility on memo 39's calls, zuini and its delimiter table, zudtb.
+// zeusulib.am1 includes this file.
+// A utility may include it itself where it has room for them, as PASS does, and then defines
+// ZUINIDONE before it includes zeusulib.am1 for its opening.
+// 23-Dec-2026, Claude, created, from zeusulib.am1.
+// 23-Dec-2026, Claude, the semicolon ends a line too under ZUSEMI (zeusulib.am1).
+// 24-Dec-2026, Claude, the comments cleaned for release.
+
+// Starts a utility.
+// It clears the case words, as START with an address clears the program's read and type cases.
+// It sets the delimiter table to the return alone, so read wakes at a line's end.
+// Called via jsp.
+// AC and IO are not preserved.
+    local zuix
+zuini,
+    dap zuix
+    law ZPLWS
+    dac zurcs
+    dzm zutcs
+    lio [zudtb]
+    ZCSNDT
+zuix,
+    jmp .
+    endloc
+
+// The delimiter table zuini sets (M39 p54-56).
+// It holds the return, 73, in both case groups, bit 73 of a group in its word 3 (zeus.ah, ZDLWD).
+// Under ZUSEMI it holds the semicolon as well, 56 of the lower case, in word 2.
+zudtb,
+#ifdef ZUSEMI
+    0; 0; 0000200; 0010000; 0; 0; 0; 0010000
+#else
+    0; 0; 0; 0010000; 0; 0; 0; 0010000
+#endif

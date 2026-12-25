@@ -1,0 +1,235 @@
+BEGIN
+< READDEMO, a demonstration for a READ display console.
+< It draws the character set, vectors in every direction, the
+< three brightnesses and the seven sizes, and waits for a key.
+< To run it, LOAD 706 READDEMO and then START 0.
+< To change it, edit this text, assemble it with PASS, and LOAD
+< and START the binary that PASS makes.
+<
+< Numbers are octal. A comma ends a statement, as a new line
+< does. Two terms with a space between them are added.
+< A number in brackets is a literal. Its word goes at the top,
+< which SETTOP sets, and its address is used.
+
+SETTOP 777
+ORG 0
+
+< A display console shows its page printer or its free buffer,
+< and one of these two calls skips. At a teletype neither does.
+GO: SKPP
+JMP .+2
+JMP SHOW
+SKFR
+JMP TELL
+
+< BKTR moves the picture to the console buffer, at 30000, and
+< puts the console in free mode. Zeus then draws the buffer
+< about thirty times a second, with no work by this program.
+SHOW: LIO [COPY]
+BKTR
+
+< SIM and SWM choose the words of the buffer that are drawn, the
+< first and how many. The last program may have chosen others.
+CLA
+LIO [30000]
+SIM
+LIO [PEND-PICT]
+SWM
+
+< Any key ends it. PAGE gives the page printer back.
+READ
+PAGE
+THOR
+
+< The words for BKTR: from, to and how many. In a full address
+< the program begins at 40000.
+COPY: 40000 PICT
+30000
+PEND-PICT
+
+< At a teletype, a message. Each word holds three characters,
+< and TYPE takes one, in the low six bits of IO. RCL 77 turns AC
+< and IO left six places, so the next character comes to AC.
+TELL: LAW MSG
+DAC PTR
+NEXT: LAC I PTR
+DAC WORD
+LAW I 3
+DAC COUNT
+CHAR: CLA
+LIO WORD
+RCL 77
+DIO WORD
+LIA
+TYPE
+ISP COUNT
+JMP CHAR
+IDX PTR
+SAS [MEND]
+JMP NEXT
+THOR
+
+PTR: 0
+WORD: 0
+COUNT: 0
+
+< This program needs a display console.
+MSG: 704572, 313244, 004143, 403043, 223600, 372626
+254400, 220025, 324441, 352252, 002440, 374440
+352675, 737777
+MEND: 0
+< The words of a picture.
+<
+< A control word sets the size, the mode and the brightness.
+< TEXT+4*SIZE+3 is characters, size 4, brightness 3, and VEC+3
+< is vectors, brightness 3. A size runs from 1 to 7 and a
+< brightness from 1 to 3. One left out does not change.
+TEXT = 744210
+VEC = 744214
+SIZE = 20
+
+< In vector mode LINE draws, DOT draws only the point at the end
+< and MOVE draws nothing. 20*X goes 20 to the right and NX 20*X
+< to the left, 20*Y up and NY 20*Y down, 177 at most.
+LINE = 0
+DOT = 200000
+MOVE = 400000
+X = 400
+Y = 1
+NX = 100000
+NY = 200
+
+< AT puts the beam at a place, in steps of 20. 0 is the center.
+< Right and up run to 37, left and down from 77 to 40.
+AT = 600402
+AX = 1000
+AY = 4
+
+PICT:
+< The characters. Each word holds three codes. 72 is lower case,
+< 70 upper case, 73 a new line, 77 nothing and 00 a space. Every
+< row gives the first code, the eight characters in upper case
+< and the same eight in lower case. 70 to 74 and 77 draw
+< nothing, so their places are spaces.
+VEC+3
+AT 40*AX 34*AY
+TEXT+4*SIZE+3
+
+< The heading, the last digit of the code
+770000, 720000, 000000
+100011, 001200, 130014, 001500, 160017
+720000
+100011, 001200, 130014, 001500, 160017
+< 00
+730000, 101070, 000000
+000001, 000200, 030004, 000500, 060007
+720000
+000001, 000200, 030004, 000500, 060007
+< 10
+730000, 111070, 000000
+100011, 001200, 130014, 001500, 160017
+720000
+100011, 001200, 130014, 001500, 160017
+< 20
+730000, 121070, 000000
+200021, 002200, 230024, 002500, 260027
+720000
+200021, 002200, 230024, 002500, 260027
+< 30
+730000, 131070, 000000
+300031, 003200, 330034, 003500, 360037
+720000
+300031, 003200, 330034, 003500, 360037
+< 40
+730000, 141070, 000000
+400041, 004200, 430044, 004500, 460047
+720000
+400041, 004200, 430044, 004500, 460047
+< 50
+730000, 151070, 000000
+500051, 005200, 530054, 005500, 560057
+720000
+500051, 005200, 530054, 005500, 560057
+< 60
+730000, 161070, 000000
+600061, 006200, 630064, 006500, 660067
+720000
+600061, 006200, 630064, 006500, 660067
+< 70
+730000, 171070, 000000
+000000, 000000, 000000, 007500, 760000
+720000
+000000, 000000, 000000, 007500, 760000
+< The border, eight vectors to a side, from the lower left
+VEC+3
+AT 40*AX 40*AY
+LINE 177*X, LINE 177*X, LINE 177*X, LINE 177*X
+LINE 177*X, LINE 177*X, LINE 177*X, LINE 177*X
+LINE 177*Y, LINE 177*Y, LINE 177*Y, LINE 177*Y
+LINE 177*Y, LINE 177*Y, LINE 177*Y, LINE 177*Y
+LINE NX 177*X, LINE NX 177*X, LINE NX 177*X, LINE NX 177*X
+LINE NX 177*X, LINE NX 177*X, LINE NX 177*X, LINE NX 177*X
+LINE NY 177*Y, LINE NY 177*Y, LINE NY 177*Y, LINE NY 177*Y
+LINE NY 177*Y, LINE NY 177*Y, LINE NY 177*Y, LINE NY 177*Y
+
+< The star, sixteen lines out from its center, each with a move
+< back
+AT 54*AX 54*AY
+LINE 170*X, MOVE NX 170*X
+LINE 157*X 56*Y, MOVE NX 157*X NY 56*Y
+LINE 125*X 125*Y, MOVE NX 125*X NY 125*Y
+LINE 56*X 157*Y, MOVE NX 56*X NY 157*Y
+LINE 170*Y, MOVE NY 170*Y
+LINE NX 56*X 157*Y, MOVE 56*X NY 157*Y
+LINE NX 125*X 125*Y, MOVE 125*X NY 125*Y
+LINE NX 157*X 56*Y, MOVE 157*X NY 56*Y
+LINE NX 170*X, MOVE 170*X
+LINE NX 157*X NY 56*Y, MOVE 157*X 56*Y
+LINE NX 125*X NY 125*Y, MOVE 125*X 125*Y
+LINE NX 56*X NY 157*Y, MOVE 56*X 157*Y
+LINE NY 170*Y, MOVE 170*Y
+LINE 56*X NY 157*Y, MOVE NX 56*X 157*Y
+LINE 125*X NY 125*Y, MOVE NX 125*X 125*Y
+LINE 157*X NY 56*Y, MOVE NX 157*X 56*Y
+
+< The circle, 40 points around the star
+AT 66*AX 54*AY
+DOT NX 3*X 37*Y, DOT NX 11*X 36*Y
+DOT NX 17*X 34*Y, DOT NX 24*X 30*Y
+DOT NX 30*X 24*Y, DOT NX 34*X 17*Y
+DOT NX 36*X 11*Y, DOT NX 37*X 3*Y
+DOT NX 37*X NY 3*Y, DOT NX 36*X NY 11*Y
+DOT NX 34*X NY 17*Y, DOT NX 30*X NY 24*Y
+DOT NX 24*X NY 30*Y, DOT NX 17*X NY 34*Y
+DOT NX 11*X NY 36*Y, DOT NX 3*X NY 37*Y
+DOT 3*X NY 37*Y, DOT 11*X NY 36*Y
+DOT 17*X NY 34*Y, DOT 24*X NY 30*Y
+DOT 30*X NY 24*Y, DOT 34*X NY 17*Y
+DOT 36*X NY 11*Y, DOT 37*X NY 3*Y
+DOT 37*X 3*Y, DOT 36*X 11*Y
+DOT 34*X 17*Y, DOT 30*X 24*Y
+DOT 24*X 30*Y, DOT 17*X 34*Y
+DOT 11*X 36*Y, DOT 3*X 37*Y
+
+< The brightnesses, 3 at the top
+VEC+3, AT 72*AX 65*AY
+LINE 177*X, LINE 177*X, LINE 177*X, LINE 177*X
+VEC+2, AT 72*AX 62*AY
+LINE 177*X, LINE 177*X, LINE 177*X, LINE 177*X
+VEC+1, AT 72*AX 57*AY
+LINE 177*X, LINE 177*X, LINE 177*X, LINE 177*X
+
+< The sizes, the letter A in each, with a space after it
+VEC+3, AT 72*AX 46*AY
+TEXT+1*SIZE, 702200
+TEXT+2*SIZE, 220077
+TEXT+3*SIZE, 220077
+TEXT+4*SIZE, 220077
+TEXT+5*SIZE, 220077
+TEXT+6*SIZE, 220077
+TEXT+7*SIZE, 220077
+
+< The picture ends here. A buffer holds 513 words, and SWM shows
+< 512 of them at most.
+PEND: 0
+END

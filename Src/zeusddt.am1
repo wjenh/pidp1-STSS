@@ -1,0 +1,2550 @@
+Zeus teletype DDT
+// The teletype DDT of Zeus.
+// It is RAID, THOR's display DDT of memo 37, on the teletype.
+// It is an ordinary user program on memo 39's calls, kept on the disk as file 383 xraid, its block
+// DST to at most 7717.
+// RAID5 loads it over the program the user loaded first and starts it at DST.
+// It debugs that program in place, as RAID does.
+// Entering at DST saves the registers, as a break does, and the PS starts at 0.
+// Its delimiter table is memo 39's standard table 1, set by ssdt at each entry.
+//
+// The open location is the program counter, as in RAID.
+// The PS is the overflow bit, the extend bit and the open location's address.
+// A command is an expression, then a command character.
+// $ stands for RAID's black button, and a letter is a command only after it.
+// A decimal replicator between the $ and the letter repeats the command, as in $5S.
+// The expression is octal numbers, names, . for the open location, and nS for the low n bits.
+// They are joined by + and -, and by spaces as +, PASS's implied plus.
+// RAID's syntax is a subset of PASS's (M37 p6).
+// A name is looked for in the program's symbols, loaded by $T, then as I, the indirect bit, then in
+// memo 39's table through rstv.
+//   e/ e:      opens location e, or with no e the one the open word's address part names
+//   return     deposits e in the open location, and opens the next
+//   > <        deposits e, and opens the next location or the one before
+//   tab        deposits e, and types the location again
+//   [          types the open word's address part as an octal constant
+//   $+ $-      adds e to the open word, or subtracts it
+//   $D         types the open word in decimal
+//   $C         types the open word's three codes as characters
+//   e$A e$I e$F    sets the AC, IO or the flags to e, or with no e types them
+//   e$B        sets the break at e, or with no e at the open location, and DST$B removes it
+//   e$G        goes at the PS, after setting it to e.
+//              The break, a jda to bkw, is planted while the program runs.
+//              The open location is stepped first when it is the break.
+//   e$S        steps the instruction at the PS, after setting it to e, as the program would
+//              run it, refusing RAID's criminals
+//   e$X        executes e, or the open word, in place, so a jsp's routine runs to its end
+//   e$W e$N    searches from the lower limit for the next word equal to e under the mask, or
+//              not equal, and with no e continues the search
+//   e$E        opens e, setting the PS to it, and searches likewise for the next instruction
+//              whose effective address is e
+//   e$M e$L e$U    sets the mask, the lower limit or the upper limit, or with no e sets it to
+//              777777, 0 or DST
+//   e$Z        fills the locations from the lower limit, below the upper, with e
+//   e$P        opens e, or with no e the open location, and protects it, sixteen at most
+//   e$K        opens e and protects it no longer, or with no e protects no location
+//   e$Q        steps from the PS, after setting it to e, typing nothing, until the next
+//              instruction is a protected location's, then types the last four stepped
+//   e$R        steps likewise until a step changes a protected location, and types that
+//              instruction and the location
+//   $T         loads the symbols PASS wrote to internal file 3
+// A character typed stops $Q and $R.
+// RAID6 has no $P, $K, $Q or $R.
+// An opened location is typed as its address, /, the word in octal and, for an instruction, the
+// word symbolically, through rvts with memo 39's names, a call as IOT and its number.
+// A step or a break types the AC, IO and PS, then opens the PS.
+// Anything that cannot be done types ?, drops the expression typed, and changes nothing.
+//
+// Core is laid out as RAID's, as RAID5 loads it (M37 p12-13, M39 PDF p44-45).
+// The program and its symbols are in 0-4777, left intact.
+// RAID's entry and parameter words are at DST, 5000.
+// The code, its tables and the region of the parts follow, below RAID's 7520.
+// From 7520 to the end is also the program's, except that $T reads the symbols file's records there.
+// The symbols are three words each, their two name words and their value, from sbot up to DST.
+// They are loaded in the order opposite to the file's, so the globals come first.
+// The program's end is taken as just past the highest symbol's value below DST, because LOAD gives
+// no program break and the core past the block holds whatever was there.
+// When the symbols do not fit between that end and DST, the first blocks PASS completed are left
+// out, each as a unit, then if need be the first globals.
+//
+// The code of the commands not wanted at every step is in parts.
+// A part is kept in the DDT's file and read into the region when one of its commands is given and
+// the region holds another part.
+// Each part is assembled in its bank, from 1 on, at the region's address, with its constants.
+// zeusdisk put stores the parts behind the block, where zeusdisk.h says, and puts the place in prq.
+// A part names the code that stays with :0.
+// That code goes to a part through pgo alone, and comes back to a caller in a part through pgo
+// also, since the region may hold another part then.
+// RAID6 is this source with RAID6 defined, file 381 raid, loaded at DST, 6000, with 0-5777 left
+// intact (M39 PDF p44-45).
+// Its region is 7520-7777, so a program run under it leaves those locations alone while it is
+// stepped.
+// 13-Dec-2026, Claude, created.
+// 14-Dec-2026, Claude, a character waiting seen by stat's bit 6, iot 11 being illegal now, and
+// DIMX 21 for the room.
+// 14-Dec-2026, Claude, read, rskp, type, send, wtty and bttc in the table, in the words
+// of tyi, tyo and the names of the codes they made illegal.
+// 15-Dec-2026, Claude, memo 39's calls.
+// Loaded by RAID5 over the program, the opening gone.
+// rvts and rstv for the instructions, their tables gone.
+// $T through ddsm.
+// The read case kept across a break, reset only on entry at DST.
+// 15-Dec-2026, Claude, rewritten for room.
+// DST 5000, RAID5's.
+// read and type a character at a time, the streams and zeusulib.am1 gone.
+// finf and ddsm called directly.
+// The flags saved whole by iif and ifi, and the program flags as the DDT's switches.
+// The step routines in otc, routines with one caller written in place, and the temporary words
+// shared.
+// 15-Dec-2026, Claude, the program given the lower case before it runs.
+// 18-Dec-2026, Claude, a space in an expression adds, as PASS's implied plus does.
+// 22-Dec-2026, Claude, the program's extend mode saved, turned off and given back, and lch and dch
+// stepped.
+// 23-Dec-2026, Claude, $P, $K, $Q, $R, $C and the colon.
+// $E opens its location.
+// $T, the searches, $D and $Z read from the disk when used, and 7520 on given back to the program.
+// 24-Dec-2026, Claude, the comments cleaned for release.
+#include "zeus.ah"
+
+#ifndef DST
+#ifdef RAID6
+#define DST 06000               // the DDT's start, with the program and the symbols below it
+#else
+#define DST 05000
+#endif
+#endif
+#define DLIM 0144               // the longest xct or indirect chain followed, 100
+#define PYWD 0d30               // the words of a symbols record used, 10 symbols
+#define DBUF 07520              // RAID's disk buffer (M37 p12-13), for a symbols record in RAID5
+// The region, and its words, the largest part's and at most a record's.
+// YBUF is where $T finds the words used of a symbols record.
+#ifdef RAID6
+#define RGN DBUF
+#define PTSZ ZDRWD
+#define YBUF kbuf:0
+#else
+#define PTSZ 0237
+#define RGN (DBUF-PTSZ)
+#define YBUF DBUF
+#endif
+// The parts' banks.
+// RAID6 has 512 words fewer.
+// Its small commands, its stepping and its typing of an instruction are also in parts, and it has
+// no $P, $K, $Q and $R.
+// In RAID5 the small commands, the stepping and the typing stay.
+// BSTP is even, since stp jumps through otc's words, in which an odd bank would set the indirect
+// bit.
+#define BSYM 1                  // $T
+#define BSRC 2                  // $W, $N, $E
+#define BDEC 3                  // $C, $D, $Z
+#ifdef RAID6
+#define BREG 3                  // $A, $I, $F and the limits, the mask and the break
+#define BSTP 4                  // $S, $X and the going
+#define BTYP 5                  // an opened location's address, and its word symbolically
+#else
+#define BPRO 4                  // $P, $K, $Q, $R
+#define BREG 0
+#define BSTP 0
+#define BTYP 0
+#endif
+#define KBSZ 050                // the words for an expression and its command, one more
+                                // than the characters they may have
+#define NPL 020                 // the locations protected at most, a line each of RAID's display
+
+// Characters of the system's code, with their case bits.
+#define KSP 0
+#define KGT 01                  // >
+#define KSL 03                  // /
+#define KCOL 06                 // :
+#define KLB 05                  // [
+#define KMIN 062                // -
+#define KPLS 065                // +
+#define KLT 066                 // <
+#define KLTU 0105               // the upper case's <
+#define KDOT 075                // .
+#define KDOL 0115               // $
+#define KQ 0167                 // ?
+#define KUI 0132                // I
+#define KUS 0144                // S
+
+// The temporary words.
+// Routines never active at the same time share a word, and each names it below.
+//   tp1 to tp3        oc6 and ocz, onm, $D, eaf, pcw and exi, which call none of the others
+//   tr1 to tr4, tol   otw's, across its calls of oc6, onm, oad and ocz
+//   tq1 to tq5        oad's, across onm and ocz, and also a command's, none held across a call that
+//                     types an address
+// The commands' are the letters' (clp, cha), $A's, $Z's, $T's, stp's, the search's of $W, tend's
+// lookup's, and bkw's.
+// finf's eight words, yfb, are tp1 to tol, which only $T uses then, typing nothing.
+// After finf the same words are $T's.
+//   yrn        the next record
+//   yop        internal file 3's magic number, 0 when it is not open
+//   ygp        the next entry's word in the buffer
+//   y1 to y3   the entry read
+//   ygr        yge's return
+//   yrc        the file's records
+// A part reaches all of the temporary words, so each name carries its bank.
+#define occ tp1:0
+#define ocv tp2:0
+#define onc tp1:0
+#define onv tp2:0
+#define onw tp3:0
+#define odd tp1:0
+#define odp tp2:0
+#define odv tp3:0
+#define eac tp1:0
+#define eaw tp2:0
+#define pct tp1:0
+#define exr tp1:0
+#define exf tp2:0
+#define osa tr1:0
+#define osc tr2:0
+#define oso tr3:0
+#define osr tr4:0
+#define olw tol:0
+#define oab tq1:0
+#define oap tq2:0
+#define oaq tq3:0
+#define oav tq4:0
+#define oaw tq5:0
+#define clp tq1:0
+#define cha tq2:0
+#define qap tq1:0
+#define qzp tq1:0
+#define qzu tq2:0
+#define qtn tq1:0
+#define qtl tq2:0
+#define qtw tq3:0
+#define qtp tq4:0
+#define qtq tq5:0
+#define stc tq1:0
+#define stt tq2:0
+#define scu tq1:0
+#define scw tq2:0
+#define lkp tq1:0
+#define lkq tq2:0
+#define npc tq3:0
+#define bkp tq1:0
+#define yfb tp1:0
+#define yrn tp1:0
+#define yop (tp1:0+1)
+#define ygp tp3:0
+#define y1 tr1:0
+#define y2 tr2:0
+#define y3 tr3:0
+#define ygr tr4:0
+#define yrc (tp1:0+7)
+
+// Terms.
+#define TNUM 1
+#define TNAM 2
+#define TVAL 3
+
+// Each part begins with its mark.
+bank BSYM
+RGN/
+    prq:0+thisbank
+bank BSRC
+RGN/
+    prq:0+thisbank
+bank BDEC
+RGN/
+    prq:0+thisbank
+bank 4
+RGN/
+    prq:0+thisbank
+#ifdef RAID6
+bank BTYP
+RGN/
+    prq:0+thisbank
+#endif
+bank 0
+
+DST/
+
+// RAID's entry and parameter words.
+// Entering at DST saves the registers, as a break does.
+ent,
+    jda bkw                     // the entry, and the word planted at the break
+msk,
+    0777777                     // the word search's mask
+llm,
+    0                           // the lower limit
+ulm,
+    DST                         // the upper limit, which searches and $Z stop below
+bpa,
+    DST                         // the break's location, DST for none
+nsy,
+    0                           // the symbols loaded
+sbot,
+    DST                         // the first symbol's first word
+hiw,
+    0                           // the program's end, as $T finds it from the symbols
+dlim,
+    DLIM                        // the longest chain followed
+nbk,
+    0                           // the blocks of symbols not loaded
+
+// Commands
+
+// The DDT's switches are the program flags while it runs.
+// rsv saves the program's flags at each entry, rld restores them before the program runs, and exi
+// keeps the DDT's across an instruction.
+//   1  the digits of a number are being typed (oc6, ocz, $D)
+//   2  symbols are being left out ($T)
+//   3  an expression was typed
+//   4  $ was typed
+//   5  a replicator's digits were typed
+
+// Reads an expression and its command character, and carries the command out.
+// A character is its code, plus ZCUPR for the upper case, which the case codes read set.
+// Each character is kept until the command is carried out, so that the backspace takes back the
+// last (M39 p142).
+// The expression then begins again and the characters left are taken again.
+// With no character kept the backspace changes nothing.
+// A character past the room for them is an error.
+cmd,
+    law kbuf
+    dac kpe
+cm0,
+    clf 7
+    dzm ev
+    lac eoa
+    dac eop
+    dzm tk
+    dzm tv
+    dzm rep
+    law kbuf
+    dac kpt
+cm1,
+    lac kpt
+    sas kpe                     // skip when all those kept are taken
+    jmp cm5
+    ZCREAD
+    lai
+    and [077]
+    sad [ZPNOP]                 // skip unless the backspace
+    jmp cm6
+    sad [ZPUPS]                 // skip unless the upper case
+    jmp cm2
+    sad [ZPLWS]                 // skip unless the lower case
+    jmp cm3
+    sza i                       // skip unless a space
+    jmp cm4
+    sad [ZPTAB]                 // skip unless a tab
+    jmp cm4
+    sad [ZPCR]                  // skip unless a return
+    jmp cm4
+    sad [ZPCALL]                // skip unless the call
+    jmp cm4
+    ior scs
+cm4,
+    dac i kpe
+    idx kpe
+    sad [kbuf+KBSZ]             // skip while there is room
+    jmp err
+cm5,
+    lac i kpt
+    dac ch
+    idx kpt
+    lac ch
+    szf 4                       // skip unless after $
+    jmp cbt
+    sad [KSP]
+    jmp csp
+    sad [KPLS]
+    jmp cpl
+    sad [KMIN]
+    jmp cmn
+    sad [KDOT]
+    jmp cdt
+    sad [KDOL]
+    jmp cdl
+    sad [KSL]
+    jmp csl
+    sad [KCOL]
+    jmp csl
+    sad [ZPCR]
+    jmp ccr
+    sad [ZPTAB]
+    jmp ctb
+    sad [KGT]
+    jmp cgt
+    sad [KLT]
+    jmp clt
+    sad [KLTU]
+    jmp clt
+    sad [KLB]
+    jmp clb
+    jsp cls
+    sad [1]                     // skip unless a letter
+    jmp clr
+    sad [2]                     // skip unless a digit
+    jmp cdg
+    jmp err
+cm2,
+    law ZCUPR
+    dac scs
+    jmp cm1
+cm3,
+    dzm scs
+    jmp cm1
+cm6,
+    lac kpe
+    sad [kbuf]                  // skip when one is kept
+    jmp cm1
+    sub [1]
+    dac kpe
+    jmp cm0
+
+// A space, + and - end the term and set the operator before the next.
+// A space after a term is +.
+// A space after an operator changes nothing.
+csp,
+    jsp tend
+    sza i                       // skip when a term ended
+    jmp cm1
+    lac eoa
+    dac eop
+    jmp cm1
+cpl,
+    jsp tend
+    lac eoa
+    dac eop
+    jmp cm1
+cmn,
+    jsp tend
+    lac eos
+    dac eop
+    jmp cm1
+
+// Takes ., the open location, as a term by itself.
+cdt,
+    lac tk
+    sza                         // skip when no term is being typed
+    jmp err
+    law TVAL
+    dac tk
+    lac dot
+    dac tv
+    jmp cm1
+
+// A letter begins or continues a name, its code turned in at nm2's low end.
+// After a number, s makes the term the low n bits.
+    local cl1, cl3, cl4
+clr,
+    lac tk
+    sad [TNUM]
+    jmp cl3
+    sad [TVAL]
+    jmp err
+    sad [TNAM]
+    jmp cl1
+    law TNAM
+    dac tk
+    dzm nmc
+    dzm nm1
+    dzm nm2
+cl1,
+    lac chl
+cl2,
+    dac cha
+    lac nmc
+    sad [6]                     // skip unless six are held
+    jmp cm1
+    idx nmc
+    lac nm1
+    lio nm2
+    rcl 6s
+    dac nm1
+    lai
+    ior cha
+    dac nm2
+    jmp cm1
+cl3,
+    lac chl
+    sas [044]                   // skip for s
+    jmp err
+    lac tv
+    sza i                       // skip unless 0
+    jmp err
+    sub [012]
+    sma                         // skip below 10, 1s to 9s
+    jmp err
+    lac tv
+    cma
+    dac clp
+    lio [0777777]
+    dzm tv
+cl4,
+    lac tv
+    rcl 1s                      // a one in at the low end
+    dac tv
+    isp clp                     // isp leaves the count in AC
+    jmp cl4
+    law TVAL
+    dac tk
+    jmp cm1
+    endloc
+
+// A digit in a name is a character of the name.
+// Elsewhere it is an octal number's, six at most.
+    local cd1, cd2
+cdg,
+    lac tk
+    sad [TNAM]
+    jmp cd1
+    sad [TVAL]
+    jmp err
+    sza                         // skip when no term is being typed
+    jmp cd2
+    law TNUM
+    dac tk
+    dzm tv
+    dzm ndg
+cd2,
+    lac chd
+    sub [010]
+    sma                         // skip for 0-7
+    jmp err
+    lac ndg
+    sad [6]                     // skip unless six are held
+    jmp err
+    idx ndg
+    lac tv
+    ral 3s                      // at most five digits are held, so zeros come round
+    ior chd
+    dac tv
+    jmp cm1
+cd1,
+    lac ch
+    jmp cl2
+    endloc
+
+// $ ends the expression, and a replicator and a letter are to come.
+cdl,
+    jsp tend
+    stf 4
+    jmp cm1
+
+// After $ comes a replicator's digit, a command letter, or the + or - of $+ and $-.
+    local cb1, cbj
+cbt,
+    sad [KPLS]
+    jmp cad
+    sad [KMIN]
+    jmp csb
+    jsp cls
+    sad [2]                     // skip unless a digit
+    jmp cb1
+    sas [1]                     // skip for a letter
+    jmp err
+    szf i 5                     // skip when a replicator was typed
+    idx rep
+    lac rep
+    sza i                       // skip unless a replicator of 0
+    jmp cmd
+    lac chl
+    add [ctab-022]
+    dap cbj
+cbj,
+    lio .
+    jmp pgo
+cb1,
+    lac rep
+    ral 2s
+    add rep
+    ral 1s
+    add chd
+    dac rep
+    stf 5
+    jmp cm1
+    endloc
+
+// : and / open location e, or the one the open word's address part names.
+csl,
+    jsp tend
+    lac i dot
+    szf 3                       // skip with no e
+    lac ev
+    and [07777]
+    dac dot
+    jsp otw
+    jmp cmd
+
+// Return, >, < and tab deposit e in the open location and open a location.
+    local cg1, ctb1
+ccr,
+    jsp dps
+    lac dot
+    ida
+    and [07777]
+    dac dot
+    jsp ota
+    jmp cmd
+cgt,
+    jsp dps
+    lac dot
+    ida
+    jmp cg1
+clt,
+    jsp dps
+    lac dot
+    add [07777]
+cg1,
+    and [07777]
+    dac dot
+ctb1,
+    jsp otr
+    jmp cmd
+ctb,
+    jsp dps
+    jmp ctb1
+    endloc
+
+// [ types the open word's address part as an octal constant.
+clb,
+    jsp tend
+    jsp osp
+    lac i dot
+    and [07777]
+    lia
+    jsp ocz
+    jmp cms
+
+// $+ and $- add e to the open word, or subtract it, and type the word again.
+    local cad1
+cad,
+    lac i dot
+    add ev
+    jmp cad1
+csb,
+    lac i dot
+    sub ev
+cad1,
+    dac i dot
+    jsp otw
+    jmp cmd
+    endloc
+
+// Deposits e in the open location when one was typed.
+// Called via jsp.
+// AC and IO are not preserved.
+    local dpx
+dps,
+    dap dpx
+    jsp tend
+    szf i 3                     // skip when e was typed
+    jmp dpx
+    lac ev
+    dac i dot
+dpx,
+    jmp .
+    endloc
+
+// An error types ? and drops the expression.
+// cms types a space and takes the next command.
+err,
+    jsp osp
+    lio [KQ]
+    jsp och
+    lio [ZPCR]
+    jsp och
+    jmp cmd
+cms,
+    jsp osp
+    jmp cmd
+
+// The routines of the letters after $, by the letters' codes from a, a part's with its bank.
+ctab,
+#ifdef RAID6
+    qa:BREG; qb:BREG; qc:BDEC; qd:BDEC; qe:BSRC; qf:BREG; qg; err; qi:BREG; err; err; ql:BREG
+    qm:BREG; qn:BSRC; err; err; err; err; qs:BSTP; qt:BSYM; qu:BREG; err; qw:BSRC; qx:BSTP
+    err; qz:BDEC
+#else
+    qa; qb; qc:BDEC; qd:BDEC; qe:BSRC; qf; qg; err; qi; err; qk:BPRO; ql; qm
+    qn:BSRC; err; qp:BPRO; qq:BPRO; qr:BPRO; qs; qt:BSYM; qu; err; qw:BSRC; qx; err; qz:BDEC
+#endif
+
+// Goes to the routine IO names.
+// IO has the routine's address, and in bits 2-5 its part, 0 for a routine that stays.
+// A part the region does not hold is read into it through bare, so no internal file is needed.
+// A part's first word is its mark, the address of prq and the part's number.
+// A read that fails, or gives another mark, is an error.
+// Reached by jmp.
+// AC and IO are not preserved.
+    local pgb, pgj
+pgo,
+    lai
+    dap pgj
+    and [0170000]
+    sza i                       // skip for a part's
+    jmp pgj
+    ior [prq]
+    sad RGN                     // skip unless the region holds it
+    jmp pgj
+    dac pgm
+    ral 6s
+    and [017]
+    dac prq+2
+    lio [prq]
+    ZCBARE
+    lac pgm
+    szi                         // skip when read
+    jmp pgb
+    sad RGN                     // skip when another mark came
+    jmp pgj
+pgb,
+    dzm RGN
+    jmp err
+pgj,
+    jmp .
+    endloc
+
+// The words for bare are the file's module and its last track, which zeusdisk put writes, the part's
+// record there, the region and the region's words.
+prq,
+    0; 0; 0; RGN; PTSZ
+
+bank BREG
+// $A, $I and $F set the AC, IO or the flags, or type them.
+    local qa1, qa2, qf2
+qa,
+    law sac:0
+    jmp qa1
+qi,
+    law sio:0
+qa1,
+    dac qap
+    szf i 3                     // skip when e was typed
+    jmp qa2
+    lac ev:0
+    dac i qap
+    jmp cmd:0
+qa2,
+    jsp osp:0
+    lio i qap
+    jsp oc6:0
+    jmp cms:0
+qf,
+    szf i 3                     // skip when e was typed
+    jmp qf2
+    lac ev:0
+    and [077]
+    dac sfl:0
+    jmp cmd:0
+qf2,
+    jsp osp:0
+    lio sfl:0
+    jsp ocz:0
+    jmp cms:0
+    endloc
+
+// $L, $U, $M and $B set the lower limit, the upper limit, the mask and the break to e.
+// With no e they set 0, DST, 777777 and the open location.
+ql,
+    cla
+    szf 3                       // skip with no e
+    lac ev:0
+    and [07777]
+    dac llm:0
+    jmp cmd:0
+qu,
+    law DST
+    szf 3                       // skip with no e
+    lac ev:0
+    and [07777]
+    dac ulm:0
+    jmp cmd:0
+qm,
+    lac ev:0
+    szf i 3                     // skip when e was typed
+    cla cma
+    dac msk:0
+    jmp cmd:0
+qb,
+    lac dot:0
+    szf 3                       // skip with no e
+    lac ev:0
+    and [07777]
+    dac bpa:0
+    jmp cmd:0
+bank 0
+
+// $G sets the PS to e, and the program goes at the PS.
+qg,
+    jsp sps
+    lac rep
+    cma
+    dac gcn
+qg1,
+    lio [gog:BSTP]
+    jmp pgo
+
+// Sets the PS from e when one was typed, the open location to its address and pss to its overflow
+// and extend bits.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local spx
+sps,
+    dap spx
+    szf i 3                     // skip when e was typed
+    jmp spx
+    lac ev
+    and [07777]
+    dac dot
+    lac ev
+    and [0600000]
+    dac pss
+spx,
+    jmp .
+    endloc
+
+// Running
+
+// Takes the break and the entry, each a jda bkw.
+// The registers are saved, the break is taken out and the break's location is opened.
+// When entered at DST, the PS's address is kept.
+// A replicated $G goes on, and gcn counts its runs up to 0.
+    local bk2, bk3, bk4, bk5
+bkw,
+    0
+    dio sio
+    dac bkp
+    dzm RGN                     // the program may have written over the part there
+    lac bkw
+    dac sac
+    jsp rsv
+    lac bkp
+    and [0600000]
+    dac pss
+    lac bkp
+    and [07777]
+    add [07777]
+    and [07777]
+    sad [DST]                   // skip unless entered at DST
+    jmp bk2
+    dac dot
+    jmp bk3
+bk2,
+    dzm gcn
+    dzm scs                     // START resets the read case too (zcsta), a break does not
+bk3,
+    lac bpp
+    sza i                       // skip while the break is planted
+    jmp bk4
+    lac bpi
+    dac i bpa
+    dzm bpp
+bk4,
+    dzm tcs                     // the type case is made the lower below, the read case is kept
+    lio [1]
+    ZCSSDT
+    lio [ZPLWS]
+    ZCTYPE
+    jsp rpt
+    isp gcn                     // skip after the last run asked
+    jmp bk5
+    jmp cmd
+bk5,
+    ZCSTAT
+    and [ZAKCH]
+    sza                         // skip unless a character was typed (stat, M39 p68)
+    jmp cmd
+    jmp qg1
+    endloc
+
+bank BSTP
+// $S steps the PS as many times as the replicator asks, and types each step.
+    local qs1
+qs,
+    jsp sps:0
+qs1,
+    jsp stp
+    sza                         // skip when stepped
+    jmp err:0
+    jsp rpt:0
+    jsp rpn:0
+    jmp cmd:0
+    jmp qs1
+    endloc
+
+// $X executes e, or the open word, in place at the PS, and types the registers each time.
+qx,
+    lac i dot:0
+    szf 3                       // skip with no e
+    lac ev:0
+    dac xin:0
+    jsp exi
+    add dot:0
+    and [07777]
+    dac dot:0
+    jsp rpt:0
+    jsp rpn:0
+    jmp cmd:0
+    jmp qx
+
+// The program goes at the PS.
+// When the PS is the break, its instruction is stepped first.
+// Then the break is planted and the registers are restored.
+    local gg2, gg3, gg4
+gog,
+    lac dot:0
+    sas bpa:0                   // skip at the break
+    jmp gg2
+    jsp stp
+    sza                         // skip when stepped
+    jmp err:0
+gg2,
+    lac bpa:0
+    sub [DST]
+    sma                         // skip for a break below DST, since DST is none
+    jmp gg3
+    lac i bpa:0
+    dac bpi:0
+    lac ent:0
+    dac i bpa:0
+    dac bpp:0                   // not 0, so the break is planted
+gg3,
+    lac dot:0
+    dap gg4
+    jsp rld
+    lio sio:0
+    lac sac:0
+gg4,
+    jmp .
+    endloc
+
+// Steps the instruction at the PS as the program would run it and moves the PS on.
+// It refuses RAID's criminals, which are an illegal instruction, a hlt, a jmp to itself, an xct or
+// indirect chain longer than dlim, and the break's jda.
+// A jmp, jsp, jda, cal and xct are simulated.
+// Any other instruction runs in place, with the program's registers.
+// The opcode's routine is taken from otc.
+// Called via jsp.
+// AC is 0 when stepped, else not 0 with nothing done.
+// IO is not preserved.
+    local st1, st2, sj1, sj2, sj3, stx
+stp,
+    dap stx
+    lac i dot:0
+    dac xin:0
+    dzm stc
+st1,
+    lac xin:0
+    ral 5s
+    and [037]
+    add [otc:0]
+    dap st2
+st2,
+    jmp i .
+
+// The memory references, xct, jmp, jsp, then jda and cal, in this order.
+// otw and $E take the opcodes whose routines are smr to sjd for those with an address.
+smr,
+    jsp eaf:0
+    jmp stq
+    jmp sex
+sxc,
+    jsp eaf:0
+    jmp stq
+    dac stt
+    lac i stt
+    dac xin:0
+    idx stc
+    sas dlim:0                  // skip at the chain's limit
+    jmp st1
+    jmp stq
+sjm,
+    jsp eaf:0
+    jmp stq
+    sad dot:0                   // skip unless a jmp to itself
+    jmp stq
+sj3,
+    dac dot:0
+    cla
+    jmp stx
+sjs,
+    jsp eaf:0
+    jmp stq
+    dac stt
+    jsp pcw
+    dac sac:0
+    lac stt
+    jmp sj3
+sjd,
+    lac xin:0
+    sad ent:0                   // skip unless the break's jda
+    jmp stq
+    and [010000]
+    sza i                       // skip for jda
+    jmp sj1
+    lac xin:0
+    and [07777]
+    jmp sj2
+sj1,
+    law 0100
+sj2,
+    dac stt
+    lac sac:0
+    dac i stt
+    jsp pcw
+    dac sac:0
+    lac stt
+    ida
+    and [07777]
+    jmp sj3
+
+// An operate instruction runs in place unless it is a hlt.
+// The other instructions run in place.
+sop,
+    lac xin:0
+    and [0400]
+    sza                         // skip unless a hlt
+    jmp stq
+sex,
+    jsp exi
+    add dot:0
+    and [07777]
+    jmp sj3
+stq,
+    law 1
+stx,
+    jmp .
+    endloc
+
+// Makes the PC word a jsp at the PS would leave.
+// The word is the overflow and extend bits of pss, this bank's bits as a jsp gives them, and the
+// PS's address plus 1.
+// Called via jsp.
+// AC is the word, IO is preserved.
+    local pc1, pcx
+pcw,
+    dap pcx
+    jsp pc1
+pc1,
+    and [0170000]
+    ior pss:0
+    dac pct
+    lac dot:0
+    ida
+    and [07777]
+    ior pct
+pcx,
+    jmp .
+    endloc
+
+// Executes the instruction xin with the program's registers, keeping the DDT's flags.
+// The instruction runs in xb, followed by the two returns.
+// Called via jsp.
+// AC is the words the PS moves, 1, or 2 when the instruction skipped.
+// IO is not preserved.
+    local ex3, exx
+exi,
+    dap exx
+    lac xin:0
+    dac xb
+    sci iif
+    dio exf                     // the DDT's flags
+    jsp rld
+    lio sio:0
+    lac sac:0
+    jmp xb
+exn,
+    dac sac:0
+    dio sio:0
+    cla
+    jmp ex3
+exs,
+    dac sac:0
+    dio sio:0
+    law 1
+ex3,
+    ida                         // and the instruction's word
+    dac exr
+    jsp rsv:0
+    lio exf
+    scf ifi                     // the DDT's flags again
+    lac exr
+exx,
+    jmp .
+    endloc
+
+// Restores the program's flags from sfl, its extend mode from pss's bit 1, and its overflow from
+// pss's bit 0, where 400000 added to itself overflows.
+// The type case is the user's one, ZUTYC, which the DDT's typing may have left upper.
+// The program gets the lower case, as START left it, since memo 39 has no call that reads the case
+// for the DDT to put the program's back.
+// Called via jsp.
+// AC and IO are not preserved.
+    local rl1, rlx
+rld,
+    dap rlx
+    lac tcs:0
+    sza i                       // skip when the type case is the upper
+    jmp rl1
+    dzm tcs:0
+    lio [ZPLWS]
+    ZCTYPE
+rl1,
+    lio sfl:0
+    scf ifi                     // the flags cleared, then sfl's bits 12-17 set them
+    szo                         // the overflow cleared
+    nop
+    lac pss:0
+    and [0200000]
+    sza                         // skip with extend mode off
+    eem
+    lac pss:0
+    and [0400000]
+    add [0400000]
+rlx,
+    jmp .
+    endloc
+
+// The instruction executed and its two returns, a skip's the second.
+xb,
+    0
+    jmp exn
+    jmp exs
+bank 0
+
+// Saves the program's overflow, extend mode and flags.
+// The overflow goes into pss's bit 0 and is cleared.
+// Extend mode goes into pss's bit 1 from the PC word jsp leaves in AC, and is turned off, since the
+// DDT's indirect references are of 12 bits.
+// The flags go into sfl.
+// Called via jsp.
+// AC and IO are not preserved.
+    local rsx
+rsv,
+    dap rsx
+    and [0200000]
+    szo                         // skip when no overflow
+    ior [0400000]
+    dac pss
+    lem
+    sci iif                     // the flags into IO's bits 12-17, the rest 0
+    dio sfl
+rsx,
+    jmp .
+    endloc
+
+// Finds the effective address of the memory reference xin, following its indirect chain up to dlim
+// words.
+// Called via jsp.
+// It skips on return with the address in AC, and does not skip for a longer chain.
+// IO is not preserved.
+    local ea1, ea2, ea3, eax
+eaf,
+    dap eax
+    lac xin
+    dac eaw
+    lac dlim
+    dac eac
+ea1,
+    lac eaw
+    and [010000]
+    sza i                       // skip when indirect
+    jmp ea2
+    lac eac
+    sub [1]
+    dac eac
+    spa                         // skip unless past the limit
+    jmp eax
+    lac eaw
+    dap ea3
+ea3,
+    lac .
+    dac eaw
+    jmp ea1
+ea2,
+    idx eax
+    lac eaw
+    and [07777]
+eax,
+    jmp .
+    endloc
+
+// Counts rep down to repeat a command.
+// Called via jsp.
+// It skips on return when another time is due and no character waits.
+// AC and IO are not preserved.
+    local rn1, rnx
+rpn,
+    dap rnx
+    lac rep
+    sub [1]
+    dac rep
+    sma sza                     // skip when none are left
+    jmp rn1
+    jmp rnx
+rn1,
+    ZCSTAT
+    and [ZAKCH]
+    sza i                       // skip when a character was typed (stat, M39 p68)
+    idx rnx
+rnx,
+    jmp .
+    endloc
+
+// Typing
+
+// Types an open location.
+// otr types a return first, then goes on as ota.
+// ota types the location's address and /, then goes on as otw.
+// otw types the word in octal and, for an instruction, symbolically, then a space.
+// The typing is ola's or olt's, a part in RAID6.
+// A caller in a part has its part read again.
+// Called via jsp.
+// AC and IO are not preserved.
+    local ol1, ol4
+otr,
+    dap olx
+or1,
+    lio [ZPCR]
+    jsp och
+    jmp ol1
+ota,
+    dap olx
+ol1,
+    lio [ola:BTYP]
+    jmp ol4
+otw,
+    dap olx
+    lio [olt:BTYP]
+ol4,
+    lac RGN
+    dac olp
+    jmp pgo
+    endloc
+
+// Returns from the typing to the caller of otr, ota, otw or rpt.
+// Reached by jmp.
+// AC and IO are not preserved.
+olb,
+    lac olp
+    and [0170000]
+    ior olx
+    lia
+    lac olx
+    sub [RGN]
+    sma                         // skip for a caller that stays
+    jmp pgo
+    jmp i olx
+
+// The caller's return, and the mark of the part in the region at the call.
+olx,
+    0
+olp,
+    0
+
+bank BTYP
+// Types the open location's address and / (ola), then a space and its word (olt).
+// The word is typed in octal and, for an instruction, symbolically through rvts.
+// First comes the symbol of memo 39's table with the greatest value not above the word.
+// What is left of the word follows, by the kind of instruction.
+//   a memory reference, law    I for the indirect bit, then the address as a symbol or law's number
+//   a shift                    its count, nS
+//   any other                  the rest in octal, so that a call is typed IOT n
+// A skip whose sense the I bit reverses is typed as the exact symbol of the word without that bit,
+// then I.
+// A word below 20000 is not an instruction.
+// Reached from otr, ota and otw through pgo, and left to olb.
+// AC and IO are not preserved.
+    local os1, os2, os3, os4, os5, os8, os9, osh, oh1, oh2, osx
+ola,
+    lio dot:0
+    jsp oad
+    lio [KSL]
+    jsp och:0
+olt,
+    jsp osp:0
+    lio i dot:0
+    dio olw
+    jsp oc6:0
+    lio olw
+    lai
+    ral 5s
+    and [037]
+    dac oso
+    ZCRVTS
+    dio osr
+    sad [0723200]               // skip unless below 20000
+    jmp osx
+    dac tn1:0
+    dzm tn2:0
+    lac oso
+    sas [032]                   // skip for a skip
+    jmp os1
+    lac osr
+    sza i                       // skip when something is left
+    jmp os1
+    lac olw
+    and [010000]
+    sza i                       // skip when the sense is reversed
+    jmp os1
+    lac olw
+    xor [010000]
+    lia
+    ZCRVTS
+    sni                         // skip unless the symbol is exact
+    jmp os8
+
+// The symbol, then by the opcode.
+os1,
+    jsp osp:0
+    jsp onm:0
+    lac oso
+    sad [033]                   // skip unless a shift
+    jmp osh
+    sad [034]                   // skip unless law
+    jmp os3
+    add [otc:0]
+    dap os2
+os2,
+    lac .
+    sub [smr:BSTP]
+    spa                         // skip from smr's, a memory reference's
+    jmp os5
+    sub [sjd:BSTP+1-smr:BSTP]
+    sma                         // skip to sjd's
+    jmp os5
+
+// A memory reference or law.
+os3,
+    lac osr
+    and [010000]
+    sza i                       // skip when indirect
+    jmp os4
+    jsp osp:0
+    lio [KUI]
+    jsp och:0
+os4,
+    jsp osp:0
+    lac osr
+    and [07777]
+    lia
+    lac oso
+    sad [034]                   // skip unless law
+    jmp os9
+    jsp oad
+    jmp osx
+
+// A skip without the I bit, its symbol exact, then I.
+os8,
+    dac tn1:0
+    jsp osp:0
+    jsp onm:0
+    jsp osp:0
+    lio [KUI]
+    jsp och:0
+    jmp osx
+
+// A shift's count is the ones of its low nine bits.
+osh,
+    lac osr
+    and [0777]
+    sza i                       // skip for a count
+    jmp osx
+    dac osc
+    law 010
+    dac osa
+oh1,
+    lac osc
+    sza i                       // skip while ones are left
+    jmp oh2
+    cli
+    rcr 1s
+    dac osc
+    spi                         // skip unless the bit was a one
+    idx osa
+    jmp oh1
+oh2,
+    jsp osp:0
+    lio osa
+    jsp och:0
+    lio [KUS]
+    jsp och:0
+    jmp osx
+
+// Types the rest in octal unless it is 0.
+os5,
+    lac osr
+    sza i                       // skip when something is left
+    jmp osx
+    jsp osp:0
+    lio osr
+os9,
+    jsp ocz:0
+osx,
+    jsp osp:0
+    jmp olb:0
+    endloc
+
+// Types the address in IO as the nearest symbol at or below it, the first of the nearest, with +n
+// for n below 100, or else in octal.
+// oaw is the distance to the best, 100 for none.
+// Called via jsp.
+// AC and IO are not preserved.
+    local oa1, oa3, oa4, oa6, oax
+oad,
+    dap oax
+    dio oav
+    law 0100
+    dac oaw
+    lac sbot:0
+oa1,
+    sad [DST]                   // skip unless past the last
+    jmp oa4
+    dac oap
+    add [2]
+    dac oaq
+    lac oav
+    sub i oaq
+    spa                         // skip unless the symbol is above
+    jmp oa3
+    sub oaw
+    sma                         // skip when nearer than the best
+    jmp oa3
+    add oaw
+    dac oaw
+    lac oap
+    dac oab
+oa3,
+    lac oap
+    add [3]
+    jmp oa1
+oa4,
+    lac oaw
+    sad [0100]                  // skip when a symbol was found
+    jmp oa6
+    lac i oab
+    dac tn1:0
+    idx oab
+    lac i oab
+    dac tn2:0
+    jsp onm:0
+    lac oaw
+    sza i                       // skip unless the symbol itself
+    jmp oax
+    lio [KPLS]
+    jsp och:0
+    lac oaw
+    dac oav
+oa6,
+    lio oav
+    jsp ocz:0
+oax,
+    jmp .
+    endloc
+bank 0
+
+// Types a step's or a break's report, the AC, IO and PS on a line.
+// Then it opens the PS by otr, which returns to the caller.
+// Called via jsp.
+// AC and IO are not preserved.
+rpt,
+    dap olx
+    lio [ZPCR]
+    jsp och
+    lio sac
+    jsp oc6
+    jsp osp
+    lio sio
+    jsp oc6
+    jsp osp
+    lac pss
+    ior dot
+    lia
+    jsp oc6
+    jmp or1
+
+// Types IO in octal, as six digits (oc6) or without leading zeros (ocz).
+// Flag 1 is set once the digits are typed.
+// Called via jsp.
+// AC and IO are not preserved.
+    local oc0, oc1, oc2, oc3, ocx
+oc6,
+    dap ocx
+    stf 1
+    jmp oc0
+ocz,
+    dap ocx
+    clf 1
+oc0,
+    dio ocv
+    law i 6
+    dac occ
+oc1,
+    isp occ                     // skip at the last digit, always typed, the count left in AC
+    jmp oc2
+    stf 1
+oc2,
+    cla
+    lio ocv
+    rcl 3s                      // the next digit into AC
+    dio ocv
+    sza                         // skip for a 0
+    stf 1
+    szf i 1                     // skip once the digits are typed
+    jmp oc3
+    add [010]
+    lia
+    jsp och
+oc3,
+    lac occ
+    sza                         // skip after the last digit
+    jmp oc1
+ocx,
+    jmp .
+    endloc
+
+// Types the name in tn1 and tn2, its codes to the first space, the letters in the upper case.
+// The name turns through AC and IO together, a code at a time into IO's low bits.
+// Called via jsp.
+// AC and IO are not preserved.
+    local on1, on2, on3, onx
+onm,
+    dap onx
+    law i 6
+    dac onc
+    lac tn1
+    lio tn2
+    jmp on1
+on3,
+    lac onw
+    lio onv
+on1,
+    rcl 6s
+    dac onw
+    dio onv
+    lai
+    and [077]
+    sza i                       // skip unless a space, the name's end
+    jmp onx
+    lia
+    dac ch                      // the command's character is done with when anything is typed
+    jsp cls
+    sas [1]                     // skip for a letter
+    jmp on2
+    lai
+    ior [ZCUPR]
+    lia
+on2,
+    jsp och
+    isp onc                     // skip after the sixth code, the count left in AC
+    jmp on3
+onx,
+    jmp .
+    endloc
+
+// Types a space (osp), or the character in IO (och).
+// The case code goes first when the character's case is not type's.
+// A space, a tab and a return have no case.
+// Called via jsp.
+// AC is not preserved.
+// IO is preserved by och, and is a space after osp.
+    local oc0, oc1, ocb, ocx
+osp,
+    dap ocx
+    cli
+    jmp oc0
+och,
+    dap ocx
+oc0,
+    dio ocb
+    lai
+    and [077]
+    sza i                       // skip unless a space
+    jmp oc1
+    sad [ZPTAB]                 // skip unless a tab
+    jmp oc1
+    sad [ZPCR]                  // skip unless a return
+    jmp oc1
+    lac ocb
+    and [ZCUPR]
+    sad tcs                     // skip when the case changes
+    jmp oc1
+    dac tcs
+    lio [ZPLWS]
+    sza                         // skip for the lower case
+    lio [ZPUPS]
+    ZCTYPE
+oc1,
+    lac ocb
+    and [077]
+    lia
+    ZCTYPE
+    lio ocb
+ocx,
+    jmp .
+ocb,
+    0
+    endloc
+
+// Symbols
+
+// Ends the term being typed, if any, and combines its value into the expression.
+// eop is the instruction that does it, eoa or eos, and flag 3 is set.
+// A name's codes, nmc of them at nm2's low end, are turned to the top of nm1 and nm2, with spaces
+// after.
+// The name is then looked up in the program's symbols, then as I, the indirect bit, then, for a name
+// of at most three codes, in memo 39's table through rstv, whose 0 is none.
+// A name found in none of these is an error.
+// Called via jsp.
+// AC is 1 when a term ended, else 0.
+// IO is not preserved.
+    local np1, np2, lk1, lk2, lk3, lkf, lki, te2, te3, te5, te8, tex
+tend,
+    dap tex
+    lac tk
+    sza i                       // skip when a term is being typed
+    jmp tex
+    sas [TNAM]                  // skip for a name
+    jmp te2
+    law i 7
+    add nmc
+    dac npc
+np1,
+    isp npc                     // skip once the first code is at the top, the count left in AC
+    jmp np2
+    lac sbot
+lk1,
+    sad [DST]                   // skip unless past the last
+    jmp lk3
+    dac lkp
+    lac i lkp
+    sas nm1                     // skip when the first word is the name's
+    jmp lk2
+    lac lkp
+    ida
+    dac lkq
+    lac i lkq
+    sas nm2                     // skip when the second word is
+    jmp lk2
+    idx lkq
+    lac i lkq
+    jmp lkf
+lk2,
+    lac lkp
+    add [3]
+    jmp lk1
+np2,
+    lac nm1
+    lio nm2
+    rcl 6s
+    dac nm1
+    dio nm2
+    jmp np1
+lk3,
+    lac nm2
+    sza                         // skip for three codes at most
+    jmp err
+    lac nm1
+    sad [0320000]               // skip unless I
+    jmp lki
+    lio nm1
+    ZCRSTV
+    sni                         // skip when memo 39's table has it
+    jmp err
+    lai
+    jmp lkf
+lki,
+    lac [010000]
+lkf,
+    dac tv
+te2,
+    lac eop
+    szf 3                       // skip for the first term
+    jmp te3
+    sad eos                     // skip unless after -
+    jmp te5
+    lac tv
+    jmp te8
+te5,
+    lac tv
+    cma
+    jmp te8
+te3,
+    lac ev
+    xct eop
+te8,
+    dac ev
+    stf 3
+    dzm tk
+    dzm tv
+    law 1
+tex,
+    jmp .
+
+// The operators, as eop holds them.
+eoa,
+    add tv
+eos,
+    sub tv
+    endloc
+
+// Classifies the character ch.
+// chl is the code of its letter in the lower case, and chd is a digit's value.
+// Called via jsp.
+// AC is 1 for a letter, 2 for a digit, else 0.
+// IO is preserved.
+    local cs1, cs2, csx
+cls,
+    dap csx
+    lac ch                      // jsp left the return in AC
+    and [077]
+    dac chl
+    sub [022]
+    spa                         // skip from a
+    jmp cs1
+    sub [032]
+    sma                         // skip to z
+    jmp cs1
+    law 1
+    jmp csx
+cs1,
+    lac ch
+    sub [010]
+    spa                         // skip from 0
+    jmp cs2
+    dac chd
+    sub [012]
+    sma                         // skip to 9
+    jmp cs2
+    law 2
+    jmp csx
+cs2,
+    cla
+csx,
+    jmp .
+    endloc
+
+// Each opcode's step routine, by bits 0-4.
+//   stq  an illegal opcode
+//   smr  a memory reference run in place
+//   sxc, sjm, sjs   xct, jmp and jsp
+//   sjd  cal and jda
+//   sex  a skip, shift, law, IOT or the 1D's special group, run in place
+//   sop  operate
+otc,
+    stq:BSTP; smr:BSTP; smr:BSTP; smr:BSTP; sxc:BSTP; smr:BSTP; smr:BSTP; sjd:BSTP
+    smr:BSTP; smr:BSTP; smr:BSTP; smr:BSTP; smr:BSTP; smr:BSTP; smr:BSTP; stq:BSTP
+    smr:BSTP; smr:BSTP; smr:BSTP; smr:BSTP; smr:BSTP; smr:BSTP; smr:BSTP; smr:BSTP
+    sjm:BSTP; sjs:BSTP; sex:BSTP; sex:BSTP; sex:BSTP; sex:BSTP; sex:BSTP; sop:BSTP
+
+// State
+
+// The expression and the characters.
+//   ev, eop    the expression's value, and the operator before the next term
+//   tk, tv     the term's kind and value
+//   ndg, nmc   a number's digits, and a name's codes held
+//   rep        the replicator after $
+//   ch         the character
+//   chl, chd   a letter's lower case code, and a digit's value
+//   nm1, nm2   a name packed
+//   tn1, tn2   a name typed
+//   xin        the instruction executed
+// Flags 3, 4 and 5 are set when an expression, a $ and a replicator's digits came.
+ev,
+    0
+eop,
+    0
+tk,
+    0
+tv,
+    0
+ndg,
+    0
+nmc,
+    0
+rep,
+    0
+ch,
+    0
+chl,
+    0
+chd,
+    0
+nm1,
+    0
+nm2,
+    0
+tn1,
+    0
+tn2,
+    0
+xin,
+    0
+// Where the next character kept is taken and put, then the characters typed since the last command.
+// $R keeps the protected locations' contents in kbuf while it steps.
+kpt,
+    0
+kpe,
+    0
+kbuf,
+    table KBSZ, 0
+#ifndef RAID6
+// The protected locations, npl the end of those held.
+npl,
+    plst
+plst,
+    table NPL, 0
+#endif
+// The mark of the part being read.
+pgm,
+    0
+// The program's AC, IO and flags, then the PS's overflow and extend bits, and the PS's address,
+// which is the open location.
+sac,
+    0
+sio,
+    0
+sfl,
+    0
+pss,
+    0
+dot,
+    0
+// The break's word taken out, whether the break is planted, and the runs $G has left, counted up
+// to 0.
+bpi,
+    0
+bpp,
+    0
+gcn,
+    0
+// The search's kind, its object, and the next location.
+skd,
+    0
+stg,
+    0
+sptr,
+    0
+#ifdef RAID6
+// Reads record yrn of internal file 3 for $T.
+// The region is the one place with room for a record, so the words used go to kbuf, and $T's part is
+// read again.
+// Called via jsp from that part.
+// AC and IO are not preserved.
+    local yr1
+yrd,
+    dap yrx
+    lac yrn
+    dac ydb+3
+    lio [ydb]
+    ZCDDSM
+    law RGN
+    dac y1
+    law kbuf
+    dac y2
+yr1,
+    lac i y1
+    dac i y2
+    idx y1
+    idx y2
+    sas [kbuf+PYWD]             // skip after the last
+    jmp yr1
+    dzm RGN
+    lac yrx
+    ior [BSYM<<014]
+    lia
+    jmp pgo
+    endloc
+yrx,
+    0
+// The words for ddsm are internal file 3, a read, the buffer, the record and 1.
+ydb,
+    3; 1; RGN; 0; 1
+#endif
+
+// The temporary words named above, with tp1 to tol in this order, since they are finf's eight.
+tp1,
+    0
+tp2,
+    0
+tp3,
+    0
+tr1,
+    0
+tr2,
+    0
+tr3,
+    0
+tr4,
+    0
+tol,
+    0
+tq1,
+    0
+tq2,
+    0
+tq3,
+    0
+tq4,
+    0
+tq5,
+    0
+// The cases of read and of type, ZCUPR for the upper.
+scs,
+    0
+tcs,
+    0
+    constants
+    assert . <= RGN, "the code runs into the parts' region"
+
+bank BSYM
+// $T loads the symbols PASS wrote to internal file 3, below DST and above the program's end.
+// The first pass counts them and finds that end, past the highest value below DST.
+    local qt1, qt2, qt3, qt4, qt5, qt6, qt7, qt8, qt9
+qt,
+    dzm hiw:0
+    jsp ysb
+    dzm qtn
+    dzm qtl
+qt1,
+    jsp yge
+    sad [3]                     // skip unless the file is not open
+    jmp err:0
+    sad [2]                     // skip unless the end
+    jmp qt2
+    sad [1]                     // skip unless a block's mark
+    jmp qt7
+    lac y3
+    sub [DST]
+    sma                         // skip below DST
+    jmp qt8
+    lac y3
+    sub hiw:0
+    spa                         // skip from the end found so far
+    jmp qt8
+    lac y3
+    ida
+    dac hiw:0
+qt8,
+    lac qtn
+    add [3]
+    dac qtn
+    jmp qt1
+qt7,
+    lac qtn
+    dac qtl
+    jmp qt1
+// qtw is the words to leave out, those past the room between the program and DST.
+// Flag 2 is set while some are.
+qt2,
+    law DST
+    sub hiw:0
+    dac qtw
+    lac qtn
+    sub qtw
+    dac qtw
+    clf 2
+    sma sza                     // skip unless some must be left out
+    stf 2
+    law DST
+    dac sbot:0
+    dac qtp
+    dzm nsy:0
+    dzm nbk:0
+    dzm qtn
+    jsp ysb
+qt3,
+    jsp yge
+    sad [1]                     // skip unless a block's mark
+    jmp qt5
+    sza                         // skip for a symbol
+    jmp qt9
+    lac qtn
+    add [3]
+    dac qtn
+    szf i 2                     // skip while symbols are left out
+    jmp qt4
+    lac qtw
+    sub qtl
+    sma sza                     // skip when whole blocks are enough
+    jmp qt6
+    jmp qt3
+// Past the blocks, the first globals are left out until enough are.
+qt6,
+    lac qtn
+    sub qtw
+    sma                         // skip until enough are left out
+    clf 2
+    jmp qt3
+qt4,
+    lac qtp
+    sub [3]
+    dac qtp
+    dac qtq
+    lac y1
+    dac i qtq
+    idx qtq
+    lac y2
+    dac i qtq
+    idx qtq
+    lac y3
+    dac i qtq
+    idx nsy:0
+    jmp qt3
+qt5,
+    szf i 2                     // skip while blocks are left out
+    jmp qt3
+    idx nbk:0
+    jmp qt6
+qt9,
+    lac qtp
+    dac sbot:0
+    jmp cmd:0
+    endloc
+
+// Begins a pass over the symbols file (ysb), or reads its next entry into y1, y2 and y3 (yge).
+// Called via jsp.
+// yge's AC is 0 for a symbol, 1 for a block's mark, 2 at the end, and 3 when the file is not open.
+// ysb does not preserve AC.
+// Neither preserves IO.
+    local ybx
+ysb,
+    dap ybx
+    law 3
+    dac yfb
+    lio [yfb]
+    ZCFINF                      // gives the file's magic number, 0 when not open, and its records
+    law 1
+    dac yrn
+    law YBUF+PYWD
+    dac ygp
+ybx,
+    jmp .
+    endloc
+    local yg1, yg5, yg6, yg9
+yge,
+    and [07777]
+    dac ygr                     // outside the part, which RAID6's yrd reads again
+    lac ygp
+    sas [YBUF+PYWD]             // skip when the record is used up
+    jmp yg1
+    lac yop
+    sza i                       // skip when internal file 3 is open
+    jmp yg9
+    lac yrc
+    sub yrn
+    spa                         // skip unless past the file's end
+    jmp yg6
+#ifdef RAID6
+    jsp yrd:0
+#else
+    lac yrn
+    dac ydb+3
+    lio [ydb]
+    ZCDDSM
+#endif
+    idx yrn
+    law YBUF
+    dac ygp
+yg1,
+    lac i ygp
+    dac y1
+    idx ygp
+    lac i ygp
+    dac y2
+    idx ygp
+    lac i ygp
+    dac y3
+    idx ygp
+    lac y1
+    sza                         // skip unless a symbol
+    jmp yg5
+    lac y2
+    sza i                       // skip for a block's mark
+    jmp yg6
+    law 1
+    jmp i ygr
+yg5,
+    cla
+    jmp i ygr
+yg9,
+    law 3
+    jmp i ygr
+yg6,
+    law 2
+    jmp i ygr
+    endloc
+
+#ifndef RAID6
+// The words for ddsm are internal file 3, a read, the buffer, the record and 1.
+ydb,
+    3; 1; DBUF; 0; 1
+#endif
+
+bank BSRC
+// $W, $N and $E open the next location found.
+// With no e the last search goes on.
+// The e of $E sets the PS first, and so is open when nothing is found.
+// The search is from sptr, below the upper limit and DST, for the next location skd asks.
+// skd is 0 for a word equal to stg under the mask, 1 for a word not equal, and 2 for an instruction
+// whose effective address is stg.
+    local qw1, qw2, qw3, sc1, sc3, sc5, sc6, sc7, sc8
+qw,
+    cla
+    jmp qw1
+qn,
+    law 1
+    jmp qw1
+qe,
+    law 2
+qw1,
+    dac skd:0
+    szf i 3                     // skip when e was typed
+    jmp qw3
+    lac ev:0
+    dac stg:0
+    lac skd:0
+    sas [2]                     // skip for E
+    jmp qw2
+    jsp sps:0
+    lac dot:0
+    dac stg:0
+qw2,
+    lac llm:0
+    dac sptr:0
+qw3,
+    lac ulm:0
+    sub [DST]
+    sma                         // skip below DST
+    cla
+    add [DST]
+    dac scu
+sc1,
+    lac sptr:0
+    sub scu
+    sma                         // skip while below the limit
+    jmp cmd:0
+    lac i sptr:0
+    dac scw
+    idx sptr:0
+    lac skd:0
+    sad [2]                     // skip unless E
+    jmp sc3
+    lac scw
+    xor stg:0
+    and msk:0
+    sza                         // skip when equal, with AC 0, else AC is 1
+    law 1
+    sad skd:0                   // skip unless the kind sought, W's 0 or N's 1
+    jmp sc8
+    jmp sc1
+sc3,
+    lac scw
+    dac xin:0
+    ral 5s
+    and [037]
+    add [otc:0]
+    dap sc5
+sc5,
+    lac .
+    sub [smr:BSTP]
+    spa                         // skip from smr's
+    jmp sc1
+    sub [sjd:BSTP-smr:BSTP]
+    spa                         // skip from sjd's
+    jmp sc6
+    sza                         // skip for cal and jda
+    jmp sc1
+    lac scw
+    and [010000]
+    sza i                       // skip for jda, since cal names no address
+    jmp sc1
+    lac scw
+    and [07777]
+    jmp sc7
+sc6,
+    jsp eaf:0
+    jmp sc1
+sc7,
+    sas stg:0                   // skip when it addresses stg
+    jmp sc1
+sc8,
+    lac sptr:0
+    sub [1]
+    dac dot:0
+    jsp otr:0
+    jsp rpn:0
+    jmp cmd:0
+    jmp qw3
+    endloc
+
+bank BDEC
+// $C types the open word's three codes as characters, from the lower case.
+// The case codes set the case.
+// The other codes that are not characters are typed as spaces, since type would carry them out and
+// the call among them would begin a line to the Interpreter.
+    local qc1, qc2, qc3, qc4
+qc,
+    jsp osp:0
+    dzm qcs
+    law i 3
+    dac qcn
+    lac i dot:0
+    dac qcw
+qc1,
+    lac qcw
+    ral 6s
+    dac qcw
+    and [077]
+    sad [ZPUPS]                 // skip unless the upper case
+    jmp qc3
+    sad [ZPLWS]                 // skip unless the lower case
+    jmp qc4
+    sad [ZPTAB]                 // skip unless a tab
+    cla
+    sad [ZPCR]                  // skip unless a return
+    cla
+    sad [ZPCALL]                // skip unless the call
+    cla
+    sad [ZPNOP]                 // skip unless the filler
+    cla
+    ior qcs
+    lia
+    jsp och:0
+qc2,
+    isp qcn                     // skip after the third
+    jmp qc1
+    jmp cms:0
+qc3,
+    law ZCUPR
+    dac qcs
+    jmp qc2
+qc4,
+    dzm qcs
+    jmp qc2
+    endloc
+
+// The case, the codes left as a negative count, and the word, turned.
+qcs,
+    0
+qcn,
+    0
+qcw,
+    0
+
+// $D types the open word in decimal, with a point, and with a minus before a negative.
+// Flag 1 is set once the digits are typed.
+    local od1, od2, od3, od4, od7, odx, odt
+qd,
+    jsp osp:0
+    lio i dot:0
+    dio odv
+    lai
+    sma                         // skip when negative
+    jmp od1
+    cma
+    dac odv
+    lio [KMIN]
+    jsp och:0
+od1,
+    law odt
+    dac odp
+    clf 1
+od2,
+    lac i odp
+    sad [1]                     // skip unless the last digit, always typed
+    stf 1
+    sza i                       // skip unless past the last power
+    jmp odx
+    dzm odd
+od3,
+    lac odv
+    sub i odp
+    spa                         // skip while the power goes in
+    jmp od4
+    dac odv
+    idx odd
+    jmp od3
+od4,
+    lac odd
+    sza                         // skip for a 0
+    stf 1
+    szf i 1                     // skip once the digits are typed
+    jmp od7
+    add [010]
+    lia
+    jsp och:0
+od7,
+    idx odp
+    jmp od2
+odx,
+    lio [KDOT]
+    jsp och:0
+    jmp cms:0
+odt,
+    0d100000; 0d10000; 0d1000; 0d100; 0d10; 1; 0
+    endloc
+
+// $Z puts e in every location from the lower limit, below the upper limit and the symbols.
+    local qz1
+qz,
+    szf i 3                     // skip when e was typed
+    jmp err:0
+    lac ulm:0
+    sub sbot:0
+    sma                         // skip below the symbols
+    cla
+    add sbot:0
+    dac qzu
+    lac llm:0
+qz1,
+    dac qzp
+    sub qzu
+    sma                         // skip while below the limit
+    jmp cmd:0
+    lac ev:0
+    dac i qzp
+    lac qzp
+    ida
+    jmp qz1
+    endloc
+
+#ifndef RAID6
+bank BPRO
+// $P opens and types e, or the open location, and protects it until $K.
+qp,
+    jsp qpa
+    sza i                       // skip unless protected already
+    jmp qp1
+    lac npl:0
+    sad [plst:0+NPL]            // skip when there is room
+    jmp err:0
+    lac qad
+    dac i npl:0
+    idx npl:0
+qp1,
+    lac qad
+    dac dot:0
+    jsp otr:0
+    jmp cmd:0
+
+// $K opens and types e and protects it no longer, and the last of the list takes its place.
+// With no e the list is emptied.
+    local qk1
+qk,
+    szf 3                       // skip with no e
+    jmp qk1
+    law plst:0
+    dac npl:0
+    jmp cmd:0
+qk1,
+    jsp qpa
+    sza                         // skip when protected
+    jmp qp1
+    lac npl:0
+    sub [1]
+    dac npl:0
+    lac i npl:0
+    dac i qpt
+    jmp qp1
+    endloc
+
+// Finds e, or with no e the open location, among the protected locations.
+// Called via jsp.
+// AC is 0 when it is there, else not 0.
+// qad is its address, and qpt its place in the list.
+// IO is preserved.
+    local qa1, qax
+qpa,
+    dap qax
+    lac dot:0
+    szf 3                       // skip with no e
+    lac ev:0
+    and [07777]
+    dac qad
+    law plst:0
+    dac qpt
+qa1,
+    lac qpt
+    sad npl:0                   // skip while some are left
+    jmp qax
+    lac i qpt
+    xor qad
+    sza i                       // skip unless the one sought
+    jmp qax
+    idx qpt
+    jmp qa1
+qax,
+    jmp .
+    endloc
+
+// $Q and $R step the program from the PS, typing nothing.
+// $Q, with qkd 0, stops when the next instruction is a protected location's.
+// $R, with qkd 1, stops when a step has changed a protected location's contents.
+// The first step is always made, so that $Q goes on from where it stopped.
+// A step refused or a character typed also stops them.
+// Then the steps before the stop are typed, the last four for $Q and the last for $R, with the
+// location changed, and the registers.
+    local qq1, qq2, qq3, qq4, qq5, qq6, qq7, qq8, qq9, qs1, qs2, qs3, qs4
+qq,
+    cla
+    jmp qq1
+qr,
+    law 1
+qq1,
+    dac qkd
+    jsp sps:0
+
+// No step is made yet and no location changed, and the protected locations' contents are kept.
+qq2,
+    cla cma
+    dac qst
+    dac qst+1
+    dac qst+2
+    dac qst+3
+    dac qch
+    dzm qer
+    law kbuf:0
+    dac qvl
+    law plst:0
+    dac qpt
+qq3,
+    lac qpt
+    sad npl:0                   // skip while some are left
+    jmp qq4
+    lac i qpt
+    dac qad
+    lac i qad
+    dac i qvl
+    idx qvl
+    idx qpt
+    jmp qq3
+
+// Makes a step, and keeps its address as the last of the four.
+qq4,
+    lac dot:0
+    dac qdt
+    jsp stp:BSTP
+    sza                         // skip when stepped
+    jmp qq9
+    lac qst+1
+    dac qst
+    lac qst+2
+    dac qst+1
+    lac qst+3
+    dac qst+2
+    lac qdt
+    dac qst+3
+    law kbuf:0
+    dac qvl
+    law plst:0
+    dac qpt
+qq5,
+    lac qpt
+    sad npl:0                   // skip while some are left
+    jmp qq8
+    lac i qpt
+    dac qad
+    lac qkd
+    sza                         // skip for Q
+    jmp qq6
+    lac qad
+    sad dot:0                   // skip unless the next instruction's
+    jmp qs1
+    jmp qq7
+qq6,
+    lac i qad
+    sas i qvl                   // skip when unchanged
+    jmp qs4
+qq7,
+    idx qvl
+    idx qpt
+    jmp qq5
+qq8,
+    ZCSTAT
+    and [ZAKCH]
+    sza i                       // skip when a character was typed
+    jmp qq4
+    jmp qs1
+
+// When the first step is refused, it is an error alone, as in $S.
+qq9,
+    lac qst+3
+    spa                         // skip when a step was made
+    jmp err:0
+    idx qer
+    jmp qs1
+
+// At the stop, the steps' instructions and the location changed are typed, each opened in turn.
+qs4,
+    lac qad
+    dac qch
+qs1,
+    lac dot:0
+    dac qdt
+    law qst
+    lio qkd
+    szi                         // skip for Q
+    law qst+3
+    dac qpt
+qs2,
+    lac i qpt
+    spa                         // skip for a location
+    jmp qs3
+    dac dot:0
+    jsp otr:0
+qs3,
+    idx qpt
+    sas [qer]                   // skip past the location changed
+    jmp qs2
+    lac qdt
+    dac dot:0
+    jsp rpt:0
+    lac qer
+    sza                         // skip unless a step was refused
+    jmp err:0
+    jsp rpn:0
+    jmp cmd:0
+    jmp qq2
+    endloc
+
+// An address, its place in the list, the place of its contents, and the PS's address.
+// qkd is 0 for $Q and 1 for $R.
+// Then in this order come the last four steps' addresses and the location changed, each -0 for none,
+// and whether a step was refused.
+qad,
+    0
+qpt,
+    0
+qvl,
+    0
+qdt,
+    0
+qkd,
+    0
+qst,
+    0; 0; 0; 0
+qch,
+    0
+qer,
+    0
+#endif
+
+// Each part's constants.
+bank BSYM
+    constants
+    assert (.&07777) <= RGN+PTSZ, "a part runs past the region"
+bank BSRC
+    constants
+    assert (.&07777) <= RGN+PTSZ, "a part runs past the region"
+bank BDEC
+    constants
+    assert (.&07777) <= RGN+PTSZ, "a part runs past the region"
+bank 4
+    constants
+    assert (.&07777) <= RGN+PTSZ, "a part runs past the region"
+#ifdef RAID6
+bank BTYP
+    constants
+    assert (.&07777) <= RGN+PTSZ, "a part runs past the region"
+#endif
+bank 0
+
+start ent

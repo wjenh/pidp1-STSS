@@ -1,0 +1,257 @@
+Zeus system tape
+// The system tape of Zeus.
+// Read in, the tape puts Zeus on the drum and starts it.
+// It carries the in-core section in banks 0, 1 and 2 (zeuscore.am1, zeusext.am1), the bootstrap
+// (zeusboot.am1) and an installer in bank 6, the System Interpreter's image in bank 3
+// (zeusintp.am1), the Error phantom's in bank 5 (zeuserr.am1) and the Iceberg's in bank 7
+// (zeusice.am1).
+// No part of Zeus uses banks 3, 5, 6 and 7 at the start.
+// The installer writes the three images to drum fields ZFINTP, ZFERR and ZFICE and makes all three
+// active and privileged in the user tables.
+// It writes banks 0, 1 and 2 to fields ZFCOR0, ZFCOR1 and ZFCOR2 and core 6's table C code to
+// ZFCOR6 (zbsav).
+// It writes the console bank to ZFCON and the display service's bank to ZFCOR10 and clears both
+// (zbcsv).
+// It clears banks 0-2 and writes the cleared bank 0 to field ZFZRO, from which core five is
+// cleared.
+// It clears core 6's span so that only the bootstrap's read can fill it.
+// It then jumps to the bootstrap, which reads the fields back and starts the in-core section.
+// No user is logged in at the start.
+// A caller on the DCS2 port (ZTTYPORT, 2030) logs in with LOGIN and an account of the disk's list,
+// which zeusdisk's account command keeps.
+// The tape needs, in pidp1.config, all1D=on, the Type 23 drum, the BBN clock, DCS2, the Chrono-Log
+// clock for the date, and the 1301 with ibm1301sbs=2.
+// The 1301's images are made by zeusdisk.
+// Two defines change the build.
+// ZTTYCPS=0 gives unpaced output, and ZNUSER sets the number of users.
+// 12-Dec-2026, Claude, created, with the Interpreter and the Error phantom.
+// 12-Dec-2026, Claude, the block calls and the text call, in zeustty.am1, zeuspriv.am1 and
+// zeusintp.am1.
+// 12-Dec-2026, Claude, the Iceberg, zeusice.am1, and the file commands in zeusintp.am1.
+// 12-Dec-2026, Claude, LOAD, R, SAVE, the saved world, the account list and accounting on the disk,
+// and the date.
+// 12-Dec-2026, Claude, bank 4, zeusext.am1, installed to field 7.
+// The installer moved to bank 2.
+// 14-Dec-2026, Claude, memo 39's maps.
+// The installer in bank 6, the images in banks 3, 5 and 7, banks 0-2 to fields 27-31, the zero
+// track.
+// Memo 39's core and drum calls in zeusext.am1, zeuspriv.am1 and zeusintp.am1, and the new banks
+// named in zeuscore.am1, zeuserr.am1, zeusice.am1, zeustty.am1 and zeus1301.am1.
+// 14-Dec-2026, Claude, core 6's table C code written to field 34.
+// 18-Dec-2026, Claude, the console typewriter, by its break, in zeuscore.am1, zeustty.am1 and
+// zeusext.am1.
+// 18-Dec-2026, Claude, privilege by the console test word, ZPRTW, in zeuscore.am1 and zeusext.am1.
+// The tape's privilege ZPRTAP.
+// 18-Dec-2026, Claude, memo 39's paper tape calls and READER and PUNCH, in zeustape.am1, core 6's
+// span grown down to 61000, the installer at 60400, in zeus.ah, zeuscore.am1, zeustty.am1,
+// zeusext.am1, zeustabc.am1 and zeusintp.am1.
+// 19-Dec-2026, Claude, the display service in bank 10, zeusdpy.am1, with core 3's display buffers,
+// their refresh at the tick, a display console's buffer shown at LOGIN, in zeus.ah, zeuscore.am1,
+// zeusext.am1 and zeusboot.am1.
+// 20-Dec-2026, Claude, sbs16=on no longer needed.
+// zeuscore.am1 turns the 16-channel break system on before any asc.
+// 21-Dec-2026, Claude, a disk or drum event wakes its program at once when the CPU idles, by a
+// break on channel 14, in zeus.ah, zeuscore.am1, zeus1301.am1 and zeusext.am1.
+// 21-Dec-2026, Claude, zeustabc.am1 asserts that core 6's code ends within the span the drum keeps.
+// 22-Dec-2026, Claude, a display console's output asks for the page printers' pass itself.
+// bttc to a printer with no console drops all at once.
+// dbrk returns to the bank the break was taken in.
+// bare leaves a disk slot's request alone.
+// bktr starts afresh for a count not above the words done.
+// SAVE's save limit error.
+// These are in zeusdpy.am1, zeusext.am1, zeustty.am1, zeuscore.am1 and zeusintp.am1.
+// 22-Dec-2026, Claude, the tick does what an event asked for.
+// A wake names its user, a console's word asks for its output pass, and the page printers draw a
+// counted number of entries a tick.
+// Four waits given the look they lacked, in zeus.ah, zeuscore.am1, zeustty.am1, zeusext.am1,
+// zeuspriv.am1 and zeusdpy.am1.
+// 22-Dec-2026, Claude, a new file has its first record cleared, not its segments, in zeusice.am1.
+// 22-Dec-2026, Claude, a disk request of several records of a track, carried to its end at level 2.
+// The transfer of a program alone in core given in the sense's break.
+// disk's program runs through its transfer.
+// These are in zeusmany.am1, zeus1301.am1, zeuscore.am1, zeusfile.am1, zeusext.am1 and
+// zeusintp.am1.
+// 22-Dec-2026, Claude, a world saved only when its session changed it, and the Iceberg's start
+// reading the master file's records in use alone, in zeusintp.am1, zeusice.am1 and zeusdisk.h.
+// 22-Dec-2026, Claude, core 3's references by a table of first words, bktr and btri copied in runs,
+// and free mode given back at the tick after the Interpreter ends its line, in zeusdpy.am1 and
+// zeus.ah.
+// 23-Dec-2026, Claude, a call's routine found by a table, zeuscalls.am1, in place of compares, and
+// the trap's shorter way for a PC in the user bank, in zeuscore.am1 and the files it includes.
+// 23-Dec-2026, Claude, the command LIST, in zeusintp.am1.
+// 23-Dec-2026, Claude, the commands MERGE and TXCOPY, in zeusintp.am1.
+// 23-Dec-2026, Claude, disk and ddsm to and from core five, in zeusfile.am1, zeusmany.am1 and
+// zeusext.am1.
+// 23-Dec-2026, Claude, START gives a program stopped in ddsm its wait back, in zeuspriv.am1,
+// zeusext.am1, zeuscore.am1 and zeus.ah.
+// 23-Dec-2026, Claude, START gives a program stopped in wait its wait back, and a logout or a lost
+// console in ddsm leaves the PC on the call, in zeusext.am1, zeusfile.am1, zeustty.am1,
+// zeusintp.am1 and zeus.ah.
+// 23-Dec-2026, Claude, the disk's label read at each accounting entry, in zeusintp.am1.
+// 23-Dec-2026, Claude, a key struck before the start no longer stops the display keyboards, in
+// zeuscore.am1.
+// 23-Dec-2026, Claude, the command FILES, in zeusintp.am1, zeusice.am1 and zeus.ah.
+// 23-Dec-2026, Claude, the command RAID6, in zeusintp.am1.
+// 23-Dec-2026, Claude, the command WISE, in zeusintp.am1.
+// 24-Dec-2026, Claude, the comments cleaned for release.
+#define ZEUSTAPE
+#define ZIBANK 3
+#define ZEBANK 5
+#define ZKBANK 7
+#include "zeus.ah"
+#include "zeuscore.am1"
+#include "zeusboot.am1"
+#include "zeusintp.am1"
+#include "zeuserr.am1"
+#include "zeusice.am1"
+
+// The installer, entered from read-in with breaks off.
+// It shares bank ZBBOOT with the bootstrap, between the bootstrap and core 6's span at ZCHRO.
+bank ZBBOOT
+0400/
+    local sc1, scx, sc6
+sbeg,
+    lsm
+    cbs
+    lrm
+    eem
+    lac [drmwrt | (ZFINTP<<0d12)]
+    dac sf
+    lac [ZIBANK<<0d12]
+    dac sb
+    jsp swr
+    lac [drmwrt | (ZFERR<<0d12)]
+    dac sf
+    lac [ZEBANK<<0d12]
+    dac sb
+    jsp swr
+    lac [drmwrt | (ZFICE<<0d12)]
+    dac sf
+    lac [ZKBANK<<0d12]
+    dac sb
+    jsp swr
+
+// The Interpreter's, the Error phantom's and the Iceberg's entries.
+    lac [ZINTP]
+    dac su
+    lac [ZFINTP]
+    dac sv
+    lac [0200000 | (ZBUSER<<0d12) | (istart:ZIBANK & 07777)]
+    dac spc
+    jsp sset
+    lac [ZERRP]
+    dac su
+    lac [ZFERR]
+    dac sv
+    lac [0200000 | (ZBUSER<<0d12) | (phbeg:ZEBANK & 07777)]
+    dac spc
+    jsp sset
+    lac [ZICEP]
+    dac su
+    lac [ZFICE]
+    dac sv
+    lac [0200000 | (ZBUSER<<0d12) | (kbeg:ZKBANK & 07777)]
+    dac spc
+    jsp sset
+
+// The in-core section written to its fields, with core 6's table C code.
+// Banks 0, 1 and ZBEXT are then cleared for the bootstrap to fill, and the cleared bank 0 is
+// written to the zero track.
+    lac [drmwrt | (ZFCOR0<<0d12)]
+    dac sf
+    lac [ZBEXEC<<0d12]
+    dac sb
+    jsp swr
+    lac [drmwrt | (ZFCOR1<<0d12)]
+    dac sf
+    lac [ZBTAB<<0d12]
+    dac sb
+    jsp swr
+    lac [drmwrt | (ZFCOR2<<0d12)]
+    dac sf
+    lac [ZBEXT<<0d12]
+    dac sb
+    jsp swr
+    jsp zbsav
+    jsp zbcsv
+    dzm sp
+sc1,
+    dzm i sp
+    idx sp
+    sas [020000]                // skip when banks 0 and 1 are clear
+    jmp sc1
+    lac [ZBEXT<<0d12]
+    dac sp
+scx,
+    dzm i sp
+    idx sp
+    sas [(ZBEXT+1)<<0d12]       // skip when bank ZBEXT is clear
+    jmp scx
+    lac [drmwrt | (ZFZRO<<0d12)]
+    dac sf
+    lac [ZBEXEC<<0d12]
+    dac sb
+    jsp swr
+    lac [(ZBCHR<<0d12) | ZCHRO]
+    dac sp
+sc6,
+    dzm i sp
+    idx sp
+    sas [(ZBCHR<<0d12) | (ZCHRO+ZCHRN)]     // skip when core 6's span is clear
+    jmp sc6
+    jmp i [zboot:ZBBOOT]
+
+sp, 0
+    endloc
+
+// User su's word in the bank 1 table at tab set to the word at v.
+#define SSET(tab, v) lac su; add [(tab) | 010000]; dac sq; lac v; dac i sq
+
+// Makes user su a privileged program, active, on field sv, starting at the PC word spc, extend mode
+// on, no bank protected.
+// Called via jsp, extend mode on.
+// AC and IO are not preserved.
+    local ssx
+sset,
+    dap ssx
+    SSET(ZUST, [ZSACT])
+    SSET(ZUFLD, sv)
+    SSET(ZUSPC, spc)
+    SSET(ZUPRV, [ZPRTAP])
+    SSET(ZUMSK, [0])
+ssx,
+    jmp .
+    endloc
+
+// Writes all of bank sb to drum field sf, from drum address 0, and waits for the end.
+// Called via jsp, with sf the write bit and the field in bits 1-5, sb the bank in bits 2-5.
+// AC and IO are not preserved.
+    local sww, swrx
+swr,
+    dap swrx
+    cli                         // drum address 0, no read
+    dia
+    lio sf                      // count 0, the entire track
+    dwc
+    lio sb
+    dcl
+sww,
+    cks
+    lai
+    and [cksdrm]
+    sza                         // skip when the drum is no longer busy
+    jmp sww
+swrx,
+    jmp .
+    endloc
+
+su, 0
+sv, 0
+spc, 0
+sf, 0
+sb, 0
+sq, 0
+
+constants
+
+start sbeg

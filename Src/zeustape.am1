@@ -1,0 +1,467 @@
+// Memo 39's paper tape reader and punch, each held by one program at a time (M39 p40-41, p56-59,
+// p115).
+// They are in core 6 (ZBCHR) after the file calls, since banks 0 and ZBEXT have no room for them.
+// Included by zeustabc.am1, before its constants.
+// The calls are entered from the trap at level 16, the program's registers at 70-72 of bank 0.
+// The frames pass through a buffer of ZPTWD words for each device, since the user bank is swapped
+// while its program waits.
+// The reader is read a frame at each of its breaks on ZCHRDR (zhrdf).
+// The plugin's rpa toggles the reader's arm, so one read at most is out, marked by zhra.
+// Level 16 sets zhra only while it is 0, and level ZCHRDR alone clears it.
+// A frame read while no transfer is under way is held (zhrh) for the next rrdr.
+// The tick watches a transfer (zhtck, through zxtmr while the transfer counts in zxtmn) and ends it
+// at a silence of ZRDSIL ticks with sense switch 6 off.
+// The punch punches its buffer a frame at each of its breaks on ZCHPCH (zhpnf).
+// rpch starts it while the punch is idle, when no break on ZCHPCH can come.
+// Levels ZCHRDR and ZCHPCH each have their words (zh1..., zh6...).
+// Routines here reach bank 0's words through pointers tagged with ZBEXEC and bank ZBEXT's with
+// ZBEXT.
+
+// rask and pask (M39 p115) give the device to the caller when it is free, and the call skips.
+// When another program holds the device, the call does not skip.
+// When the caller holds it, the call skips and the device is kept.
+// rrel and prel free the caller's device, and are a nop for any other caller.
+// A reader transfer under way is abandoned.
+// From the Interpreter each acts for the user in its IO, for READER, PUNCH and STOP (M39 p40-41).
+// Entered by jmp i from the trap at level 16.
+    local zha1, zha2
+zhras,
+    lac [zhro:ZBCHR]
+    jmp zha1
+zhpas,
+    lac [zhpo:ZBCHR]
+zha1,
+    dac zhp
+    jsp zhwho
+    lac i zhp
+    sad zhu                     // skip unless the caller holds it
+    jmp i [ztsys:ZBEXEC]
+    sas [ZNIL]                  // skip when it is free
+    jmp i [ztpx:ZBEXEC]
+    lac zhu
+    dac i zhp
+    jmp i [ztsys:ZBEXEC]
+zhrrl,
+    lac [zhro:ZBCHR]
+    jmp zha2
+zhprl,
+    lac [zhpo:ZBCHR]
+zha2,
+    dac zhp
+    jsp zhwho
+    lac i zhp
+    sas zhu                     // skip when the caller holds it
+    jmp i [ztpx:ZBEXEC]
+    lac [ZNIL]
+    dac i zhp
+    lac zhp
+    sad [zhro:ZBCHR]            // skip unless it is the reader
+    jsp zhrab
+    jmp i [ztpx:ZBEXEC]
+    endloc
+
+// Puts the user a call acts for in zhu.
+// That is the caller, or for the Interpreter the user in its IO.
+// Called via jsp at level 16.
+// AC is not preserved, IO is preserved.
+    local zhwx
+zhwho,
+    dap zhwx
+    lac i [zxu:ZBEXT]
+    sad [ZINTP]                 // skip unless the Interpreter
+    lac i [072]
+    dac zhu
+zhwx,
+    jmp .
+    endloc
+
+// rrdr 720214 (M39 p56-57), for the reader's holder only, illegal for any other caller.
+// Given with no transfer under way, it clears the reader's buffer, starts a transfer into it, a
+// held frame first, and waits on the call (ZWRDR).
+// Given again once the transfer has ended, it copies the buffer to the ZPTWD words at IO bits 6-17
+// of the user bank, wrapping within the bank, and goes on past the call.
+// While the transfer is still under way, it waits again.
+// Entered by jmp i from the trap at level 16, the program in the user bank.
+    local zhd1, zhd2, zhd3, zhd4, zhdw
+zhrdr,
+    lac i [zxu:ZBEXT]
+    dac zhu
+    lac zhro
+    sas zhu                     // skip when the caller holds the reader
+    jmp i [zcill:ZBEXEC]
+    lac zhrs
+    sad [2]                     // skip unless the transfer has ended
+    jmp zhd3
+    sza                         // skip when none is under way
+    jmp zhdw
+
+// A new transfer.
+// Once zhrs is 1, level ZCHRDR files a frame from the read still out, if any.
+    lac [zhrb:ZBCHR]
+    dac zhp
+    law i ZPTWD
+    dac zhk
+zhd1,
+    dzm i zhp
+    idx zhp
+    isp zhk
+    jmp zhd1
+    dzm zhrn
+    law 1
+    dac zhrs
+
+// A held frame is the first.
+// While one is held no read is out, so none can be filed along with it.
+    lac zhrh
+    sma                         // skip when a frame is held
+    jmp zhd2
+    and [0377]
+    dac zhrb
+    law 1
+    dac zhrn
+    dzm zhrh
+zhd2,
+    law 1
+    dac zhrc
+    idx i [zxtmn:ZBEXT]
+    lac zhrn
+    dac zhrl
+    law i ZRDSIL
+    dac zhrq
+    lac zhra
+    sza                         // skip when no read is out
+    jmp zhdw
+    law 1
+    dac zhra
+    iot 1                       // rpa without the wait bit, so the frame waits for rrb
+zhdw,
+    law ZWRDR
+    jmp i [ztwt:ZBEXEC]
+
+// The transfer has ended, and the buffer is copied out.
+zhd3,
+    jsp zhunc
+    lac i [072]
+    and [07777]
+    ior [ZBUSER<<0d12]
+    dac zhq
+    lac [zhrb:ZBCHR]
+    dac zhp
+    law i ZPTWD
+    dac zhk
+zhd4,
+    lac i zhp
+    dac i zhq
+    idx zhp
+    idx zhq
+    and [(ZBUSER<<0d12) | 07777]
+    dac zhq
+    isp zhk
+    jmp zhd4
+    dzm zhrs
+    jmp i [ztpx:ZBEXEC]
+    endloc
+
+// rpch 720314 (M39 p58-59), for the punch's holder only, illegal for any other caller.
+// The ZPTWD words at IO bits 6-17 of the user bank, wrapping within the bank, are copied to the
+// punch's buffer, the first frame is given here, and the program goes on while the punch's breaks
+// give the rest (zhpnf).
+// While the punch still has the last buffer's frames, the program waits on the call (ZWPCH).
+// Entered by jmp i from the trap at level 16, the program in the user bank.
+    local zhc1, zhcw
+zhrpc,
+    lac i [zxu:ZBEXT]
+    dac zhu
+    lac zhpo
+    sas zhu                     // skip when the caller holds the punch
+    jmp i [zcill:ZBEXEC]
+    lac zhps
+    sza                         // skip when the punch is idle
+    jmp zhcw
+    lac i [072]
+    and [07777]
+    ior [ZBUSER<<0d12]
+    dac zhq
+    lac [zhpb:ZBCHR]
+    dac zhp
+    law i ZPTWD
+    dac zhk
+zhc1,
+    lac i zhq
+    dac i zhp
+    idx zhp
+    idx zhq
+    and [(ZBUSER<<0d12) | 07777]
+    dac zhq
+    isp zhk
+    jmp zhc1
+
+// The punch is idle, so no break on ZCHPCH comes while the first frame is given from here.
+    dzm zhpk
+    law 1
+    dac zhps
+    jsp zhpnf
+    jmp i [ztpx:ZBEXEC]
+zhcw,
+    law ZWPCH
+    jmp i [ztwt:ZBEXEC]
+    endloc
+
+// Abandons the reader's transfer.
+// No frame is filed from here on, and the read still out, if any, is held for the next rrdr.
+// The transfer is no longer counted (zhunc).
+// Called via jsp at level 16.
+// AC is not preserved, IO is preserved.
+    local zhabx
+zhrab,
+    dap zhabx
+    dzm zhrs
+    dzm zhrn
+    jsp zhunc
+zhabx,
+    jmp .
+    endloc
+
+// Takes the reader's transfer out of the count in zxtmn, if it was counted, so the tick stops
+// watching it.
+// Called via jsp at level 16.
+// AC is not preserved, IO is preserved.
+    local zhucx
+zhunc,
+    dap zhucx
+    lac zhrc
+    sza i                       // skip when counted
+    jmp zhucx
+    dzm zhrc
+    law i 1
+    add i [zxtmn:ZBEXT]
+    dac i [zxtmn:ZBEXT]
+zhucx,
+    jmp .
+    endloc
+
+// Frees both devices when user IO holds them, for LOGIN and logout (M39 p40-41).
+// A reader transfer under way is abandoned, and the punch's buffer is punched to its end.
+// Called via jsp i from zxxfr in bank ZBEXT, level 16.
+// AC is not preserved, IO is preserved.
+    local zhlx
+zhrlu,
+    dac zhlx
+    dio zhu
+    lac zhpo
+    sad zhu                     // skip unless the user holds the punch
+    lac [ZNIL]
+    dac zhpo
+    lac zhro
+    sas zhu                     // skip when the user holds the reader
+    jmp i zhlx
+    lac [ZNIL]
+    dac zhro
+    jsp zhrab
+    jmp i zhlx
+
+zhlx, 0
+    endloc
+
+// Makes the devices free and idle at the start, with no read out, nothing held and the punch idle.
+// Called via jsp i from zxinit in bank ZBEXT, breaks off.
+// AC is not preserved, IO is preserved.
+    local zhinx
+zhini,
+    dac zhinx
+    lac [ZNIL]
+    dac zhro
+    dac zhpo
+    dzm zhrs
+    dzm zhra
+    dzm zhrn
+    dzm zhrh
+    dzm zhrc
+    dzm zhps
+    jmp i zhinx
+
+zhinx, 0
+    endloc
+
+// Takes the reader's frame with rrb at level ZCHRDR.
+// While a transfer is under way the frame is filed, frame 2k+1 in bits 10-17 of word k and frame
+// 2k+2 in bits 1-8, and the next read is given while the buffer has room.
+// A full buffer ends the transfer, for the tick to see.
+// With no transfer under way the frame is held for the next rrdr, and no read is given.
+// Called via jsp i from zrdrb in bank 0.
+// AC and IO are not preserved.
+    local zh11, zh12, zh1x, zh1p, zh1f
+zhrdf,
+    dac zh1x
+    rrb
+    dzm zhra
+    dio zh1f
+    lac zhrs
+    sas [1]                     // skip when a transfer is under way
+    jmp zh11
+    cli
+    lac zhrn
+    rcr 1s                      // AC the word, IO bit 0 set for the word's second frame
+    add [zhrb:ZBCHR]
+    dac zh1p
+    lac zh1f
+    and [0377]
+    spi                         // skip for the word's first frame
+    ral 9s
+    ior i zh1p
+    dac i zh1p
+    idx zhrn
+    sad [ZPTFR]                 // skip unless the buffer is full
+    jmp zh12
+    law 1
+    dac zhra
+    iot 1                       // rpa without the wait bit
+    jmp i zh1x
+zh12,
+    law 2
+    dac zhrs
+    jmp i zh1x
+zh11,
+    lac zh1f
+    and [0377]
+    ior [0400000]
+    dac zhrh
+    jmp i zh1x
+
+zh1x, 0
+zh1p, 0
+zh1f, 0
+    endloc
+
+// Gives the punch's next frame with ppa, not waiting, from a buffer laid out as rrdr's.
+// When all ZPTFR are punched, it makes the punch idle and asks the tick to look, for a program in
+// ZWPCH.
+// Called via jsp i from zpchb in bank 0 at level ZCHPCH, and via jsp from rpch at level 16 while
+// the punch is idle.
+// AC and IO are not preserved.
+    local zh69, zh6x, zh6p
+zhpnf,
+    dac zh6x
+    lac zhpk
+    sad [ZPTFR]                 // skip unless every frame is punched
+    jmp zh69
+    cli
+    rcr 1s                      // AC the word, IO bit 0 set for the word's second frame
+    add [zhpb:ZBCHR]
+    dac zh6p
+    lac i zh6p
+    spi                         // skip for the word's first frame
+    rar 9s
+    and [0377]
+    lia
+    idx zhpk
+    iot 5                       // ppa without the wait bit, a break on ZCHPCH a frame's time on
+    jmp i zh6x
+zh69,
+    dzm zhps
+    law 1
+    dac i [zwkrq:ZBEXEC]
+    jmp i zh6x
+
+zh6x, 0
+zh6p, 0
+    endloc
+
+// Returns AC not 0 when a program waiting on a paper tape call can go on.
+// In ZWRDR that is when the reader's transfer has ended, and in ZWPCH when the punch is idle.
+// IO is the wait, and is preserved.
+// Called via jsp i from zwake at level 17 and from zwak1 at level 17 or ZCHWAK.
+    local zhw1, zhwx
+zhwk,
+    dac zhwx
+    dio zhwc
+    lac zhwc
+    sad [ZWPCH]                 // skip unless it waits for the punch
+    jmp zhw1
+    lac zhrs
+    sas [2]                     // skip when the transfer has ended
+    cla
+    jmp i zhwx
+zhw1,
+    lac zhps
+    xor [1]
+    jmp i zhwx
+
+zhwx, 0
+zhwc, 0
+    endloc
+
+// The tick's watch on a reader transfer.
+// The transfer ends when level ZCHRDR has filled the buffer, or at ZRDSIL ticks without a frame
+// while sense switch 6 is off.
+// With the switch on, the next tape's frames go on into the buffer (M39 p57).
+// An ended transfer is no longer counted in zxtmn, and zwake is asked to look, for the program in
+// ZWRDR.
+// Of the words the tick reads, level ZCHRDR writes the frame count and, when the buffer is full,
+// zhrs.
+// The tick keeps zhrl and zhrq.
+// Called via jsp i from zxtmr in bank ZBEXT, level 17.
+// AC is not preserved, IO is preserved.
+    local zht2, zht8, zht9, zhtx
+zhtck,
+    dac zhtx
+    lac zhrc
+    sza i                       // skip when a transfer is counted
+    jmp i zhtx
+    lac zhrs
+    sad [2]                     // skip unless the buffer is full
+    jmp zht9
+    lac zhrn
+    sad zhrl                    // skip when a frame came since the last tick
+    jmp zht2
+    dac zhrl
+    law i ZRDSIL
+    dac zhrq
+    jmp i zhtx
+zht2,
+    isp zhrq
+    jmp i zhtx
+    szs 60                      // skip when sense switch 6 is off
+    jmp zht8
+zht9,
+    law 2
+    dac zhrs
+    dzm zhrc
+    law i 1
+    add i [zxtmn:ZBEXT]
+    dac i [zxtmn:ZBEXT]
+    law 1
+    dac i [zwkrq:ZBEXEC]
+    jmp i zhtx
+
+// Switch 6 is on, and the silence is looked at again next tick.
+zht8,
+    law i 1
+    dac zhrq
+    jmp i zhtx
+
+zhtx, 0
+    endloc
+
+// The devices' words, written at level 16 or 17 unless a level is named.
+zhro, ZNIL                      // the reader's holder, ZNIL when free
+zhpo, ZNIL                      // the punch's
+zhrs, 0                         // the transfer, 0 none, 1 on, 2 ended, written at ZCHRDR also
+zhra, 0                         // 1 while a read is out, set at 16 while 0, cleared at ZCHRDR
+zhrn, 0                         // the frames filed, written at ZCHRDR while a transfer is under way
+zhrh, 0                         // 0, or a frame held for the next rrdr, with bit 0 set, at ZCHRDR
+zhrc, 0                         // 1 while the transfer counts in zxtmn
+zhrl, 0                         // the frame count the tick saw last
+zhrq, 0                         // the tick's count of silent ticks, up from -ZRDSIL
+zhps, 0                         // 1 while the punch punches its buffer, cleared at ZCHPCH
+zhpk, 0                         // the punch's next frame, written at ZCHPCH while it punches
+zhu, 0                          // the user a call acts for
+zhp, 0                          // the calls' pointers and count
+zhq, 0
+zhk, 0
+
+// The buffers, in memo 39's layout, frame 2k+1 in bits 10-17 of word k and frame 2k+2 in bits 1-8.
+zhrb,
+    table ZPTWD, 0
+zhpb,
+    table ZPTWD, 0

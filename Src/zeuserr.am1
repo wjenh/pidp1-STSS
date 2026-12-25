@@ -1,0 +1,462 @@
+// The Error phantom of Zeus is privileged and swapped from drum field ZFERR.
+// It runs in the place of the user it serves and is charged to that user (THOR p6).
+// For each order the trap posts when it makes an ordinary program dormant, the phantom types memo
+// 39's report on the user's console (M39 p118).
+//   <message> for user <n>
+//   ac = <ac>   pc = <pc>   io = <io>
+//   instr = <instruction>
+// pc is where the instruction is, the one before the saved PC, and the instruction is read from the
+// user's field.
+// Then the dot is typed.
+// The trap has put the console in line mode, so the console is the Interpreter's again.
+// A halt is as if the user typed the call's S.
+// The messages are memo 39's four, igl iot, igl op, igl mem ref and igl halt.
+// A program that gave thor is stopped as if its user typed the call's S (M39 p109), and only the
+// dot is typed.
+// For each order a disk slot's flushed request posts (ZOFLU, zeusfile.am1), the phantom types memo
+// 39's report (M39 p120), in memo 39's lower case, the numbers in decimal.
+// The phantom takes it from the user's report in core 6 (ZFFL), which it frees for the next.
+//   flushed at record no. <record>
+//   of file <magic number>
+//   for reason <reason>, <its abbreviation>
+// Included by a tape that carries the in-core section, which writes the image of bank ZEBANK to
+// field ZFERR.
+// It runs in the user bank, from phbeg, with extend mode on and no bank protected.
+
+#ifndef IB1
+#define IB1(x) (010000 | (x))     // a bank 1 address, for the in-core section's tables
+#endif
+
+#ifndef ZEBANK
+#define ZEBANK 5
+#endif
+
+bank ZEBANK
+0100/
+
+phbeg,
+phmn,
+    lac [phmn]
+    ZCWRK
+    dio phw
+    lac phw
+    and [ZOARG]
+    dac phu
+    lac phw
+    and [07700]
+    sad [ZOFLU]                 // skip unless a flushed disk request
+    jmp phfl
+    sas [ZOERR]                 // skip on a report
+    jmp phmn
+
+// The message, by the reason.
+// A reason not Odin's is not reported.
+    lac phu
+    add [IB1(ZUREA)]
+    dac php
+    lac i php
+    sad [ZRTHR]                 // skip unless the program gave thor
+    jmp phdot
+    sub [1]
+    dac phr
+    spa                         // skip from ZRIOT on
+    jmp phmn
+    sub [4]
+    sma                         // skip through ZRHLT
+    jmp phmn
+    lac phr
+    add [phmt]
+    dap ph1
+ph1,
+    lac .
+    dac phs
+    jsp phtxt
+    lac [phfor]
+    dac phs
+    jsp phtxt
+    lac phu
+    dac phv
+    jsp phoc2
+    lio [012]
+    ZCETYP
+
+// The registers, and where.
+    lac [phac]
+    dac phs
+    jsp phtxt
+    lac phu
+    add [IB1(ZUSAC)]
+    jda phoc6
+    lac [phpc]
+    dac phs
+    jsp phtxt
+    lac phu
+    add [IB1(ZUSPC)]
+    dac php
+    lac i php
+    and [07777]
+    add [07777]
+    and [07777]
+    dac phpa
+    dac phv
+    law 4
+    dac phdg
+    jsp phoct
+    lac [phio]
+    dac phs
+    jsp phtxt
+    lac phu
+    add [IB1(ZUSIO)]
+    jda phoc6
+    lio [012]
+    ZCETYP
+
+// The instruction, from the user's field.
+    lac [phin]
+    dac phs
+    jsp phtxt
+    lac phu
+    add [ZFUSR]
+    ral 6s
+    ral 6s
+    ior [drmrd]
+    ior phpa
+    lia
+    dia
+    lio [1]
+    dwc
+    lio [phwd]
+    dcl
+    lac phwd
+    dac phv
+    law 6
+    dac phdg
+    jsp phoct
+phdot,
+    lio [012]
+    ZCETYP
+    lio ['.']
+    ZCETYP
+    jmp phmn
+
+// A flushed disk request's report, word 0 the record, word 1 the reason and the magic number.
+    local phf1, phf2, phf3
+phfl,
+    lac phu
+    sub [ZNUSER]
+    sma                         // skip for a user
+    jmp phmn
+    lac phu
+    ral 1s
+    add [ZFFL]
+    dac php
+    lac i php
+    dac phr
+    idx php
+    lac i php
+    sza i                       // skip when a report is there
+    jmp phmn
+    dac phwd
+    dzm i php
+    lio [012]
+    ZCETYP
+    lac [phfm1]
+    dac phs
+    jsp phtxt
+    lac phr
+    dac phv
+    jsp phdec
+    lio [012]
+    ZCETYP
+    lac [phfm2]
+    dac phs
+    jsp phtxt
+    lac phwd
+    and [7777]
+    dac phv
+    jsp phdec
+    lio [012]
+    ZCETYP
+    lac [phfm3]
+    dac phs
+    jsp phtxt
+    lac phwd
+    rar 6s
+    rar 6s
+    and [77]
+    dac phrn
+    dac phv
+    jsp phdec
+    lac [phfm4]
+    dac phs
+    jsp phtxt
+
+// Its abbreviation, from the table of reasons.
+    law phfr
+    dap phf1
+phf1,
+    lac .
+    sza i                       // skip until the table's end
+    jmp phf2
+    sad phrn                    // skip unless this reason
+    jmp phf2
+    idx phf1
+    idx phf1
+    jmp phf1
+phf2,
+    idx phf1
+    dap phf3
+phf3,
+    lac .
+    dac phs
+    jsp phtxt
+    lio [012]
+    ZCETYP
+    jmp phmn
+    endloc
+
+// Types phv, not negative, in decimal, with no leading zeros.
+// Called via jsp.
+// AC and IO are not preserved.
+    local phe1, phe2, phe3, phe4, phe5, phex
+phdec,
+    dap phex
+    law phpow
+    dap phe1
+    dzm phk                     // 1 once a digit is typed
+phe1,
+    lac .
+    dac phx
+    dzm phn
+phe2,
+    lac phv
+    sub phx
+    spa                         // skip while the power goes in
+    jmp phe3
+    dac phv
+    idx phn
+    jmp phe2
+phe3,
+    lac phx
+    sad [1]                     // skip unless the last digit, always typed
+    jmp phe4
+    lac phn
+    ior phk
+    sza i                       // skip once there is a digit to type
+    jmp phe5
+phe4,
+    law 1
+    dac phk
+    lac phn
+    add ['0']
+    dac phc
+    lio phc
+    ZCETYP
+phe5,
+    lac phx
+    sad [1]                     // skip unless the last digit was typed
+    jmp phex
+    idx phe1
+    jmp phe1
+phex,
+    jmp .
+    endloc
+
+// Types the bank 1 word whose address arrives in AC, in six octal digits.
+// Called via jda, the address in its first word.
+// AC and IO are not preserved.
+    local phc6x
+phoc6,
+    0
+    dap phc6x
+    lac i phoc6
+    dac phv
+    law 6
+    dac phdg
+    jsp phoct
+phc6x,
+    jmp .
+    endloc
+
+// Types phv's phdg low octal digits.
+// Called via jsp.
+// AC and IO are not preserved.
+    local pho1, pho2, pho3, phox
+phoct,
+    dap phox
+    lac phv
+    dac phx
+    lac phdg
+    sub [6]
+    dac phn
+pho1,
+    lac phn
+    sza i                       // skip while digits remain to pass
+    jmp pho2
+    lac phx
+    ral 3s
+    dac phx
+    idx phn
+    jmp pho1
+pho2,
+    lac phdg
+    cma
+    dac phn
+pho3,
+    lac phx
+    ral 3s
+    dac phx
+    and [7]
+    add ['0']
+    dac phc
+    lio phc
+    ZCETYP
+    isp phn
+    jmp pho3
+phox,
+    jmp .
+    endloc
+
+// Types phv, below 0100, in octal, its high digit only when not zero, as a user number is typed
+// (M39 p118).
+// Called via jsp.
+// AC and IO are not preserved.
+    local phd1, phd2, phd3, phdx
+phoc2,
+    dap phdx
+    dzm phn
+phd1,
+    lac phv
+    sub [010]
+    spa                         // skip while 010 goes in
+    jmp phd2
+    dac phv
+    idx phn
+    jmp phd1
+phd2,
+    lac phn
+    sza i                       // skip when there is a high digit
+    jmp phd3
+    add ['0']
+    dac phc
+    lio phc
+    ZCETYP
+phd3,
+    lac phv
+    add ['0']
+    dac phc
+    lio phc
+    ZCETYP
+phdx,
+    jmp .
+    endloc
+
+// Types the ascii string at phs.
+// Called via jsp.
+// AC and IO are not preserved.
+    local pht1, pht2, pht3, phtx
+phtxt,
+    dap phtx
+    dzm phk
+pht1,
+    lac phk
+    sar 1s
+    add phs
+    dap pht2
+pht2,
+    lac .
+    dac phx
+    lac phk
+    and [1]
+    sza                         // skip for the first of the word
+    jmp pht3
+    lac phx
+    sar 9s
+    dac phx
+pht3,
+    lac phx
+    and [0777]
+    sza i                       // skip until the string's end
+    jmp phtx
+    dac phc
+    lio phc
+    ZCETYP
+    idx phk
+    jmp pht1
+phtx,
+    jmp .
+    endloc
+
+// The messages, by reason, for ZRIOT, ZRINS, ZRMEM and ZRHLT.
+phmt,
+    phm1; phm2; phm3; phm4
+phm1,
+    ascii "igl iot"
+phm2,
+    ascii "igl op"
+phm3,
+    ascii "igl mem ref"
+phm4,
+    ascii "igl halt"
+phfor,
+    ascii " for user "
+phac,
+    ascii "ac = "
+phpc,
+    ascii "   pc = "
+phio,
+    ascii "   io = "
+phin,
+    ascii "instr = "
+phfm1,
+    ascii "flushed at record no. "
+phfm2,
+    ascii "of file "
+phfm3,
+    ascii "for reason "
+phfm4,
+    ascii ", "
+
+// The flush reasons (zeus.ah's ZFR...) and their abbreviations (M39 p120).
+// A reason not there gets the last, which is empty.
+phfr,
+    ZFRNW; phfa1
+    ZFRFN; phfa2
+    ZFRZB; phfa3
+    ZFRDM; phfa4
+    ZFRWB; phfa5
+    0; phfa6
+phfa1,
+    ascii "nwr"
+phfa2,
+    ascii "fnp"
+phfa3,
+    ascii "zbc"
+phfa4,
+    ascii "dmu"
+phfa5,
+    ascii "wbn"
+phfa6,
+    0
+
+// The powers of ten phdec divides by.
+phpow,
+    0d100000; 0d10000; 0d1000; 0d100; 0d10; 1
+
+// The phantom's words.
+phw, 0                          // the work call's answer
+phu, 0                          // the user reported
+php, 0
+phr, 0
+phs, 0
+phk, 0
+phv, 0
+phx, 0
+phn, 0
+phc, 0
+phdg, 0
+phpa, 0                         // where the instruction is
+phwd, 0                         // the instruction
+phrn, 0                         // a flushed request's reason, kept since phdec uses up phv
+
+constants

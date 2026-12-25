@@ -1,0 +1,644 @@
+Zeus txcopy
+// TXCOPY, the program of Zeus that cleans up and copies files, and punches and reads texts on paper
+// tape (memo 39, Appendix III).
+// It is an ordinary user program on memo 39's calls, kept on the disk as file 387 xtxcopy.
+// The command TXCOPY loads it and starts it at 0.
+// It types its four options and is answered with an option's number and a semicolon or a return.
+// It types what the option will do and gives the console to the Interpreter.
+// The user opens the files and types T; to continue.
+//   1  writes the text on internal file 3 afresh on file 1.
+//      Records freed, room left in records and page boundaries deleted are left out, and the
+//      directory is made from the marks found.
+//   2  copies the records of file 3, a text or not, to file 1 as they are.
+//      A longer file 1 keeps its records past them.
+//   3  punches the text on file 3.
+//   4  reads such a tape into file 1.
+// File 1 is lengthened as needed, and what it held is lost.
+// The program types "Done" at the end and gives the console back, and T; asks for another option.
+// When a file is not right the program says so, and T; tries the same option again.
+// The tape is the text as one stream of the system's codes.
+// Each line of tape has a code in holes 1 to 6, with hole 8 punched and hole 7 blank, as the PDP-1
+// punches a word in binary.
+// The tape has a mark where a page begins, and a text record's end at its end.
+// A line without hole 8 is passed over, so blank tape can be anywhere.
+// TXCOPY needs zeusulib.am1 and zeustext.am1.
+// 23-Dec-2026, Claude, created.
+// 24-Dec-2026, Claude, the comments cleaned for release.
+#include "zeus.ah"
+
+#define ANSC 0d72               // the codes asked of an answer (zurdb), three to a word
+#define KONE 011                // the code of 1, the first option
+#define NOPT 4                  // the options
+#define ODUP 1                  // the option duplicate, less 1
+#define OPUN 2                  // the option punch, the first of the two for tape
+#define ORDT 3                  // the option read
+#define HOLE8 0200
+#define DUR 5                   // the records a duplicate moves at a time, a track's
+#define TBLNK 020               // buffers of blank tape in a row, 17 feet, that mean no more tape
+
+0/
+    jmp go                      // started at 0
+
+0100/
+
+#define ZTWRITER
+#define ZTSOURCE
+#include "zeustext.am1"
+
+go,
+    jsp zuini
+    law mhdr
+    lio [023]
+    jda zutyb
+menu,
+    law mopt
+    lio [025]
+    jda zutyb
+    law mmen
+    lio [0111]
+    jda zutyb
+ask,
+    jsp ans
+    jsp anc
+    dac opt
+    jsp anc
+    sad [ZPCR]                  // skip unless the answer's end
+    jmp as1
+    sad [ZPSEM]                 // skip unless the answer's end
+    jmp as1
+    jmp as2
+as1,
+    lac opt
+    sub [KONE]
+    spa                         // skip from the first
+    jmp as2
+    dac opt
+    sub [NOPT]
+    spa                         // skip past the last
+    jmp as3
+as2,
+    law mopt
+    lio [025]
+    jda zutyb
+    jmp ask
+
+// Types what the option will do.
+as3,
+    lac opt
+    ral 1s
+    add [mtab]
+    dac ptr
+    lac i ptr
+    dac cnt
+    idx ptr
+    lio i ptr
+    lac cnt
+    jda zutyb
+    law mset
+    lio [030]
+
+// Types the message at AC, IO codes of it, and gives the console to the Interpreter.
+// The user's T; continues the program after ZCTHOR.
+hand,
+    jda zutyb
+    ZCTHOR
+
+// Internal file 3 must be open, and must be a text unless the option is a duplicate.
+    lac opt
+    sad [ORDT]                  // skip unless a tape is read
+    jmp ck2
+    law 3
+    dac zuif
+    lac opt
+    sad [ODUP]                  // skip unless a duplicate
+    jmp ck1
+    jsp ztopn
+    sza i                       // skip unless a text
+    jmp ck2
+    sad [1]                     // skip when a file is open
+    jmp no3
+    law mnt3
+    lio [027]
+    jmp hand
+ck1,
+    jsp zuinf
+    sza                         // skip when none is open
+    jmp ck2
+no3,
+    law mno3
+    lio [025]
+    jmp hand
+
+// Internal file 1 must be open, allowed to be written, and not the same file as file 3.
+ck2,
+    lac opt
+    sad [OPUN]                  // skip unless a tape is punched
+    jmp pun
+    jsp ztwok
+    sza i                       // skip unless it may be written
+    jmp ck3
+    sad [1]                     // skip when a file is open
+    jmp no1
+    law mnw1
+    lio [034]
+    jmp hand
+no1,
+    law mno1
+    lio [025]
+    jmp hand
+ck3,
+    lac opt
+    sad [ORDT]                  // skip unless a tape is read
+    jmp rdt
+    lac zumgt
+    sad zumgt+2                 // skip for two files
+    jmp sam
+    lac opt
+    sad [ODUP]                  // skip unless a duplicate
+    jmp dup
+
+// The cleanup puts the text's characters, from page 1, into a new text.
+    jsp ztwnw
+    sza                         // skip when begun
+    jmp nfy
+    law 3
+    dac zuif
+    law ztcod
+    dac ztsrc
+    lio [1]
+    jsp ztpag
+    sza                         // skip when there
+    jmp bad
+cpy,
+    jsp ztgch
+    sad [ZTEND]                 // skip unless the text's end
+    jmp cpe
+    sad [ZTBAD]                 // skip unless unreadable
+    jmp bad
+    lia
+    jsp ztput
+    sza                         // skip when written
+    jmp nfy
+    jmp cpy
+cpe,
+    jsp ztwcl
+    sza                         // skip when written
+    jmp nfy
+don,
+    law mdon
+    lio [7]
+
+// Types the message at AC, IO codes of it, and ends the option.
+// A tape's device is given back.
+fin,
+    jda zutyb
+    lac opt
+    sub [OPUN]
+    spa                         // skip for a tape
+    jmp fi1
+    ZCRREL
+    ZCPREL
+fi1,
+    ZCTHOR
+    jmp menu
+
+sam,
+    law msam
+    lio [035]
+    jmp hand
+bad,
+    law mbad
+    lio [026]
+    jmp fin
+nfy,
+    sad [ZTWPG]                 // skip unless too many pages
+    jmp nf1
+nf2,
+    law mnot
+    lio [015]
+    jmp fin
+nf1,
+    law mmny
+    lio [021]
+    jmp fin
+
+// The duplicate.
+// File 1 is made as long as file 3.
+// Its first record is a new file's until the last transfer, which writes that record, so a copy cut
+// short is not a text or a program.
+dup,
+    lac zurct+2
+    sza i                       // skip when file 3 has records
+    jmp nf2
+du1,
+    lac zurct
+    sub zurct+2
+    sma                         // skip while file 1 is shorter
+    jmp du2
+    jsp zuext
+    sza                         // skip when lengthened
+    jmp nf2
+    jmp du1
+du2,
+    law ztodr
+    dac ptr
+du3,
+    dzm i ptr
+    idx ptr
+    sas [ztodr+ZDRWD]           // skip at the record's end
+    jmp du3
+    law ztodr
+    lio [1]
+    jda zudwr
+    sza                         // skip when written
+    jmp nf2
+
+// Finds the last transfer's first record, then makes the transfers down to record 1's.
+    law 1
+    dac dkb+3
+du4,
+    lac zurct+2
+    sub dkb+3
+    sub [DUR]
+    spa                         // skip while another transfer follows
+    jmp du5
+    lac dkb+3
+    add [DUR]
+    dac dkb+3
+    jmp du4
+du5,
+    lac zurct+2
+    sub dkb+3
+    add [1]
+    dac dkb+4
+    sub [DUR]
+    spa                         // skip for a full transfer
+    jmp du6
+    law DUR
+    dac dkb+4
+du6,
+    law 3
+    dac dkb
+    law 1
+    dac dkb+1
+    lio [dkb]
+    ZCDDSM
+    law 1
+    dac dkb
+    law 2
+    dac dkb+1
+    lio [dkb]
+    ZCDDSM
+    lac dkb+3
+    sub [DUR]
+    spa                         // skip while records are left
+    jmp don
+    dac dkb+3
+    jmp du5
+
+// The words for ddsm are the file, 1 to read or 2 to write, the buffer, the first record and the
+// number of records.
+dkb, 0; 0; dbuf; 0; 0
+
+// Punches a blank buffer, the text, then blanks to the end of the buffer and one more blank buffer.
+pun,
+    ZCPASK                      // skips when the punch is given
+    jmp pby
+    jsp tcl
+    lio [tbuf]
+    ZCRPCH
+    law tpc
+    dac ztwsk
+    dzm ztwes
+    law ztcod
+    dac ztsrc
+    lio [1]
+    jsp ztpag
+    sza                         // skip when there
+    jmp bad
+pu1,
+    jsp ztgch
+    sad [ZTEND]                 // skip unless the text's end
+    jmp pu2
+    sad [ZTBAD]                 // skip unless unreadable
+    jmp bad
+    lia
+    jsp ztenc
+    jmp pu1
+pu2,
+    lio [ZTESC]
+    jsp tpc
+    lio [ZTEER]
+    jsp tpc
+pu3,
+    lac ptr
+    sas [tbuf]                  // skip at a buffer's start
+    jmp pu4
+    lac hlf
+    sza i                       // skip after an odd line
+    jmp pu5
+pu4,
+    lio [0]
+    jsp tpf
+    jmp pu3
+pu5,
+    jsp tcl
+    lio [tbuf]
+    ZCRPCH
+    jmp don
+pby,
+    law mpbs
+    lio [015]
+    jmp hand
+
+// Reads the tape's codes in place of a text record's into a new text.
+// The text record's end on the tape ends them.
+rdt,
+    ZCRASK                      // skips when the reader is given
+    jmp rby
+    jsp ztwnw
+    sza                         // skip when begun
+    jmp nfy
+    law tpr
+    dac ztsrc
+    dzm ztcs
+    dzm ztbuf+ZTRFW
+    dzm cnt
+    dzm blk
+    dzm enc
+    jmp cpy
+rby,
+    law mrbs
+    lio [016]
+    jmp hand
+
+opt, 0                          // the option, less 1
+ptr, 0
+cnt, 0                          // the lines left in tbuf
+hlf, 0                          // 1 when the next line is the second of its word
+blk, 0                          // the buffers read since a line with hole 8
+enc, 0                          // the code tpr gave last past the tape's end
+
+// Punches the code in IO.
+// Called via jsp.
+// AC and IO are not preserved.
+    local tcx
+tpc,
+    dap tcx
+    lai
+    ior [HOLE8]
+    lia
+    jsp tpf
+tcx,
+    jmp .
+    endloc
+
+// Puts the line in IO in tbuf, which is punched when full.
+// Called via jsp after tcl.
+// AC and IO are not preserved.
+    local tf1, tfx
+tpf,
+    dap tfx
+    lac hlf
+    sza                         // skip for an odd line
+    jmp tf1
+    dio i ptr
+    idx hlf
+    jmp tfx
+tf1,
+    lai
+    ral 9s
+    ior i ptr
+    dac i ptr
+    dzm hlf
+    idx ptr
+    sas [tbuf+ZPTWD]            // skip when full
+    jmp tfx
+    law tbuf
+    dac ptr
+    lia
+    ZCRPCH
+tfx,
+    jmp .
+    endloc
+
+// Makes tbuf blank, to be filled from its start.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local tl1, tlx
+tcl,
+    dap tlx
+    law tbuf
+    dac ptr
+tl1,
+    dzm i ptr
+    idx ptr
+    sas [tbuf+ZPTWD]            // skip at its end
+    jmp tl1
+    law tbuf
+    dac ptr
+    dzm hlf
+tlx,
+    jmp .
+    endloc
+
+// Takes the tape's next code, for ztgch.
+// Past the end of a tape that has no text record's end, tpr gives the escape and a space by turns,
+// which ztgch takes for a bad record.
+// Called via jsp.
+// AC is the code, IO is not preserved.
+    local tr1, tr2, tr3, tr4, tr9, trx, trw
+tpr,
+    dap trx
+tr1,
+    lac cnt
+    sza                         // skip when the buffer is used up
+    jmp tr2
+    lac blk
+    sad [TBLNK]                 // skip while there may be more tape
+    jmp tr9
+    idx blk
+    law tbuf
+    dac ptr
+    lia
+    ZCRRDR
+    law ZPTFR
+    dac cnt
+    dzm hlf
+tr2,
+    lac cnt
+    sub [1]
+    dac cnt
+    lac hlf
+    sza                         // skip for an odd line
+    jmp tr3
+    lac i ptr
+    dac trw
+    idx hlf
+    jmp tr4
+tr3,
+    dzm hlf
+    lac i ptr
+    rar 9s
+    dac trw
+    idx ptr
+tr4,
+    lac trw
+    and [HOLE8]
+    sza i                       // skip for a code
+    jmp tr1
+    dzm blk
+    lac trw
+    and [077]
+trx,
+    jmp .
+tr9,
+    lac enc
+    xor [ZTESC]
+    dac enc
+    jmp trx
+
+trw, 0                          // the line, in bits 10-17
+    endloc
+
+// Reads an answer, for anc to take from its start.
+// Called via jsp.
+// AC and IO are not preserved.
+    local anx
+ans,
+    dap anx
+    law abuf
+    lio [ANSC]
+    jda zurdb
+    law abuf
+    dac ztp
+    dzm ztk
+anx,
+    jmp .
+    endloc
+
+// Takes the answer's next code, passing over spaces and case codes.
+// Called via jsp.
+// AC is the code, IO is preserved.
+    local an1, acx
+anc,
+    dap acx
+an1,
+    jsp ztcod
+    sza i                       // skip unless a space
+    jmp an1
+    sad [ZPUPS]                 // skip unless a case code
+    jmp an1
+    sad [ZPLWS]                 // skip unless a case code
+    jmp an1
+acx,
+    jmp .
+    endloc
+
+// Each option's message, which types what the option will do, and the message's codes.
+mtab,
+    mop1; 073
+    mop2; 070
+    mop3; 056
+    mop4; 061
+
+// The messages.
+// Each is a stream that begins in the lower case, three codes to a word.
+mhdr,                           // a return, ".....TXCOPY.....", 19 codes
+    0737575; 0757575; 0704551; 0244041; 0527275; 0757575
+    0757777
+mopt,                           // a return, "TYPE OPTION NUMBER", a return, 21 codes
+    0737045; 0524126; 0004041; 0453240; 0370037; 0463623
+    0264373
+// "1. CLEAN UP BAD TEXT", a return, "2. DUPLICATE FILE", a return, "3. PUNCH TAPE", a return, "4.
+// READ TAPE", a return, 73 codes.
+mmen,
+    0117500; 0702435; 0262237; 0004641; 0002322; 0250045
+    0265145; 0737212; 0750070; 0254641; 0353224; 0224526
+    0002732; 0352673; 0721375; 0007041; 0463724; 0310045
+    0224126; 0737214; 0750070; 0432622; 0250045; 0224126
+    0737777
+// "Option 1 Clean up bad text", a return, "will copy file 3 into file 1", 59 codes.
+mop1,
+    0704072; 0414532; 0403700; 0110070; 0247235; 0262237
+    0004641; 0002322; 0250045; 0265145; 0735032; 0353500
+    0244041; 0520027; 0323526; 0001300; 0323745; 0400027
+    0323526; 0001177
+// "Option 2 Duplicate file", a return, "will copy file 3 into file 1", 56 codes.
+mop2,
+    0704072; 0414532; 0403700; 0120070; 0257246; 0413532
+    0242245; 0260027; 0323526; 0735032; 0353500; 0244041
+    0520027; 0323526; 0001300; 0323745; 0400027; 0323526
+    0001177
+// "Option 3 Punch tape", a return, "will punch from file 3", 46 codes.
+mop3,
+    0704072; 0414532; 0403700; 0130070; 0417246; 0372431
+    0004522; 0412673; 0503235; 0350041; 0463724; 0310027
+    0434036; 0002732; 0352600; 0137777
+// "Option 4 Read tape", a return, "will read tape into file 1", 49 codes.
+mop4,
+    0704072; 0414532; 0403700; 0140070; 0437226; 0222500
+    0452241; 0267350; 0323535; 0004326; 0222500; 0452241
+    0260032; 0374540; 0002732; 0352600; 0117777
+mset,                           // a return, "set files and continue", a return, 24 codes
+    0734426; 0450027; 0323526; 0440022; 0372500; 0244037
+    0453237; 0462673
+mno3,                           // "File 3 is not open", a return, 21 codes
+    0702772; 0323526; 0001300; 0324400; 0374045; 0004041
+    0263773
+mnt3,                           // "File 3 is not a text", a return, 23 codes
+    0702772; 0323526; 0001300; 0324400; 0374045; 0002200
+    0452651; 0457377
+mno1,                           // "File 1 is not open", a return, 21 codes
+    0702772; 0323526; 0001100; 0324400; 0374045; 0004041
+    0263773
+mnw1,                           // "File 1 may not be written", a return, 28 codes
+    0702772; 0323526; 0001100; 0362252; 0003740; 0450023
+    0260050; 0433245; 0452637; 0737777
+msam,                           // "Files 1 and 3 are the same", a return, 29 codes
+    0702772; 0323526; 0440011; 0002237; 0250013; 0002243
+    0260045; 0312600; 0442236; 0267377
+mpbs,                           // "Punch busy", a return, 13 codes
+    0704172; 0463724; 0310023; 0464452; 0737777
+mrbs,                           // "Reader busy", a return, 14 codes
+    0704372; 0262225; 0264300; 0234644; 0527377
+mdon,                           // "Done", a return, 7 codes
+    0702572; 0403726; 0737777
+mbad,                           // "Text cannot be read", a return, 22 codes
+    0704572; 0265145; 0002422; 0373740; 0450023; 0260043
+    0262225; 0737777
+mmny,                           // "Too many pages", a return, 17 codes
+    0704572; 0404000; 0362237; 0520041; 0223026; 0447377
+mnot,                           // "Not copied", a return, 13 codes
+    0703772; 0404500; 0244041; 0322625; 0737777
+
+// The library without zuopn, and with a line that can also end at a semicolon.
+#define ZUSPLIT
+#define ZUSEMI
+#include "zeusulib.am1"
+
+    constants
+
+// The reader's record and the word after it, which stops the reader.
+// The writer's record, directory and line.
+// An answer's stream, and the fillers that end the longest one.
+// The tape's frames, and the records a duplicate moves at a time.
+ztbuf,
+    table ZDRWD
+    ZTGRD
+ztobf,
+    table ZDRWD
+ztodr,
+    table ZDRWD
+ztwln,
+    table ZTWLM+1
+abuf,
+    table ANSC/3
+    0777777
+tbuf,
+    table ZPTWD
+dbuf,
+    table DUR*ZDRWD
+    assert . <= ZDBTOP+1
+
+start go

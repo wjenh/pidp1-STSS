@@ -1,0 +1,1075 @@
+#ifndef ZEUS_AH
+#define ZEUS_AH
+
+// Holds every configuring value of Zeus, Stanford's PDP-1 time-sharing system, as recreated here.
+// The values are the core and drum maps, the break channels, the scheduler's figures, the user
+// tables' layout in bank 1, the program states, the reasons a program goes dormant, the calls
+// served, the order rings of the Interpreter and the phantoms, the Iceberg's mailbox, the
+// teletypes' port, pacing, character code, rings and console tables, and the disk's calls, requests
+// and open files.
+// Every Zeus source includes this file, and a user's program can include it.
+// Numbers are octal unless marked 0d.
+// 12-Dec-2026, Claude, created for the in-core section's skeleton.
+// 12-Dec-2026, Claude, the teletypes' values, and the user tables' console words.
+// 12-Dec-2026, Claude, the Interpreter's and the phantoms' values, the order rings, the
+// privileged calls, run time, line mode, and bank 1 laid out again.
+// 12-Dec-2026, Claude, the block calls, the input wake condition and the text call.
+// 12-Dec-2026, Claude, the disk's calls, cks, the request tables, internal and open files.
+// 12-Dec-2026, Claude, the disk's geometry and the character code moved to zeusdisk.h.
+// 12-Dec-2026, Claude, the Iceberg's ring, mailbox and calls, and the open files' entries.
+// 12-Dec-2026, Claude, the date, the Chrono-Log's words and call 05, and LOAD's and SAVE's requests.
+// 12-Dec-2026, Claude, bank 4 the in-core section's third bank, on drum field 7, and extra core
+// from bank 5.
+// 12-Dec-2026, Claude, the switchboard, its tables' shape, the hand-off ring, calls 13 and 14, and
+// ZCDUP gone, duplexing being a switchboard bit.
+// 13-Dec-2026, Claude, extra consoles, ZCSUB and ZCSLV, calls 11, 12 and 54, cks's ZCKSB.
+// 13-Dec-2026, Claude, extra core and drum fields, the status calls, calls 04, 06 and 15, ioh,
+// eem and lem, dra, ZWIOH, ZCKDR, call 54's ASSIGN and RELEASE of a bank or a field.
+// 13-Dec-2026, Claude, the Iceberg's SETTYPE request.
+// 14-Dec-2026, Claude, memo 39's core and drum maps, the user bank 4, ZBEXT 2, the bootstrap in
+// bank 6, users on tracks 0-23, memo 39's user, drum, creq, crel, cwho, mreq and mrel, and call 15,
+// dra and the extra drum fields gone.
+// 14-Dec-2026, Claude, memo 39's character calls, read, rskp, type, send, gtim, stim, cbuf and
+// the teletype calls, the consoles numbered as memo 39's, a ring entry's buttons, source and raw
+// code, tyi, tyo, iot 11 and calls 11 and 12 illegal, and table C's code in core 6 (ZBCHR), its
+// image on field ZFCOR6.
+// 15-Dec-2026, Claude, memo 39's rstv and rvts, the block calls, the text call, calls 03, 07 and
+// 10 and the names Odin's and memo 28's illegal calls kept for the symbol tables gone, and the
+// Iceberg's LOAD and SAVE by magic number and name, its name forms and SETTYPE gone.
+// 18-Dec-2026, Claude, the console typewriter's channel, calls, ring and wait.
+// 19-Dec-2026, Claude, the display service's bank ZBDSV and its image ZFCOR10, core 3's
+// segments, and the 131M's IOTs.
+// 19-Dec-2026, Claude, a display buffer's second drum field ZFDP2, and memo 39's free and page.
+// 21-Dec-2026, Claude, the disk wake's channel ZCHWAK, zwkn naming the user, and rstv and rvts at
+// ZRVTS in bank 1.
+// 22-Dec-2026, Claude, ZBKTRN 128 words.
+// 23-Dec-2026, Claude, ZFSC5, a disk slot's buffer in core five.
+// 24-Dec-2026, Claude, the comments cleaned for release.
+
+#include "zeusdisk.h"
+
+// The banks the executive keeps owners for, memo 39's 32K, cores 0-7 (M39 p15).
+// The emulator's banks 10-17 are protected from every ordinary program and given to none.
+// The system uses banks 10, 11 and 12 (ZBDSV, ZBCON and ZBCRG).
+#define ZBANKS 010
+
+// The core map, by bank.
+// Banks 0-7 are memo 39's cores (M39 p12-15, p116, p119), core n at n0000-n7777.
+#define ZBEXEC 0                // break locations and the in-core section's code
+#define ZBTAB 1                 // the in-core section's tables
+#define ZBEXT 2                 // zeusext.am1, the in-core section's code and tables that banks 0
+                                // and 1 have no room for
+#define ZBDPY 3                 // the Philco consoles' display buffers
+#define ZBUSER 4                // the user bank, swapped
+#define ZBCF 5                  // core five, extra core for a program or a group, by creq
+#define ZBBOOT 6                // the bootstrap and the system tape's installer, as in THOR
+#define ZBCHR ZBBOOT            // table C's code (zeustabc.am1), above them from ZCHRO
+#define ZCHRO 01000             // its first word in the bank, and its image's on field ZFCOR6
+#define ZCHRN 05000             // the span's words, to 065777
+#define ZBC7 7                  // core 7, extra core for one program, by ASSIGN C 7
+#define ZBDSV 010               // the display service, core 3's refresh and windows (zeusdpy.am1).
+                                // Its image is on field ZFCOR10.
+#define ZBCON 011               // the console bank, every console's tables, its input ring and
+                                // read's times, and the switchboard.
+                                // Its image is on field ZFCON.
+#define ZBCRG 012               // the consoles' output, echo and line rings, never imaged.
+                                // A ring's head and tail, in bank ZBCON, show what the ring holds.
+#define ZPCEX 0200000           // a PC word's extend mode bit
+
+// The drum field map, memo 39's tracks (M39 p18, p29, p67).
+// A user's field is ZFUSR plus the user's number, so the number is the track.
+#define ZFUSR 0                 // 0-23, one to each user
+#define ZUTTY 014               // LOGIN gives a teletype the first free user from here, then from
+                                // 0.
+                                // Tracks 0-13 have the Philco consoles' buffers.
+#define ZFINTP 024              // the System Interpreter's swap field
+#define ZFERR 025               // the Error phantom's
+#define ZFICE 026               // the Iceberg phantom's
+#define ZFCOR0 027              // the image of bank 0
+#define ZFCOR1 030              // the image of bank 1
+#define ZFCOR2 031              // the image of bank ZBEXT
+#define ZFCOR6 034              // the image of core 6's span ZCHRO to ZCHRO+ZCHRN-1, at those
+                                // drum addresses
+#define ZFDPY 032               // the display buffers' drum copies.
+                                // A buffer's copy is on this field or ZFDP2, at its core 3
+                                // address's low 12 bits.
+#define ZFZRO 033               // zeros, written by the installer and read into core five to clear
+                                // it
+#define ZFDP2 035               // the display buffers' other field
+#define ZFCOR10 036             // the image of the display service's bank, ZBDSV
+#define ZFCON 037               // the image of the console bank, ZBCON
+
+// The break channels, Stanford's memo 17's numbering.
+#define ZCHRDR 1                // the paper tape reader, a frame read
+#define ZCHDSK 2                // the 1301 disk, through the 131D
+#define ZCHPEN 3                // the Philco light pens, a pen saw the beam, fixed as READ is wired
+#define ZCHDRM 4                // the drum, a swap has ended
+#define ZCHPCH 6                // the paper tape punch, a frame punched
+#define ZCHTYO 010              // the console typewriter, a character printed.
+                                // This is the emulator's channel, where memo 17's is 7.
+#define ZCHKBD 011              // the Philco keyboards, a key struck, fixed as READ is wired
+#define ZCHTTY 012              // the DCS2 teletypes
+#define ZCHWAK 014              // the wake, requested by the idle loop when the disk or the drum
+                                // may have ended a user's wait.
+                                // zwkn is that user, ZNIL when none, or ZDXMK for a display
+                                // exchange.
+                                // A build with -DZNOWAKE sets no zwkn, so such a program waits for
+                                // the tick.
+#define ZCHMIN 015              // the clock's minute
+#define ZCHTRP 016              // the restrict-mode trap, fixed by the hardware
+#define ZCHTCK 017              // the clock's 32 ms tick
+
+// The quantum in 32 ms ticks, 64 ms.
+// A build can set another with -DZQUANT=n.
+#ifndef ZQUANT
+#define ZQUANT 2
+#endif
+
+// Numbers 0 to ZNUSER-1 are users, each with drum field ZFUSR plus the number.
+// The System Interpreter is number ZINTP, the 21st place, on field ZFINTP.
+// The Error phantom is ZERRP, on ZFERR, and the Iceberg is ZICEP, on ZFICE.
+// The Interpreter and the phantoms are privileged, and each runs as a user, from its field.
+// A build can set fewer users with -DZNUSER=n, which moves the numbers of the Interpreter and the
+// phantoms, not their fields.
+#ifndef ZNUSER
+#define ZNUSER 0d20
+#endif
+#define ZINTP ZNUSER
+#define ZERRP (ZNUSER+1)
+#define ZICEP (ZNUSER+2)
+#define ZUSERS (ZNUSER+3)       // entries in each user table
+#define ZNIL 0777776            // no user, -1, so sma finds it
+
+// The user tables are in bank 1, one word per user in each, indexed by user number.
+// A program's AC, PC word, IO and program flags are saved in its ZUSAC, ZUSPC, ZUSIO and ZUSPF
+// entries while the program is out of the CPU, so its 4K in the user bank is entirely its own.
+// The PC word is the break's, bit 0 the overflow, bit 1 extend mode and bits 2-17 the address.
+// A user's program starts at its address 0, in the user bank, with extend mode off.
+#define ZUST 0100               // state, one of ZS... below
+#define ZUFLD (ZUST+ZUSERS)     // drum swap field
+#define ZULNK (ZUFLD+ZUSERS)    // the next user in the active queue, ZNIL at its end
+#define ZUREA (ZULNK+ZUSERS)    // why it went dormant, one of ZR... below
+#define ZUMSK (ZUREA+ZUSERS)    // the erm mask it runs under, bank b protected by 0400000>>b
+#define ZUQNT (ZUMSK+ZUSERS)    // quanta it has been given
+#define ZUMIN (ZUQNT+ZUSERS)    // console minutes
+#define ZUSAC (ZUMIN+ZUSERS)    // saved AC
+#define ZUSPC (ZUSAC+ZUSERS)    // saved PC word
+#define ZUSIO (ZUSPC+ZUSERS)    // saved IO
+#define ZUSPF (ZUSIO+ZUSERS)    // saved program flags, in bits 12-17
+#define ZUCON (ZUSPF+ZUSERS)    // its console, ZNIL when none
+#define ZUWT (ZUCON+ZUSERS)     // what it waits for, one of ZW... below
+#define ZUKIL (ZUWT+ZUSERS)     // 1 when its console was lost, so the tick makes it dormant
+#define ZUTIC (ZUKIL+ZUSERS)    // the case read last gave it, 0 lower or ZCUPR upper
+#define ZUTYC (ZUTIC+ZUSERS)    // the case its type or send last set, the same
+#define ZURMS (ZUTYC+ZUSERS)    // run time, milliseconds, below 1000
+#define ZURSC (ZURMS+ZUSERS)    // run time, seconds
+#define ZUT0 (ZURSC+ZUSERS)     // the rck count at its last start
+#define ZUSRV (ZUT0+ZUSERS)     // for a phantom, the user it serves and charges, else ZNIL
+#define ZUPRV (ZUSRV+ZUSERS)    // 0, or how it is privileged, ZPRTAP or ZPRTW below
+#define ZUWRK (ZUPRV+ZUSERS)    // 1 when work waits for the Interpreter or a phantom
+#define ZUWMK (ZUWRK+ZUSERS)    // the wait mask, ZWMNRM normally.
+                                // The program runs while a bit of "active" shows through the mask
+                                // (M39 p69-70), ZAK... below.
+#define ZUSTW (ZUWMK+ZUSERS)    // ZWDQ or ZWMSK when a stop broke into that wait, for START to give
+                                // back, else 0.
+                                // ZSTPC is added when the wait was ddsm's, for LOGOUT (zxstw,
+                                // zxstg, isave).
+// The user's disk request, one at a time.
+// ZUDST says where the request is, one of ZD... below.
+// The call writes the request at level 16 while the state is ZDNONE.
+// Level 2 alone then writes it until ZDDON, which the call collects.
+// ZUDCN asks level 2 to drop the request, at a stop, a logout or a lost console.
+#define ZUDST (ZUSTW+ZUSERS)    // the request's state
+#define ZUDOP (ZUDST+ZUSERS)    // 0 a read, 1 a write
+#define ZUDMD (ZUDOP+ZUSERS)    // the module
+#define ZUDTK (ZUDMD+ZUSERS)    // the track, 0-9999
+#define ZUDRC (ZUDTK+ZUSERS)    // the record on the track, 1-5
+#define ZUDCT (ZUDRC+ZUSERS)    // the words, 1-ZDRWD
+#define ZUDAD (ZUDCT+ZUSERS)    // the first word's 12-bit address in the user bank, or with
+                                // ZFSC5 in core five
+#define ZUDIF (ZUDAD+ZUSERS)    // the internal file, 1-3, or 0 for a privileged absolute call
+#define ZUDRS (ZUDIF+ZUSERS)    // the result, one of ZDE... below
+#define ZUDCN (ZUDRS+ZUSERS)    // 1 while level 2 is asked to drop it
+// The user's internal files 1-3.
+// Each is 0 when closed, else the open file's entry in bank 1 (bits 6-17) and ZIFWR when the file
+// may be written.
+#define ZUIF1 (ZUDCN+ZUSERS)
+#define ZUIF2 (ZUIF1+ZUSERS)
+#define ZUIF3 (ZUIF2+ZUSERS)
+// 1 while it waits at the head of the active queue, put there out of turn by its disk (zenqh).
+#define ZUOOT (ZUIF3+ZUSERS)
+#define ZOOTMX 4                // programs run out of turn at most between two started in turn
+#define ZUGTM (ZUOOT+ZUSERS)    // 1 while gtim is in force, so read gives the character's time
+#define ZUWTC (ZUGTM+ZUSERS)    // the channel whose output ring it waits on, for ZWOUC, or the
+                                // internal file whose disk slot it waits on, for ZWDQ, with ZWTPC
+                                // when the wait is ddsm's
+#define ZWTPC 010               // in ZUWTC, the PC is past the call that waits
+#define ZSTPC 0400000           // the same in ZUSTW
+// The wait that a program brought into core for its disk slot's transfer goes back to after the
+// transfer, 0 when none (zeusfile.am1).
+#define ZUDPW (ZUWTC+ZUSERS)
+#define ZUEND (ZUDPW+ZUSERS)    // the first word past the user tables, below ZRTM.
+                                // It is 01757 at ZNUSER 0d20.
+
+// The ring of program starts, in bank 1, holds the rck count and the user at each start.
+#define ZRING 0100              // entries
+#define ZRTM 02000              // the counts
+#define ZRUS (ZRTM+ZRING)       // the users
+
+// The rck count runs from 0 to 59999 milliseconds and wraps.
+#define ZCKWR 0d60000
+
+// How a program is privileged, its ZUPRV word.
+// The system tape's privilege, the Interpreter's and the phantoms', is never changed.
+// A user's program is privileged while the console test word is ZPRTWB plus its user number.
+// THOR gives the privilege "by proper setting of the PDP-1 console test word switches" (THOR p10),
+// and the setting itself is this recreation's.
+// zgo reads the word with lat at every start and sets or clears ZPRTW from it.
+#define ZPRTAP 1                // privileged by the system tape
+#define ZPRTW 2                 // privileged by the console test word
+#define ZPRTWB 0400000          // the test word's setting, less the user number
+
+// The erm mask for an ordinary user, every bank protected but the user bank.
+// A privileged program runs with mask 0, no bank protected, whatever its ZUMSK holds.
+// The trap, crel and bttc take a nonzero ZUPRV as every bank open.
+#define ZMSKUSR (0777774 & ~(0400000>>ZBUSER))
+
+// The order rings, in bank 1, hold work for the Interpreter (ring 0), the Error phantom (ring 1)
+// and the Iceberg (ring 2).
+// Each order is a word, its kind in bits 6-11 and a user or console in bits 12-17.
+// Orders are posted at level 16 or 17, which never break each other, and taken by the work call at
+// 16.
+// Ring n's taker is user ZINTP plus n.
+#define ZORSZ 040               // a ring's size, a power of two
+#define ZORSH 5s                // its shift
+#define ZORB 02600              // the rings
+#define ZOLIN 0100              // a line from console n, the work call's answer, never posted
+#define ZOLGO 0200              // log out user n, whose console was lost
+#define ZOERR 0300              // the Error phantom is to report user n's dormancy
+#define ZOPLN 0400              // the program line of user n, ended by its return (M39 p28)
+#define ZOICE 0500              // the Iceberg is to carry out the mailbox's request, for user n
+#define ZOFIL 0600              // the Iceberg is to carry out user n's file call, in the user's
+                                // ZFRQ area.
+                                // A slave call's slave, its track plus one, is in bits 0-5.
+#define ZOFLU 0700              // the Error phantom is to report user n's flushed disk request
+                                // (ZFFL)
+#define ZOARG 077               // the user or console
+
+// Program states.
+#define ZSFREE 0                // no program
+#define ZSRUN 1                 // in the CPU
+#define ZSACT 2                 // in the active queue
+#define ZSWAIT 3                // waiting on I/O or a condition
+#define ZSDORM 4                // stopped
+
+// The reasons a program goes dormant, Odin's four, then the system's.
+#define ZRNONE 0
+#define ZRIOT 1                 // an IOT the system does not serve
+#define ZRINS 2                 // an illegal instruction
+#define ZRMEM 3                 // a reference to a protected bank
+#define ZRHLT 4                 // a hlt
+#define ZRLOS 5                 // its console's connection was lost
+#define ZRTHR 6                 // it gave thor, so the Error phantom types the dot alone
+
+// What a waiting program waits for.
+#define ZWIN 1                  // a character, in read
+#define ZWOUT 2                 // room in its sinks' output rings, in type or etyp
+#define ZWWRK 3                 // work, the Interpreter's or a phantom's, in the work call
+#define ZWDRM 4                 // the end of its drum transfer, its dcl, drum, or creq's clear
+#define ZWDSK 6                 // its disk request, the access in place, the end, or none
+#define ZWICE 7                 // the Iceberg's end of its request.
+                                // In ZCICE it waits past the call, and in a file call on the call,
+                                // to give it again.
+#define ZWMSK 010               // a bit of "active" through its wait mask, in wait
+#define ZWOUC 011               // channel ZUWTC's output ring down to ZOLOW, in wtty, bttc or send
+#define ZWDQ 012                // a disk slot free, for ddsm past the call, for disk on the call
+#define ZWLIN 013               // the program line free, for type's call or send to 24, on the call
+#define ZWTYP 014               // the typewriter's ring below ZTYHLF, for ttyo, on the call
+#define ZWRDR 015               // the reader's buffer full or its tape ended, for rrdr, on the call
+#define ZWPCH 016               // the punch done with its last buffer, for rpch, on the call
+
+// "Active" (M39 p68-69) is a user's states, made when requested (zxact).
+// Bit n is 0400000>>n.
+#define ZAKF1 0200000           // bit 1, internal file 1 not busy
+#define ZAKF2 0100000           // bit 2, file 2
+#define ZAKF3 0040000           // bit 3, file 3
+#define ZAKTM 0010000           // bit 5, the time is up, or no timer runs
+#define ZAKCH 0004000           // bit 6, a character in the input buffer
+#define ZAKDL 0002000           // bit 7, a delimiter seen in the buffer, or the buffer full
+#define ZAKSM 0001000           // bit 8, pseudo sequence break mode
+#define ZAKRN 0000400           // bit 9, the run bit, set while the program is started
+#define ZAK90 0000040           // bit 12, the 7090 line not busy, always 0
+#define ZAKBR 0000020           // bit 13, in a pseudo sequence break
+#define ZAKPN 0000010           // bit 14, a pen hit kept for the program.
+                                // Memo 39 has no pen, so this bit is the recreation's.
+#define ZAKAU 0000002           // bit 16, the audio system not busy, always 0
+#define ZAKPR 0000001           // bit 17, the projector not busy, always 0
+#define ZWMNRM 02400            // the wait mask's normal setting, a delimiter or the run bit
+
+// The delimiter tables (M39 p54-56) are ZDLWD words, the lower case group's ZDTGW, then the
+// upper's.
+// Bit n of a group is in its word n/18, at 0400000>>(n mod 18).
+// Lower case 100-102 are word 3's ZDTLB, ZDTRB and ZDTSC.
+// A delimiter filed in an input ring carries ZDLM.
+#define ZDLWD 010
+#define ZDTGW 4
+#define ZDTLB 0200              // the left control button
+#define ZDTRB 0100              // the right control button
+#define ZDTSC 0040              // a change of the characters' source
+#define ZDTN 3                  // the standard tables, memo 39's 0-2
+#define ZDLM 0400000
+
+// The calls the in-core section serves, trapped by restrict mode.
+// Memo 39's come first, THOR's iot nnCC, class 15 a privileged program's.
+// The privileged calls that memo 39 does not have follow.
+// The trap finds a call's routine by the table of zeuscalls.am1, whose halves are ZCTSZ words each.
+// A new call needs a row in both halves.
+#define ZCTSZ 01000
+#define ZCQSYN 0720017          // qsyn, ends the program's quantum
+#define ZCTHOR 0720117          // thor, stops the program and gives the Interpreter the console, as
+                                // #S does
+#define ZCSKIP 0720116          // skip, skips, the program running under the system
+#define ZCODIN 0720617          // odin, does nothing, where under Odin it skips
+#define ZCTIME 0721514          // time, AC the minutes since the start, IO the clock's count
+#define ZCDATE 0721614          // date, the four words at IO given the date, once one is set
+#define ZCSDAT 0720716          // sdat, the date set from the four words at IO
+#define ZCSTTM 0721016          // sttm, the time of day set, AC the hour, IO the minute
+#define ZCRDTM 0721116          // rdtm, the time of day, AC the hour, IO the minute
+#define ZCBARE 0723014          // bare, the disk read outside the files, five words at IO
+#define ZCSLVE 0723216          // slve, the console in IO slaved
+#define ZCUNSL 0723316          // unsl, the slave console in IO released
+#define ZCSAPT 0723516          // sapt, a switchboard or permission bit, six words at IO
+#define ZCRSTV 0721317          // rstv, RAID's symbol in IO to its value in IO, 0 when none
+#define ZCRVTS 0721417          // rvts, the value in IO to RAID's symbol in AC, IO the rest
+
+// sapt's six words (M39 p100-101) are the operation, the table, the row's kind and number, and the
+// column's kind and number.
+// A keyboard's row is its console's, and a program's is ZNCON plus its user number.
+// An output column is a console's printer, and an input column is ZNCON plus a program's number.
+#define ZSARST 0                // the operation, reset
+#define ZSASET 1                // set
+#define ZSARD 2                 // read, the bit into IO
+
+// The date's four words (M39 p66, p93) are 12 Philco characters, three a word, "dd mmmm yyyy".
+#define ZDTWD 4
+
+// bare's five words (M39 p77-78) are the module, the track, the record on the track or 0 for the
+// entire track, the address and the count.
+// bare reads a record at a time, the count going on through the track's records.
+// IO is 0 when done, else the disk's result (ZDE... below).
+// The privileged bdsk writes with the same five words and the same return.
+#define ZBAWD 5
+
+// Memo 39's character calls (M39 p59-64, p87, p89-93, p102-104), any program's but cbuf.
+// read gives in IO the next character of the input buffer, and waits on an empty buffer.
+// IO has the source in bits 0-8, the left and right buttons in 10 and 11, and the Philco code in
+// 12-17, or the teletype code in 10-17.
+// read gives a case code alone where the case changes.
+// rskp gives the same and skips, or does not skip and leaves AC and IO as they were.
+// After gtim, read gives in AC the character's time, until stim.
+// type sends IO 10-17 through the switchboard.
+// send sends IO 10-17 to the one destination in IO 0-8.
+// cbuf, privileged, empties user IO's input buffer.
+#define ZCREAD 0720714
+#define ZCRSKP 0730714
+#define ZCGTIM 0720414
+#define ZCSTIM 0720514
+#define ZCTYPE 0721214
+#define ZCSEND 0721314
+#define ZCCBUF 0723515
+// The teletype calls, IO a teletype's number, 14-33, which wtty has in IO bits 4-8.
+// wtty sends the ASCII in IO 10-17 to that printer, untranslated.
+// With 600 in IO 9-17 it sends the mark that trck times.
+// trck gives in IO the milliseconds since the mark would have printed, -1 while the mark waits.
+// rtbs gives in IO the output ring's free places.
+// bttc takes in IO a pointer to three words, the printer, a 15-bit address and the count of
+// characters, a word each, and skips when all are sent.
+// ertm and lrtm turn real teletype mode on and off.
+#define ZCWTTY 0720016
+#define ZCTRCK 0720416
+#define ZCRTBS 0720516
+#define ZCBTTC 0723616
+#define ZCERTM 0723716
+#define ZCLRTM 0724016
+#define ZWTMK 0600              // wtty's mark, in IO 9-17
+#define ZMNEG 0777776           // trck's negative answer, -1
+
+// read's source in IO bits 0-8 (M39 p60) and send's destination (M39 p63-64) are a console's
+// number, 0-33, or ZSRPG plus a program's.
+// The Interpreter's is ZSRPG plus ZSRIP.
+#define ZSRPG 0400
+#define ZSRIP 024
+
+// Memo 39's activation calls (M39 p54-56, p67-70, p91, p96-97, p109, p116), any program's.
+#define ZCSTAT 0722014          // stat, AC "active", IO the machine's cks word
+#define ZCWAIT 0722114          // wait, IO the wait mask
+#define ZCSNDT 0720014          // sndt, IO points to an eight-word delimiter table
+#define ZCSSDT 0720114          // ssdt, IO a standard delimiter table, 0-2
+#define ZCSTMR 0720316          // stmr, IO the timer's milliseconds
+#define ZCSSBM 0721716          // ssbm, IO the pseudo sequence break mask
+#define ZCDBRK 0720217          // dbrk, the pseudo break's return
+#define ZDVLSM 054              // lsm, esm and cbs, by device, the pseudo sequence breaks
+#define ZDVESM 055
+#define ZDVCBS 056
+
+// Memo 39's simulated IOTs (M39 p52) are given as on the bare PDP-1.
+// They are the Type 30's dpy, a point at AC and IO, and the Type 33's gpl, gpr, gsp and glf.
+// dpy keeps its brightness, ZCDPB.
+// All five are the same with the wait bit, ZCWTB, since the trap outlasts the devices.
+#define ZCDPY 0720007           // dpy
+#define ZCGPL 0722027           // gpl, a character's left half, from IO
+#define ZCGPR 0720027           // gpr, its right half
+#define ZCGSP 0720026           // gsp, a space
+#define ZCGLF 0722026           // glf, the character size and spacing, from IO
+#define ZCDPB 0700
+#define ZCWTB 010000
+
+// Memo 39's console typewriter (M39 p26-27, p83, p94-95) is held by one program at a time.
+// It prints DEC concise code untranslated from a ring in bank ZBEXT, a character at each of its
+// breaks on ZCHTYO.
+// atyp skips when the typewriter is given, also to its holder.
+// ttyo puts IO bits 12-17 in the ring for the holder, and is a nop for any other program.
+// utyp frees the typewriter, and is a nop for any other program.
+// The class 15 ttyo puts the character in the ring for a privileged program, whoever holds the
+// typewriter.
+// A full ring makes the program wait in the call (ZWTYP) until the ring is below ZTYHLF.
+#define ZCATYP 0721216          // atyp, skips when the typewriter is given
+#define ZCTTYO 0721316          // ttyo, IO bits 12-17 to the typewriter
+#define ZCUTYP 0721416          // utyp, the typewriter freed
+#define ZCPTYO 0720115          // ttyo, privileged, whoever holds the typewriter
+#define ZTYSZ 040               // the ring's places, a power of two.
+                                // The ring holds one fewer.
+#define ZTYHLF 020              // half of it, below which a waiting program goes on
+
+// Memo 39's paper tape reader and punch (M39 p31, p56-59, p115) are each held by one program at a
+// time, through a buffer of ZPTWD words in core 6 (zeustape.am1).
+// rask and pask skip when the device is given, also to its holder.
+// rrel and prel free the device, and are a nop for any other caller.
+// From the Interpreter, all four act for the user in IO.
+// rrdr and rpch are the holder's only.
+// Their IO bits 6-17 point to ZPTWD words of the user bank, ZPTFR frames, frame 2k+1 in bits 10-17
+// of word k and frame 2k+2 in bits 1-8.
+// rrdr waits (ZWRDR) until the buffer is full or the tape has ended, a silence of ZRDSIL ticks with
+// sense switch 6 off.
+// rpch goes on once the frames are copied, and waits (ZWPCH) only while the punch still has the
+// last buffer's frames.
+#define ZCRASK 0721617          // rask, skips when the reader is given
+#define ZCPASK 0721717          // pask, skips when the punch is given
+#define ZCRREL 0722017          // rrel, the reader freed
+#define ZCPREL 0722117          // prel, the punch freed
+#define ZCRRDR 0720214          // rrdr, ZPTFR frames read into the words at IO
+#define ZCRPCH 0720314          // rpch, the ZPTFR frames at IO punched
+#define ZPTWD 0100              // a buffer's words
+#define ZPTFR 0200              // its frames, two a word
+#ifndef ZRDSIL
+#define ZRDSIL 4                // the ticks without a frame that end a tape
+#endif
+
+// The privileged calls.
+// An ordinary program that gives one goes dormant with ZRIOT.
+// A call has memo 39's class 15 code where memo 39 has a call of the same purpose, with the
+// parameters given here.
+// The rest are device 21, subcodes 40 and up.
+// The drum's dia, dwc and dcl are served for a privileged program only, with any field, the core
+// address in the program's bank, and the program waiting for the end.
+// To an ordinary program they are illegal, as memo 39 has them (M39 p64), and it has drum, below.
+#define ZCETYP 0723115          // etyp, types the ASCII character in IO on the caller's console
+#define ZCSCAL 0721115          // scal, stops user IO, makes its typing the Interpreter's, and
+                                // skips
+#define ZCRSET 0723415          // rset, logs out user AC and skips
+#define ZCWRK 0724021           // the next work, AC the line buffer's address
+#define ZCSTA 0724221           // starts user AC at the PC word in IO, ZNIL to go on, and skips
+#define ZCLGI 0724421           // logs in on console IO, puts the user into AC, and skips
+#define ZCICE 0725121           // orders the Iceberg for user AC, waits for ZCIDN, and skips
+#define ZCIDN 0725221           // the Iceberg's request is done and the Interpreter goes on.
+                                // It skips.
+#define ZCIFD 0725521           // the Iceberg's answer to user IO's file call is ready.
+                                // The user, waiting in the call, is made active to give it again.
+                                // It skips.
+#define ZCDIA 0720061           // dia
+#define ZCDWC 0720062           // dwc
+#define ZCDCL 0720063           // dcl
+
+// bare reads any record, and the privileged bdsk writes any, above (ZBAWD).
+// Memo 39's disk and ddsm, below, read and write an internal file's records.
+#define ZCBDSK 0721215          // bdsk, privileged, writes any record, bare's five words at IO
+#define ZCCKS 0720033           // cks, the machine's status word into IO
+
+// swit, privileged, is the Interpreter's call for memo 39's switchboard commands.
+// AC holds the operation, ZSW... below, and in bits 12-17 the console the command came from, whose
+// owner the call acts for.
+// For SET, RESET and READ, IO holds the source in bits 0-8 and the sink in bits 9-17, each a
+// console's number or ZSWPRG plus a program's.
+// For LINK, IO holds the console linked to.
+// swit skips when done, with READ's bit in AC.
+// Otherwise AC is ZSWEER.
+#define ZCSWIT 0723015
+#define ZSWPRG 0100             // a program, in a source or sink
+#define ZSWSET 0100             // set a bit
+#define ZSWRST 0200             // reset it
+#define ZSWRD 0300              // read it
+#define ZSWLNK 0400             // LINK
+#define ZSWPT 04000             // with SET, RESET and READ, the permission table
+#define ZSWEER 0                // refused, switchboard error
+
+// The console call, 54, privileged, is the Interpreter's for NEWCON and RELCON, and ASSIGN C 7 and
+// RELEASE C 7.
+// AC holds the operation, ZCN... below, and in bits 12-17 the console the command came from, whose
+// owner the call acts for.
+// IO holds the console named.
+// The call skips when done.
+// Otherwise AC is ZCNEIL or ZCNEIU.
+// sslv and srel, memo 39's, are SLAVE and UNSLAVE.
+// Their AC is the console the command came from, and IO is the console named.
+// They skip when done.
+// Otherwise AC is ZCNEIL.
+#define ZCCNC 0725421
+#define ZCSSLV 0723215          // sslv, SLAVE
+#define ZCSREL 0723315          // srel, UNSLAVE
+#define ZCNASK 0100             // NEWCON, or with ZCNCOR, ASSIGN C
+#define ZCNREL 0200             // RELCON, or with ZCNCOR, RELEASE C
+#define ZCNSLV 0300             // SLAVE, sslv's within the call's code
+#define ZCNUSL 0400             // UNSLAVE, srel's
+#define ZCNEIL 0                // refused, illegal request
+#define ZCNEIU 1                // refused, Console logged in
+// The same call serves ASSIGN C b and RELEASE C b, AC ZCNASK or ZCNREL plus ZCNCOR, and IO the
+// bank, ZBC7 alone.
+// ASSIGN reserves the bank, its owner word the user plus ZXRSV, and the Interpreter clears it.
+// The grant, ZCNGRT plus ZCNCOR, then opens the bank to the user, its owner word the user alone.
+#define ZCNGRT 0500             // the grant
+#define ZCNCOR 01000            // a bank of extra core
+#define ZXRSV 0200000           // in an owner word, reserved, being cleared
+
+#define ZTKMS 0d32              // the milliseconds a tick counts down from stmr's timer
+
+// Memo 39's core and drum calls (M39 p64-67, p104-107, p116), any program's.
+// user gives in IO the program's user number, the drum track holding it.
+// drum takes in IO a 12-bit pointer to three words, the IO values of dia, dwc and dcl.
+// The transfer is served as a privileged program's, the program waiting past the call for its end.
+// The dcl word is in the user bank, ZBUSER's 4K.
+// Any track can be read, and only the program's can be written.
+// A transfer must read, write or do both, and anything else is illegal.
+// eem and lem set and clear the program's saved extend mode, and restrict mode checks its
+// references.
+// creq asks for core five.
+// With IO -0 it asks for the program alone, or else for the user numbers at IO's 12-bit pointer,
+// ended by -0, the caller's among them.
+// It skips when granted, the program waiting past the skip while core five is cleared, and does not
+// skip when a group holds core five.
+// crel is accepted from the group's requester only.
+// With IO -0 the entire group is freed, or else the members at IO's pointer, ended by -0.
+// The requester's number among them frees the entire group.
+// The requester first waits for its disk requests on core five, and a member dropped loses its
+// requests.
+// cwho gives in IO the requester whose group holds core five, -0 when it is free.
+// mreq and mrel are display calls, served in bank ZBDSV (below).
+#define ZCUSER 0721714
+#define ZCDRUM 0721414
+#define ZCEEM 0724074
+#define ZCLEM 0720074
+#define ZCCREQ 0724116
+#define ZCCREL 0724216
+#define ZCCWHO 0724316
+#define ZCMREQ 0724416
+#define ZCMREL 0724516
+#define ZMZERO 0777777          // -0, memo 39's end of a list and its "none"
+
+// The disk is the 1301 through the 131D channel, its break on ZCHDSK (ibm1301sbs).
+// Its geometry, ZDMODS, ZDRWD, ZDRTK and ZDSGR among it, and Zeus's layout of it are in zeusdisk.h.
+
+// A disk request's states, ZUDST.
+#define ZDNONE 0
+#define ZDQUE 1                 // waiting for its module and the 7631 to start its seek
+#define ZDSEK 2                 // its seek given, the module its own, waiting for attention
+#define ZDRDY 3                 // the access in place, the program to be brought into core
+#define ZDGO 4                  // in core, its transfer to be given
+#define ZDXFR 5                 // DVSR and the read or write under way
+#define ZDDON 6                 // ended, ZUDRS holding the result for the call to collect
+
+// What the 7631 is doing for level 2, zdkcm.
+#define ZDCSK 1                 // a DSEK
+#define ZDCSN 2                 // a sense, after an attention
+#define ZDCVS 3                 // a DVSR
+#define ZDCXF 4                 // a read or a write
+
+// The disk calls' results, in IO.
+#define ZDEOK 0                 // done
+#define ZDEFIL 1                // the internal file is not open, or not 1-3
+#define ZDEREC 2                // the record is not in the file, or a wrong module, track or record
+#define ZDECNT 3                // the count or the address is wrong
+#define ZDEPRO 4                // the file may not be written
+#define ZDEDSK 5                // the disk ended it unusually
+#define ZDECAN 6                // dropped, never seen by a program
+
+// Open files are in bank 1 from ZOFP.
+// An entry is its file number, its module, its blocks' count, its magic number and each block.
+// A block is one word, its segments' count (1-8) in bits 0-5 and its first segment in bits 6-17.
+// A segment's number is the cylinder times 8 plus the segment in the cylinder.
+// A file's records run from 1 through its blocks in order, ZDSGR to a segment.
+// The Iceberg alone writes the pool and the internal files' words, for OPEN, CLOSE, EXTEND and
+// REDUCE.
+// A file has one entry, whoever opens it, at a fixed place with room for a file's most blocks,
+// words past its blocks 0.
+// The calls read an entry only while they check their words.
+#define ZOFNO 0                 // the file's number, its record's place in the master file
+#define ZOFMD 1                 // its module
+#define ZOFNB 2                 // its blocks, 0-0d32
+#define ZOFMG 3                 // its magic number, for a flushed request's report
+#define ZOFBK 4                 // the first block
+#define ZOFP 07400              // the pool, to the end of bank 1, 256 words
+#define ZOFSZ 0400
+#define ZOFES (ZOFBK+ZDFMXB)    // an entry's words
+#define ZOFN 7                  // the entries, ZOFN*ZOFES words, within ZOFSZ
+#define ZIFWR 0100000           // in ZUIF1-3, the file may be written
+
+// The Iceberg's mailbox, in bank 1 after the order rings, holds one request at a time from the
+// Interpreter.
+// The Interpreter writes a request before ZCICE and reads the result after.
+// Its class 15 file call writes a request (ZIMST 1) and collects the result (ZIMST 2).
+// The Iceberg reads the mailbox at its order and writes the result before ZCIDN or ZCIFD.
+// The first ZFRQW words are laid out as a program's request area (ZFRQ).
+// Names and charge numbers are as in a file control record (zeusdisk.h), in the system's code, 0
+// filled.
+// For a file call's request the Iceberg sets ZIMCG and ZIMCN from the login words (ZFLOG) of user
+// ZIMUS.
+#define ZIMB 02740
+#define ZIMSZ 040
+
+// rstv's and rvts's code and memo 39's table for them (zeusrvts.am1), in bank 1 after the
+// mailbox, below the translation tables at ZCHTB.
+#define ZRVTS 03000
+#define ZIMOP 0                 // the request, ZIO... below
+#define ZIMRS 1                 // its result, ZIE... below
+#define ZIMUS 2                 // the user it is for
+#define ZIMIF 3                 // the internal file, 1-3, or for CLOSE 0 for all three
+#define ZIMN 4                  // segments, or the protection, ZDFPW or 0, or F's answer, the
+                                // records, or FILES's place in the master file
+#define ZIMNM 5                 // a file's name, 4 words
+#define ZIMMG 011               // a magic number, 1-0d999, the call's, or make's, F's and FILES's
+                                // answer
+#define ZIMST 012               // a file call's request, 0 none, 1 under way, 2 answered
+#define ZIMCG 013               // the user's charge number, 2 words
+#define ZIMOC 015               // the file owner's charge number, 2 words, OPEN's and F's answer
+#define ZIMCN 017               // the user's account name, 4 words, CREATE's creator
+#define ZIMPR 023               // F's answer, the protection
+#define ZIMSG 024               // and the segments
+#define ZIMMD 025               // LOAD's and SAVE's answer, the file's module
+#define ZIMFS 026               // and its first segment
+
+// The requests.
+// Each names a file by its magic number and name, as memo 39's calls and commands do, or by the
+// internal file that has it open.
+// ZIMMG must be the file's magic number.
+// FILES names no file.
+// Codes 1 and 3 are refused.
+#define ZIODES 2                // KILL file ZIMMG named ZIMNM
+#define ZIOCLS 4                // CLOSE ZIMIF
+#define ZIOREN 5                // RENAME ZIMIF's file ZIMNM
+#define ZIOPRO 6                // PROTECT (ZIMN ZDFPW) or PERMIT (0) ZIMIF's file, for its owner
+#define ZIOEXT 7                // EXTEND ZIMIF's file by ZIMN segments
+#define ZIORED 010              // REDUCE it by ZIMN segments
+#define ZIOINF 011              // F, ZIMIF's file's magic number, name, owner, protection, records
+#define ZIOLOD 012              // LOAD, file ZIMMG named ZIMNM, which has blocks
+#define ZIOSAV 013              // SAVE, file ZIMMG named ZIMNM, writable, given a segment when it
+                                // has no blocks
+#define ZIOLST 014              // FILES, the next file after file ZIMN, from 0, of charge number
+                                // ZIMCG.
+                                // Its number goes to ZIMN, past ZDNFIL with none left, its magic
+                                // number to ZIMMG and its name to ZIMNM.
+#define ZIOMOP 015              // memo 39's OPEN, file ZIMMG named ZIMNM as ZIMIF
+#define ZIOMAK 016              // make, a file ZIMNM of one segment, its magic number to ZIMMG
+#define ZIOMAX 016
+
+// The results.
+// The Interpreter types illegal request for the first two failures.
+// For ZIEMSG the Iceberg has typed memo 39's message (M39 p120-121).
+#define ZIEOK 0
+#define ZIEILL 1                // refused, for a wrong word, no such file, or not allowed
+#define ZIEFUL 2                // no room in the master file, the disk, the pool, 32 blocks
+#define ZIEMSG 3                // refused, its message typed
+
+// The file calls' tables in core 6 (ZFTB), indexed as ZUIF1-3 are.
+// disk's slots are one an internal file a user, at ZFSL+(file-1)*ZNUSER+user.
+// A slot is 0 when free, else ZFSWR for a write, the records left (1-0d23) in bits 1-5 and the next
+// record's buffer address in bits 6-17.
+// The next record is at the same place from ZFSR, with ZFSC5 when the buffer is in core five.
+// A program's request area for its other file calls (ZFRQ) is ZFRQW words a user, laid out as the
+// mailbox's first words.
+// A flushed request's report (ZFFL) is two words a user.
+// The first word is the record.
+// The second has the reason in bits 0-5 and the file's magic number in bits 6-17, and is 0 when no
+// report waits.
+#define ZFTB 067000
+#define ZFSL ZFTB
+#define ZFSR (ZFSL+3*ZNUSER)
+#define ZFRQ (ZFSR+3*ZNUSER)
+#define ZFRQW (ZIMST+1)
+#define ZFFL (ZFRQ+ZNUSER*ZFRQW)
+// The login words are six a user, its charge number, 2 words, then its account's name, 4, packed as
+// the mailbox's ZIMCG and ZIMCN.
+// The Interpreter writes them at LOGIN.
+#define ZFLOG (ZFFL+2*ZNUSER)
+#define ZFLGW 6
+#define ZFTBE (ZFLOG+ZFLGW*ZNUSER)      // past them, 067764 at ZNUSER 0d20, below 070000
+#define ZFSWR 0400000
+#define ZFSCN 0370000           // the records left
+#define ZFSC1 0010000           // one record, in that field
+#define ZFSC5 0400000           // in the next record's word and in ZUDAD, core five's address
+#define ZFSMX 0d23              // the most records, since a request's buffer is within a bank
+#define ZUDSL 0400000           // in ZUDIF, the request is a disk slot's, the file in bits 16-17
+#define ZFPST 0400000           // in a report's first word, not yet posted to the Error phantom
+// The reasons a request is flushed (M39 p119-120), in decimal as typed.
+#define ZFRNW 0d17              // NWR, a write to a file the user may no longer write
+#define ZFRFN 0d43              // FNP, its file closed
+#define ZFRZB 0d53              // ZBC, no records
+#define ZFRDM 0d54              // DMU, the disk failed
+#define ZFRWB 0d57              // WBN, a record past the file's end
+
+// Memo 39's file calls (M39 p71-77, p95-98, p115), then the privileged ones that the Interpreter's
+// file commands use and any privileged program can use (M39 p82, p85-86).
+// A privileged one has in AC the user, logged in, and IO as the user's call.
+// It skips when done, else AC is the result, one of ZIE... above.
+#define ZCDISK 0722214          // disk, five words at IO
+#define ZCDDSM 0732214          // ddsm, disk, then dismissed until the slot is free
+#define ZCRENM 0722314          // renm, six words at IO
+#define ZCOPEN 0722414          // open, six words at IO
+#define ZCCLOS 0722514          // clos, IO the internal file
+#define ZCPROT 0722614          // prot, IO the internal file
+#define ZCPERM 0722714          // perm, IO the internal file
+#define ZCFINF 0721516          // finf, eight words at IO
+#define ZCMAKE 0722416          // make, five words at IO
+#define ZCEXTN 0722516          // extn, three words at IO
+#define ZCREDC 0722616          // redc, three words at IO
+#define ZCSPSC 0721517          // spsc, thor, internal file 2 closed first
+#define ZCGUTS 0721315          // guts, finf for user AC
+#define ZCSCRT 0721415          // scrt, make
+#define ZCSEXT 0721515          // sext, extn
+#define ZCSRED 0721615          // sred, redc
+#define ZCSKIL 0722215          // skil, KILL, IO open's six words
+#define ZCSREN 0722315          // sren, renm
+#define ZCSOPN 0722415          // sopn, open
+#define ZCSCLS 0722515          // scls, clos
+#define ZCSPRT 0722615          // sprt, prot
+#define ZCSPER 0722715          // sper, perm
+// isfo, for TVEDIT's ISFO, is a file call beyond memo 39, in memo 39's form.
+// Its code is class 16 after the table's last, as lpen's is.
+#define ZCISFO 0725616          // isfo, IO an open internal file.
+                                // It skips when no other user has its file open, else IO is the
+                                // first such user's number.
+
+// The consoles, memo 39's 0-33 (M39 p12, p62-64, p89, p93), share one index in the console tables.
+// DCS2 channels 0 to ZNTTY-1, servers on one port, are memo 39's teletypes ZTTY0 to ZTTY0+ZNTTY-1,
+// 14-23, at indexes 0 to ZNTTY-1.
+// Display console n, 0-13, READ's keyboard and select code n+1, is index ZNTTY+n.
+// A call or command that takes or gives a console's number takes or gives memo 39's (zxtcn).
+// Numbers 24-33, teletypes past eight, are no consoles here.
+#define ZNTTY 010
+#define ZNDPY 014
+#define ZNCON (ZNTTY+ZNDPY)
+#define ZTTY0 014
+// An index becomes memo 39's number by sub [ZNTTY], spa, add [ZTTY0+ZNTTY].
+// A number becomes its index by sub [ZTTY0], spa, add [ZTTY0+ZNTTY].
+// The two are inverses only while the displays' numbers end where the teletypes' begin.
+#if ZNDPY != ZTTY0
+#error "ZNDPY must equal ZTTY0: the consoles' number conversions depend on it"
+#endif
+#ifndef ZTTYPORT
+#define ZTTYPORT 0d2030
+#endif
+
+// Output in characters a second, metered by the tick, a Model 33's ten.
+// 0 sends without pacing.
+// cpp tests the value, so it is written in octal without am1's 0d.
+#ifndef ZTTYCPS
+#define ZTTYCPS 012
+#endif
+#define ZCR1 0d1000             // the credit one character costs
+#define ZCRTK (ZTTYCPS*0d32)    // the credit a 32 ms tick gives
+#if ZTTYCPS
+#define ZTKMAX (ZCR1/ZCRTK+2)   // the most ticks a pass credits.
+                                // More could not raise the cap.
+#endif
+
+// Teletypes are full consoles (1) or slaves only (0).
+// No source reads this value.
+#ifndef ZTTYCON
+#define ZTTYCON 1
+#endif
+
+// The system's character code, ZCUPR to ZPNOP, is in zeusdisk.h.
+#define ZKLWR 072               // concise lower case
+#define ZKUPR 074               // concise upper case
+
+// Each console's rings, their sizes powers of two.
+// A ring's head and tail count modulo twice its size, so the count is their difference, and each
+// has a single writer.
+// Each size's shift, for a console's offset into the rings, must follow the size.
+#define ZIBSZ 0100              // input, the program's input buffer, for read
+#define ZIBSH 6s
+#define ZOBSZ 0100              // output, the printer's output buffer
+#define ZOBSH 6s
+#define ZEBSZ 040               // echo, the duplexed input
+#define ZEBSH 5s
+#define ZLBSZ 0100              // the Interpreter's line, from the call through the return
+#define ZLBSH 6s
+#define ZOLOW 010               // a program waiting for room is activated at this count or less
+
+// A ring entry is a character of the system's code with ZCUPR and its buttons, ZBTL and ZBTR, or
+// ZRAW and a teletype code of 8 bits, sent untranslated or filed in real teletype mode.
+// An input ring's entry also has its source in bits 1-6 (ZSRSH), and ZDLM when it is a delimiter.
+// The source is a console's memo 39 number, or ZSRP6 plus a program's, the six-bit form of read's
+// source.
+#define ZBTL 02000              // the left control button, % on a teletype, IO bit 10, 0200, << 3
+#define ZBTR 01000              // the right control button, ', IO bit 11, 0100, << 3
+#define ZRAW 0400
+#define ZSRSH 0d11              // the source's shift
+#define ZSRP6 040
+#define ZABSL 0134              // the backslash's ASCII
+#define ZEBSL (ZRAW+ZABSL)      // in the echo ring, an erase, typed as a backslash
+#define ZAESC 033               // ALT MODE, the call (Table C), as are the Model 33's 175 and 176
+#define ZAPCT 045               // %, the left button of the next character
+#define ZAAPS 047               // ', the right button
+#define ZAAT 0100               // @, before a special character's name
+#define ZAHSH 043               // #, the erase, Table C's backspace
+
+
+// The console tables, in bank ZBCON from its first word, have one word per console in each, indexed
+// by the console's index (ZNCON above).
+// A console's input goes to the Interpreter's line when no program is bound to the console or ZCINT
+// is set (line mode).
+// Otherwise the input goes to the program, but for a call's line.
+#define ZCST 0                  // 1 while connected
+#define ZCUSR (ZCST+ZNCON)      // the program its input goes to, ZNIL for the Interpreter
+#define ZCHLD (ZCUSR+ZNCON)     // 1 while DCS2 holds input the full ring has no room for
+#define ZCCM (ZCHLD+ZNCON)      // the call, 0 none, 2 in the call's line
+#define ZCCR (ZCCM+ZNCON)       // output credit
+#define ZCIH (ZCCR+ZNCON)       // the input ring's head and tail
+#define ZCIT (ZCIH+ZNCON)
+#define ZCOH (ZCIT+ZNCON)       // the output ring's
+#define ZCOT (ZCOH+ZNCON)
+#define ZCEH (ZCOT+ZNCON)       // the echo ring's
+#define ZCET (ZCEH+ZNCON)
+#define ZCLN (ZCET+ZNCON)       // characters in the Interpreter's line
+#define ZCNCT (ZCLN+ZNCON)      // connections made
+#define ZCNLS (ZCNCT+ZNCON)     // connections lost
+#define ZCSCB (ZCNLS+ZNCON)     // what scb gave when the channel was opened
+#define ZCINT (ZCSCB+ZNCON)     // 1 while a bound console's input goes to the Interpreter
+// The Interpreter's line on a console has its state in ZCRDY.
+// ZRDNO is no line, and ZRDLN a complete line waiting for the Interpreter.
+// ZRDWK is a line the Interpreter has taken by the work call, and ZRDFN one it has finished, at its
+// next work call.
+// Level 12 holds the console's input from ZRDLN on, so what is typed next follows the reply.
+// At ZRDFN level 12 lets the input in once the reply has gone out, or immediately for a program's
+// input.
+#define ZCRDY (ZCINT+ZNCON)     // the line's state, ZRD..., written at 12 to ZRDLN and from ZRDFN
+#define ZCCRF (ZCRDY+ZNCON)     // delimiters filed in the input ring, written at 12
+#define ZCCRT (ZCCRF+ZNCON)     // and taken from it, written at 16.
+                                // A delimiter waits when the two differ.
+// An extra console (memo 39's NEWCON) is one a user holds along with the console logged in from.
+// It is bound to the user's program in ZCUSR.
+// Its typing goes through the switchboard, which the program sets by sapt.
+// Its words are written at 16 and 17 and read at 12.
+#define ZCSUB (ZCCRT+ZNCON)     // its subordinate number, 1 up, the mark of an extra console
+#define ZCSLV (ZCSUB+ZNCON)     // 1 while slaved, its call ordinary, never in line mode
+#define ZCREG (ZCSLV+ZNCON)     // 1 while the octal debugger has a register open on it, so <, > and
+                                // tab end its line.
+                                // The Interpreter writes it.
+#define ZCMIN (ZCREG+ZNCON)     // minutes held, from LOGIN or NEWCON, counted while bound
+#define ZCTEND (ZCMIN+ZNCON)    // the first word past the console tables
+#define ZRDNO 0                 // ZCRDY's states
+#define ZRDLN 1
+#define ZRDWK 2
+#define ZRDFN 3
+
+// More console tables, in bank ZBCON at ZCT2, hold the words of Table C's translation and of the
+// character calls.
+// They are written at 12 unless marked.
+#define ZCT2 ZCTEND
+#define ZCIPF ZCT2              // the buttons typed for the next character, ZBTL and ZBTR
+#define ZCIAN (ZCIPF+ZNCON)     // an @ name, 0 none, else 1 plus the letters typed
+#define ZCIAW (ZCIAN+ZNCON)     // and the letters, six bits each from the left
+#define ZCICR (ZCIAW+ZNCON)     // 1 just after a 015, whose 012 is dropped
+#define ZCRTM (ZCICR+ZNCON)     // 1 in real teletype mode, set at 16, cleared at 16 and 12
+#define ZCXE (ZCRTM+ZNCON)      // the echo ring's head entry, its characters printed
+#define ZCXO (ZCXE+ZNCON)       // the output ring's
+#define ZCTKP (ZCXO+ZNCON)      // trck's mark, the output ring's tail when the mark was given, at
+                                // 16
+#define ZCTKS (ZCTKP+ZNCON)     // marks given, at 16
+#define ZCTKD (ZCTKS+ZNCON)     // marks reached, at 12
+#define ZCTKT (ZCTKD+ZNCON)     // the clock when the last was reached, at 12
+// 1 when the console may have something for its output pass.
+// Whatever files output or echo writes the word, at 12, 16 and 17, after the ring's tail moves.
+// The pass clears the word before it looks.
+#define ZCPND (ZCTKT+ZNCON)
+#define ZCT2E (ZCPND+ZNCON)     // past them
+// The octal debugger's open register on each console, its address and its core, written by the
+// Interpreter alone.
+#define ZCRGA ZCT2E
+#define ZCRGK (ZCRGA+ZNCON)
+#define ZCX2 (ZCRGK+ZNCON)      // bank ZBEXT's console tables and the switchboard follow
+                                // (zeuscore.am1), below ZCIB
+
+// The date and the time of day are the Chrono-Log clock's IO and AC words (IOT 70), read at the
+// start and at each minute's break, 0 without the clock.
+// The Iceberg and the Interpreter read them for the files' and the accounting's dates.
+// Memo 39's date and time of day, which date, sdat, sttm and rdtm use, are made from them in bank
+// ZBEXT (zxclk).
+#define ZDATW 02570
+#define ZTODW 02571
+#ifndef ZCHRONO
+#define ZCHRONO 1               // 0 builds a system that does not read the clock, with the date 0
+#endif
+// The rings.
+// Bank ZBCON has the input rings, ZIBSZ words a console, then the time of each input ring entry,
+// read's AC under gtim.
+// The times are a word an entry, laid out as the input rings and written as the entry is filed.
+// Bank ZBCRG has the output, echo and line rings.
+#define ZCIB 02140
+#define ZTIMB (ZCIB+ZNCON*ZIBSZ)
+#define ZCOB 0
+#define ZCEB (ZCOB+ZNCON*ZOBSZ)
+#define ZCLB (ZCEB+ZNCON*ZEBSZ)
+
+// The switchboard (THOR p5, TSS8 2.3), in bank ZBCON, is the permission table and the switchboard
+// table.
+// Each has a row a source and a column a sink, ZSWW words a row, column n's bit 0400000>>(n mod 18)
+// of the row's word n/18.
+// Keyboard k is row k, and program p is row ZNCON+p.
+// Console c's output buffer is column c, and program p's input buffer, its console's input ring, is
+// column ZNCON+p.
+// Programs are users 0 to ZNUSER-1.
+// The Interpreter and the phantoms type through the type call, outside the switchboard.
+// ZNCON plus ZNUSER may be at most 0d54, three words' bits.
+#define ZSWN (ZNCON+ZNUSER)     // rows, and columns
+#define ZSWW 3                  // words a row
+#define ZXHSZ 0100              // the hand-off ring, a program's characters for input buffers.
+                                // An entry has the receiving program in bits 0-5 and the character,
+                                // in a ring entry's form, in 7-17.
+                                // The sending program is in a second ring (zxhs).
+#define ZXHCM 03777             // an entry's character
+#define ZXHSH 6s                // and the receiving program's shift, in two rotates
+#define ZXHSS 6s
+
+// The translation tables of zeuschars.am1, in bank 1 from ZCHTB, are ASCII to the system's code,
+// the system's code to ASCII, then the names table, ZNMN entries of a name and its code.
+// They end below ZOFP.
+#define ZCHTB 06400
+#define ZNMN 0d20
+
+// The Philco consoles' display buffers are in core 3, bank ZBDPY (M39 p12-13).
+// From ZDBUF there is a segment of ZDSEG words for each display console, segment n display console
+// n's.
+// A segment's first two words are THOR's.
+// The first is ZDOFF, a control word for console 00, which blanks every console and clears the
+// pen's status.
+// The second is ZDSEL(n), which selects console n, or ZDNOP, which selects none, when the buffer is
+// not shown from its start.
+// A program's word 30000+k is the segment's word 2+k.
+// READ numbers its consoles from 1 (T p54, p61).
+// Core 3 past the last segment is unused.
+#define ZDBUF 030000
+#define ZDSEG 0515
+#define ZDPGW 0513              // a program's words in a segment
+#define ZDOFF 0740000
+#define ZDNOP 0744200           // console 21, a control word that changes nothing (T p54)
+#define ZDSEL(n) (0740000 | (((n)+1)<<7))
+#define ZDEND (ZDBUF+ZNDPY*ZDSEG)       // past the last segment
+// The modes (M39 p14-15, p78-79).
+// In page printer mode the page printer buffer is in core 3 and the free buffer is on the drum.
+// In free mode it is the other way round.
+// free and page change the caller's mode by one exchange, the program waiting past the call until
+// the exchange ends.
+// Each is a nop when the program is in that mode already, and for a program on a track without a
+// buffer, ZNDPY up.
+#define ZCFREE 0723114
+#define ZCPAGE 0723214
+// Memo 39's other display calls (M39 p84, p90-91, p106-111, p116-117), served in bank ZBDSV.
+// skpp skips in page printer mode, and skfr in free mode.
+// sppm and sfrm, privileged, force user IO's display into page printer or free mode.
+// sim, then swm, set the window of a buffer's free buffer.
+// sim has in IO the start, 30000-30512, and swm the count, the two not past 30512.
+// bktr and btri copy a block, bktr low to high and btri high to low, ZBKTRN words a trap.
+// IO is a 12-bit pointer to three words, from, to and count, the first two extended addresses.
+// mreq and mrel take and give back a slave track and its buffer.
+// The slave calls are the file calls renm, open, clos, prot, perm, disk and ddsm in a slave's name,
+// AC its track.
+// lpen is the recreation's, since memo 39 has none.
+// It gives in AC the pen's hit, 30000+k, or 0, and in IO the console, with ZLPSW for the pen's
+// switch.
+// A display call's AC numbers a buffer, 1-4 those mreq granted, in order, and any other the
+// program's own (M39 p107).
+#define ZCSKPP 0720216
+#define ZCSKFR 0730216
+#define ZCSPPM 0720715
+#define ZCSFRM 0721015
+#define ZCSIM 0720346
+#define ZCSWM 0720046
+#define ZCBKTR 0720317
+#define ZCBTRI 0730317
+#define ZCLPEN 0725516
+#define ZCSLRN 0724616
+#define ZCSLOP 0724716
+#define ZCSLCL 0725016
+#define ZCSLPR 0725116
+#define ZCSLPE 0725216
+#define ZCSLDO 0725416
+#define ZCSLDD 0735416
+#define ZBKTRN 0200             // the words bktr or btri copies a trap
+#define ZNSLV 4                 // the slave tracks a program may hold (M39 p106)
+#define ZLPSW 0400000           // in lpen's IO, the pen's switch was on
+// A mode change the running program did not ask for is an exchange the tick starts when the drum is
+// free.
+// While the exchange runs, zdxu holds ZDXMK, positive and no user, so zsched starts no swap and
+// zcdc1 makes a program wait on its call (zcdcw).
+#define ZDXMK 0377777
+// The page printer (M39 p13) is ZPLNS line slots of ZPSLW words from the buffer's first program
+// word.
+// Each slot is ZPVEC, a type 2 word placing the line, ZPTYP, then ZPCDW words of codes, three a
+// word from the left, unused ones ZPNOP.
+// The rest of the buffer is ZDNOP.
+#define ZPLNS 0d15
+#define ZPSLW 0d17
+#define ZPCDW 0d14
+#define ZPCDS (3*ZPCDW)         // codes a line
+#define ZPCPL 0d42              // characters a line, size 4's (T p58)
+#define ZPVEC 0744217           // console 21, vector mode, brightness 3
+#define ZPTYP 0744313           // console 21, size 4, typewriter mode, brightness 3
+#define ZPEMP 0777777           // three codes of nothing
+#define ZPX2 0640400            // a type 2 word setting X to -511, Y's top six bits to be added
+#define ZPSTR 057               // *, which begins a line's continuation, table C's times sign
+// The keyboards (UsingPhilcoREAD.md).
+// rkb leaves the keyboard, 1-14, in IO bits 6-9, the left and right switches in 10 and 11, and the
+// code in 12-17.
+// A display console's keys wait in a ring of ZDKSZ in bank ZBDSV, filled at level ZCHKBD and taken
+// at 12.
+#define ZRKB iot 37             // the next key into IO, 0 when none.
+                                // IO is cleared first.
+#define ZKKBD 07400
+#define ZKSWS 0300              // the switches, which shifted left 3 are ZBTL and ZBTR
+#define ZDKSZ 040
+#define ZDKSH 5s
+// The light pens (UsingPhilcoREAD.md, "The light pens").
+// cks's LPS1 is a pen that saw the beam, which breaks on ZCHPEN, and LPS2 is a pen's switch down.
+// A segment's pen record (zdzh) is 0, or ZDZHT plus ZDZSW for the switch plus the hit word's place
+// in the segment.
+// The word hit is the location counter less ZDZBK, since the 131M holds one word ahead of the one
+// it draws (T p33).
+#define ZCKP1 04
+#define ZCKP2 010
+#define ZDZHT 0400000
+#define ZDZSW 0200000
+#define ZDZBK 2
+// The 131M channel (T p61-62, UsingPhilcoREAD.md).
+// ZSWM, then ZSIM, start a transfer.
+// ZSWM sets the count from IO bits 6-17, one more than the words, and ZSIM the address from IO bits
+// 2-17.
+// ZRLM leaves the channel's state in IO, bit 0 (ZDIDL) set while the channel is idle.
+#define ZSWM iot 5546
+#define ZSIM iot 346
+#define ZRLM iot 36
+#define ZDIDL 0400000
+
+// Where the in-core section starts, the bootstrap's jump.
+#define ZINIT 0100
+
+#endif

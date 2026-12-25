@@ -1,0 +1,1712 @@
+#ifndef ZEUSTAPE
+Zeus in-core section
+#endif
+// The in-core section of Zeus, the only code always resident.
+// It has the break routines, the restrict-mode trap and the calls the trap serves, the clock's tick
+// and minute, the active queue, the swap and the round robin.
+// It has the teletypes (zeustty.am1), with the translation tables of zeuschars.am1.
+// It has the privileged calls of the Interpreter and the phantoms, with the drum transfers served
+// for them (zeuspriv.am1).
+// The disk service, for the programs' read and write calls, is zeus1301.am1.
+// Bank 0 holds the break locations and the code.
+// Bank 1 holds the user tables, the ring of program starts, the order rings, the Iceberg's mailbox,
+// rstv and rvts, the call table, the translation tables and the open files.
+// Bank ZBCON holds the console tables and the input rings, and bank ZBCRG the output, echo and line
+// rings.
+// Bank ZBEXT holds the code and tables the others have no room for (zeusext.am1).
+// Bank ZBDSV holds the display service, core 3's display buffers and their refresh (zeusdpy.am1).
+// Everything else runs as a program in the user bank, swapped from its drum field.
+// The section needs, in pidp1.config, all1D for restrict mode, rck and the 1D operates, the Type 23
+// drum, the BBN clock, DCS2, and the 1301 with ibm1301sbs=2.
+// It turns the 16-channel break system on itself, whatever sbs16 says.
+// Entered at zinit, from the bootstrap, with breaks off.
+// The user tables must already hold each program's state, field, mask and starting PC word.
+// A program's console, if it has one, must be bound both ways (ZUCON and ZCUSR).
+// A tape that carries this section with other parts defines ZEUSTAPE and includes this file, which
+// then gives neither its title nor its start.
+// 12-Dec-2026, Claude, created, the skeleton, with no consoles, disk or Interpreter.
+// 12-Dec-2026, Claude, the teletypes, zeustty.am1 and zeuschars.am1, and the waiting state.
+// 12-Dec-2026, Claude, the Interpreter's support, zeuspriv.am1, run time, line mode and line
+// editing in zeustty.am1, the Error phantom's orders.
+// 12-Dec-2026, Claude, the block calls and the input wake condition in zeustty.am1, the text call
+// in zeuspriv.am1.
+// 12-Dec-2026, Claude, the disk service, zeus1301.am1, its break, calls and cks, zstrt, zenqh.
+// 12-Dec-2026, Claude, the Iceberg's ring, mailbox and calls, the calls in zeuspriv.am1.
+// 12-Dec-2026, Claude, zeus1301.am1's routines given their inputs in IO or a word, since jsp
+// replaces AC.
+// 12-Dec-2026, Claude, the date, the Chrono-Log read at the start and the minute, call 05.
+// 12-Dec-2026, Claude, bank 4, zeusext.am1, entered from zinit.
+// 12-Dec-2026, Claude, the switchboard, calls 13 and 14 served in bank 4.
+// ZCDUP gone.
+// 13-Dec-2026, Claude, extra consoles, calls 11, 12 and 54 served in bank 4, ZCSUB, ZCSLV.
+// 13-Dec-2026, Claude, every IOT the trap does not serve sent to bank 4 (zxiot), which serves the
+// status calls, call 15, eem, lem, dra and the sequence break IOTs.
+// The timers at the tick.
+// 14-Dec-2026, Claude, memo 39's codes for qsyn and the recoded privileged calls.
+// rck, call 05, calls 13 and 14 and the privileged 47 gone.
+// Memo 39's new calls served in bank 4, the date and time of day made there at the start and the
+// minute.
+// 14-Dec-2026, Claude, memo 39's read, rskp and type in zeustty.am1, its other character calls in
+// bank ZBEXT.
+// tyo, tyi, iot 11 and calls 11 and 12 illegal.
+// The console words of table C's translation and of the character calls in bank 1.
+// 15-Dec-2026, Claude, the block calls, the text call and calls 07 and 10 gone, illegal now.
+// ZUBOC free.
+// Memo 39's rstv and rvts in zeusrvts.am1.
+// 15-Dec-2026, Claude, memo 39's console commands, ZCREG and ZCMIN, each console's minutes counted
+// at the minute.
+// 19-Dec-2026, Claude, the display service in bank 10, zeusdpy.am1, its refresh at the tick.
+// 19-Dec-2026, Claude, zeusdpy.am1, a display buffer's exchange with its drum copy, and memo 39's
+// free and page.
+// 20-Dec-2026, Claude, the dss moved before zxinit, so its display service's asc's take effect with
+// sbs16 off.
+// 21-Dec-2026, Claude, the wake's break on channel 14, asked for by the idle loop when the disk or
+// the drum sets zwkn.
+// The minute and zclk moved to bank ZBEXT for its room.
+// 21-Dec-2026, Claude, the wake asked for with breaks off and acting only over the idle loop or a
+// user program.
+// zwkn names the user, looked at alone (zwak1).
+// rstv and rvts moved to bank 1.
+// 21-Dec-2026, Claude, zwkn taken by the tick and the wake with breaks off, so a user level 2 names
+// meanwhile is not lost.
+// zdkqn cleared by zinit.
+#include "zeus.ah"
+#include <RESTRICT/restrict.ah>
+#include <DRUM/type23drumdefs.ah>
+#include <CLOCK/clockdefs.ah>
+#include <IBM1301/ibm1301defs.ah>
+
+// The address of user u's word in table tab, a bank 1 label, into pointer word p.
+// Needs extend mode on for the indirect reference that follows.
+// AC is not preserved.
+#define ZUP(tab, u, p) lac u; add [tab:1]; dac p
+
+// The address of console c's word in table tab, a console bank label, into pointer word p.
+// The bank is named, so a table used with the wrong macro fails to assemble.
+// Needs extend mode on for the indirect reference that follows.
+// AC is not preserved.
+#define ZCUP(tab, c, p) lac c; add [tab:ZBCON]; dac p
+
+// Sets console c's word in cpnd, so its output pass visits the console.
+// The pass is a teletype's zcout, or a display console's page printer in zdvps.
+// Used after the ring's tail moves and before the pass is asked for.
+// Needs extend mode on.
+// p is a pointer word.
+// AC is 1 after.
+#define ZCPSET(c, p) ZCUP(cpnd, c, p); law 1; dac i p
+
+// Leaves the break whose words are b to b+2 for the program zgo prepared.
+// The program's registers and flags are restored, restrict mode is entered with its mask, and the
+// jmp i restores its overflow and extend mode from the PC word.
+#define ZTOUSR(b) lac zgac; dac b; lac zgpc; dac b+1; lac zgio; dac b+2; \
+    lio zgpf; scf ifi; lio zgmk; erm; lac b; lio b+2; jmp i b+1
+
+// Leaves the break whose words are b to b+2 for the idle loop, restrict mode off.
+#define ZTOIDL(b) lrm; lac [zidle]; dac b+1; jmp i b+1
+
+// Names user u, whose disk event may end its wait, in zwkn, for the wake's break or the tick to
+// look at alone (zwak1).
+// When zwkn already names another user, the look at every user is also asked for (zwkrq), so that
+// the user named first is not lost.
+// Inline, for level 2.
+// AC is not preserved.
+#define ZWKSET(u) lac zwkn; spa; jmp .+3; sas u; idx zwkrq; lac u; dac zwkn
+
+// The break locations.
+// Channel n saves AC, the PC word and IO at 4n to 4n+2 and runs 4n+3.
+// A channel not used dismisses at once, AC and IO untouched.
+0/
+    0; 0; 0; jmp i 1            // 0
+    0; 0; 0; jmp zrdrb          // 1, the paper tape reader
+    0; 0; 0; jmp zdisk          // 2, the disk
+    0; 0; 0; jsp zbdv           // 3, the Philco light pens
+    0; 0; 0; jmp zdrum          // 4, the drum
+    0; 0; 0; jmp i 25           // 5
+    0; 0; 0; jmp zpchb          // 6, the paper tape punch
+    0; 0; 0; jmp i 35           // 7
+    0; 0; 0; jmp ztyob          // 10, the console typewriter
+    0; 0; 0; jsp zbdv           // 11, the Philco keyboards
+    0; 0; 0; jmp zttyb          // 12, the teletypes
+    0; 0; 0; jmp i 55           // 13
+    0; 0; 0; jmp zwkb           // 14, the wake
+    0; 0; 0; jmp zmin           // 15, the minute
+    0; 0; 0; jmp ztrap          // 16, the restrict-mode trap
+    0; 0; 0; jmp ztick          // 17, the 32 ms tick
+
+ZINIT/
+
+// The start.
+// Builds the active queue from the user table, in user order, sets the drum's and the clock's
+// channels, begins the first swap and idles until it ends.
+// Entered by a jump at no break level, breaks off.
+// Does not return.
+    local zi1, zi2, ziu, zip
+zinit,
+    lsm
+    cac
+    cbs
+    lrm
+    eem
+    lac [ZNIL]
+    dac zcur
+    dac zinb3
+    dac znext
+    dac zqhd
+    dac zqtl
+    dzm zoot
+    dzm zbusy
+    dzm zpend
+    dzm zqtk
+    dzm ztck
+    dzm zswps
+    dzm zmins
+    dzm zrng
+    dzm zdrer
+    dzm ztrps
+    dzm zttko
+    dzm zcbrk
+    dzm zoutp
+    dzm zwkrq
+    lac [ZNIL]
+    dac zwkn
+    dac zdxwt
+    dzm zdxdn
+    dzm zlckq
+    dzm zlnc
+    dzm zorh
+    dzm zorh+1
+    dzm zorh+2
+    dzm zort
+    dzm zort+1
+    dzm zort+2
+    lac [ZNIL]
+    dac zdxu
+    dac zdku
+    dac zdkmo
+    dac zdkmo+1
+    dzm zdkcm
+    dzm zdkat
+    dzm zdkcf
+    dzm zdkqn
+    jsp i [zclk:ZBEXT]
+
+// Turns the 16-channel break system on, and the drum's end break on its channel, before any asc.
+// With the system off an asc does nothing, and zxinit's display service enables the keyboards' and
+// the pens' channels.
+// The cls asks for the system again below.
+    lio [drms16 drmsch ZCHDRM]
+    dss
+    jsp i [zxinit:ZBEXT]
+    dzm ziu
+zi1,
+    ZUP(ust, ziu, zip)
+    lac i zip
+    sas [ZSACT]                 // skip when the program is active
+    jmp zi2
+    lio ziu
+    jsp zenq
+zi2,
+    idx ziu
+    sas [ZUSERS]
+    jmp zi1
+
+// The disk's adapter is reset and its break enabled.
+// The drum's end break, the trap, and the clock's tick and minute are each on their channel.
+    S_DRS
+    asc (ZCHDSK<<6)
+    asc (ZCHDRM<<6)
+    asc (ZCHMIN<<6)
+    asc (ZCHTRP<<6)
+    asc (ZCHTCK<<6)
+    lac [cls16 clsena clsimn clsims (ZCHMIN<<4) ZCHTCK]
+    cls
+
+// The teletypes' channels break on 12 once it is enabled.
+// The console typewriter's channel is idle until a program's ttyo starts it (zxinit).
+// The paper tape reader's and punch's are idle until rrdr or rpch starts them (zhini).
+    jsp zcopn
+    asc (ZCHTTY<<6)
+    asc (ZCHTYO<<6)
+    asc (ZCHRDR<<6)
+    asc (ZCHPCH<<6)
+
+// The first swap starts with breaks still off, so no tick can schedule along with it.
+// READ asks a key's break once and gives no other key until rkb takes that one, so a key struck
+// before this cbs would stop every display keyboard.
+// The isb asks for the keyboards' break again.
+    cbs
+    isb (ZCHKBD<<6)
+    jsp zsched
+    esm
+    jmp zidle
+
+ziu, 0
+zip, 0
+    endloc
+
+// The idle loop, at no break level and outside restrict mode, while a swap runs or nothing is
+// active.
+// A disk or drum event that can end a program's wait (zwkn) asks for the wake's break, which wakes
+// the program and starts it now rather than at the tick.
+// The loop asks with breaks off.
+// When breaks come back on, a tick or minute already pending is then taken after the wake, which
+// outranks them, and not before it.
+// The wake must never break into them.
+// A swap that ended over another break routine left its program to start here.
+// The isb takes the drum's break, whose routine starts the program.
+    local zid1
+zidle,
+    lac zwkn
+    spa                         // skip when a wake is asked for
+    jmp zid1
+    lsm
+    isb (ZCHWAK<<6)
+    esm
+zid1,
+    lac zpend
+    sza i                       // skip when a start is waiting
+    jmp zidle
+    isb (ZCHDRM<<6)
+    jmp zidle
+    endloc
+zidlz,
+
+// Names user IO, whose drum transfer or exchange of a display buffer has ended, in zwkn (ZWKSET).
+// zdxdn is set, for zwb of the look to make the user active.
+// IO negative names no one.
+// Called via jsp, or via jsp i from bank ZBDSV, with breaks off, since levels 2 and 4 also name
+// users.
+// AC is not preserved, IO is preserved.
+// zwknm names user IO the same way and leaves zdxdn as it is.
+// It is for an event that can end that user's wait and no other's, which is a character or a line's
+// end filed at level 12 or a timer run out at the tick.
+    local zwn1, zwnx, zwnu
+zdxwk,
+    dac zwnx
+    dio zwnu
+    lac zwnu
+    spa                         // skip for a user
+    jmp i zwnx
+    law 1
+    dac zdxdn
+    jmp zwn1
+zwknm,
+    dac zwnx
+    dio zwnu
+    lac zwnu
+    spa                         // skip for a user
+    jmp i zwnx
+zwn1,
+#ifdef ZNOWAKE
+    law 1
+    dac zwkrq
+#else
+    ZWKSET(zwnu)
+#endif
+    jmp i zwnx
+
+zwnx, 0
+zwnu, 0
+    endloc
+
+// The drum's break.
+// The swap has ended, a served transfer has ended, or the idle loop asks for the start a swap left.
+// A transfer's end names its user, or the program that waited for the tick's exchange, for the idle
+// loop or the tick to wake (zdxwk).
+// Starts the program now in the user bank when the break came over the idle loop.
+// Over a break routine it leaves the start waiting, since a jmp i there would return to the user
+// with that routine's level still held.
+    local zdr1, zdr2, zdr3, zdrx
+zdrum,
+    eem
+    lac zbusy
+    sza                         // skip when no swap ran
+    jmp zdr1
+    lac zdxu
+    spa                         // skip when a served transfer has ended
+    jmp zdr2
+    sas [ZDXMK]                 // skip for an exchange the tick started
+    jmp zdr3
+    lac zdxwt                   // the program waiting on its call for it, ZNIL when none
+zdr3,
+    lsm                         // level 2 held off, since it names users also
+    lia
+    jsp zdxwk
+    esm
+    lac [ZNIL]
+    dac zdxu
+    dra
+    spi                         // skip when the transfer had no error
+    idx zdrer
+    jmp zdr2
+
+// A swap's end.
+// zbusy is cleared last.
+// Level 2 can break in at any word, and gives a transfer to the program zinb3 names unless zbusy or
+// zpend is set.
+zdr1,
+    law 1
+    dac zpend
+    lac znext
+    dac zinb3
+    dzm zbusy
+    dra
+    spi                         // skip when the transfer had no error
+    idx zdrer
+zdr2,
+    lac zpend
+    sza i                       // skip when a start is waiting
+    jmp zdrx
+    lac 021
+    and [177777]
+    sub [zidle]
+    spa                         // skip when at or past zidle
+    jmp zdrx
+    sub [zidlz-zidle]
+    sma                         // skip when before zidlz
+    jmp zdrx
+    dzm zpend
+    lio zinb3
+    jsp zstrt
+    sza i                       // skip when the program is to start
+    jmp zdrx
+    ZTOUSR(020)
+zdrx,
+    lac 020
+    lio 022
+    jmp i 021
+    endloc
+
+// The 32 ms tick.
+// It refreshes the Philco displays (zdtck, in bank ZBDSV).
+// It asks for the teletypes' output pass, by a break on their channel, when zoutp asks for one.
+// It counts the programs' timers down while one runs (zxtmr, in bank ZBEXT).
+// It then makes active the waiting programs whose condition holds.
+// It looks at the user zwkn names (zwak1), and at every user only when zwkrq asks (zwake).
+// A running program whose console was lost is made dormant.
+// A running program whose wait mask now shows no bit of its "active" waits (ZWMSK), and one that
+// runs on is given its pseudo breaks (zxrun, in bank ZBEXT).
+// The tick counts the quantum.
+// At the quantum's end a lone program runs on.
+// Otherwise the program goes to the end of the queue and the next is started or swapped in.
+// Over the idle loop with no swap under way, the tick starts whatever became active.
+    local ztk2, ztk3, ztk4, ztk6, ztk7, ztk8, ztk9, ztkx, ztp
+ztick,
+    eem
+    idx ztck
+    idx zttko
+    jsp i [zdtck:ZBDSV]
+    lac zoutp
+    sza                         // skip when no console needs a pass
+    isb (ZCHTTY<<6)
+    lac i [zxtmn:ZBEXT]
+    sza                         // skip when no timer runs
+    jsp i [zxtmr:ZBEXT]
+#ifndef ZNOWAKE
+    lsm                         // level 2 held off, since a user it names now would be wiped out
+    lio zwkn                    // the user the disk named, looked at alone (zwak1)
+    lac [ZNIL]
+    dac zwkn
+    esm                         // a break asked for meanwhile is taken here
+    jsp zwak1
+#endif
+    jsp zwake
+    lac zbusy
+    ior zpend
+    sza                         // skip when no swap is under way or waiting to start
+    jmp ztkx
+    lac zcur
+    spa                         // skip when a program is running
+    jmp ztk3
+    ZUP(ukil, zcur, ztp)
+    lac i ztp
+    sza                         // skip unless its console was lost
+    jmp ztk6
+    ZUP(udst, zcur, ztp)
+    lac i ztp
+    sad [ZDRDY]                 // skip unless its disk slot's access is in place
+    jmp ztk8
+    lio zcur
+    jsp i [zxrun:ZBEXT]
+    sza i                       // skip when it runs on
+    jmp ztk7
+    isp zqtk
+    jmp ztkx
+    lac zqhd
+    sma                         // skip when no other program is active
+    jmp ztk2
+    law i ZQUANT
+    dac zqtk
+    ZUP(uqnt, zcur, ztp)
+    idx i ztp
+    jmp ztkx
+ztk2,
+    lio [074]
+    jsp zsave
+    ZUP(ust, zcur, ztp)
+    law ZSACT
+    dac i ztp
+    lio zcur
+    jsp zenq
+    jmp ztk4
+ztk3,
+    lac zqhd
+    spa                         // skip when a program is active
+    jmp ztkx
+    jmp ztk4
+
+// The running program's disk slot has its access in place and level 2 did not give the transfer.
+// The program goes to the head, so the next choice gives the transfer (zstrt).
+ztk8,
+    lio [074]
+    jsp zsave
+    ZUP(ust, zcur, ztp)
+    law ZSACT
+    dac i ztp
+    lio zcur
+    jsp zenqh
+    jmp ztk4
+
+// The running program's wait mask shows no bit of its "active".
+// The program waits, and the next is chosen.
+ztk7,
+    lio [074]
+    jsp zsave
+    ZUP(uwt, zcur, ztp)
+    law ZWMSK
+    dac i ztp
+    ZUP(ust, zcur, ztp)
+    law ZSWAIT
+    dac i ztp
+    jmp ztk4
+
+// The running program's console was lost.
+// The program is made dormant, its user's logout is ordered, and the next is chosen.
+ztk6,
+    dzm i ztp
+    lio zcur
+    jsp zdcan
+    lio [074]
+    jsp zsave
+    ZUP(urea, zcur, ztp)
+    law ZRLOS
+    dac i ztp
+    ZUP(ust, zcur, ztp)
+    law ZSDORM
+    dac i ztp
+    lac zcur
+    ior [ZOLGO]
+    dac ztp
+    lio ztp
+    jsp zpoi
+ztk4,
+    jsp zsched
+    sza i                       // skip when a program is to start
+    jmp ztk9
+    ZTOUSR(074)
+ztk9,
+    ZTOIDL(074)
+ztkx,
+    lac 074
+    lio 076
+    jmp i 075
+
+ztp, 0
+    endloc
+
+// The wake's break, asked for by the idle loop alone, when zwkn names a user whose disk, drum, key
+// or timer event may have ended its wait.
+// It looks at that user (zwak1).
+// When no swap is under way or waiting, it then chooses and starts the next program as the tick
+// does over the idle loop (zsched).
+// It counts no tick, quantum, timer or refresh, and leaves zwkrq, the tick's look at every user, as
+// it is.
+// It leaves through its words, 060 to 062, never the tick's, since a channel is dismissed by a jmp
+// i through its 4n+1.
+// A drum break taken between the idle loop's isb and this break can have started a program already.
+// This break then leaves, with zwkn kept for the tick or the idle loop.
+// The user named may be the one running.
+// A look at that user now would find nothing to do and forget it, though it may wait before the
+// next tick.
+// The idle loop asks with breaks off, so this break comes before a tick or minute already pending,
+// never over one.
+// Should it come over one all the same, it leaves immediately, with zwkn kept for the idle loop.
+// The routines the trap and the tick share are written for levels 16 and 17, which never break each
+// other.
+// A program started here would also run with that level held and restrict mode suspended.
+// The break therefore acts only over the idle loop (061).
+// Level 12 can break it, as it can the tick.
+    local zwkx
+zwkb,
+    eem
+    lac 061
+    and [177777]
+    sub [zidle]
+    spa                         // skip when at or past the idle loop
+    jmp zwkx
+    sub [zidlz-zidle]
+    sma                         // skip when before its end
+    jmp zwkx
+    lsm                         // level 2 held off, since a user it names now would be wiped out
+    lio zwkn
+    lac [ZNIL]
+    dac zwkn
+    esm                         // a break asked for meanwhile is taken here
+    jsp zwak1
+    lac zbusy
+    ior zpend
+    sza                         // skip when no swap is under way or waiting to start
+    jmp zwkx
+    jsp zsched
+    sza i                       // skip when a program is to start
+    jmp zwkx
+    ZTOUSR(060)
+zwkx,
+    lac 060
+    lio 062
+    jmp i 061
+    endloc
+
+// The minute's break, served in bank ZBEXT (zxmin), which comes back to zmnx to dismiss it.
+zmin,
+    eem
+    jmp i [zxmin:ZBEXT]
+zmnx,
+    lac 064
+    lio 066
+    jmp i 065
+
+// The console typewriter's break, a character printed.
+// It gives the next character from the ring, or makes the typewriter idle (zxyn, in bank ZBEXT).
+// Level ZCHTYO breaks 12, 16 and 17.
+ztyob,
+    eem
+    jsp i [zxyn:ZBEXT]
+    lac 040
+    lio 042
+    jmp i 041
+
+// The paper tape reader's break, a frame read.
+// The frame is filed or held (zhrdf, in core 6).
+// Level ZCHRDR breaks every other level Zeus uses.
+zrdrb,
+    eem
+    jsp i [zhrdf:ZBCHR]
+    lac 4
+    lio 6
+    jmp i 5
+
+// The paper tape punch's break, a frame punched.
+// The next frame is given (zhpnf, in core 6).
+// Level ZCHPCH breaks 10, 12, 15, 16 and 17, not the disk's 2 or the drum's 4.
+zpchb,
+    eem
+    jsp i [zhpnf:ZBCHR]
+    lac 030
+    lio 032
+    jmp i 031
+
+// The Philco pens' and keyboards' breaks, both served in bank ZBDSV (zdbrk).
+// The vector's jsp leaves 4n+4 in AC, which names the channel, the break having saved AC at 4n
+// already.
+// zdbrk comes back to zbdp3 or zbdk11 with AC and IO restored, and they dismiss the break.
+// The two share one entry, since bank 0 has no room for a second.
+// Level ZCHPEN breaks every level except 0-2.
+// Level ZCHKBD breaks 12, 15, 16 and 17.
+zbdv,
+    eem
+    jmp i [zdbrk:ZBDSV]
+zbdp3,
+    jmp i 015
+zbdk11,
+    jmp i 045
+
+// The restrict-mode trap.
+// The saved PC is past the instruction, or past the word whose fetch was protected.
+// A fetch from a protected bank, or an instruction that refers to one, is a protected reference.
+// Otherwise the instruction before the PC is decoded, through a chain of direct xcts.
+// The calls served return to the program.
+// A memory reference into the program's display buffers is carried out for it (zdref, in bank
+// ZBDSV).
+// Anything else makes the program dormant with Odin's reason.
+// An indirect xct is not followed and counts as a protected reference.
+// lch and dch are memory references, as the 1D's character instructions.
+// Four of its exits are global, for the calls in zeustty.am1 and zeuspriv.am1.
+// ztpx goes back to the program, ztsys goes back past a skip, ztsch chooses the next program, and
+// ztdrm makes the program dormant with the reason in AC.
+    local ztx1, ztx2, ztiot, ztopr, ztend, ztidl, ztmem, ztins, zthlt, ztpok
+    addlocal ztfar, ztxct, ztnon
+    addlocal ztp, ztb, zta, zti, ztq, ztn, ztr
+ztrap,
+    eem
+    idx ztrps
+    lac zcur
+    spa                         // skip when a program is running
+    jmp ztpx
+
+// A PC in the user bank, the usual one.
+// No program's mask protects that bank (ZMSKUSR), since only core five's and core 7's bits ever
+// change.
+// The instruction is the one before the PC, found as below.
+// An IOT goes on from here, and anything else by the longer way.
+    lac 071
+    and [170000]
+    sas [ZBUSER<<0d12]          // skip in the user bank
+    jmp ztfar
+    lac 071
+    and [7777]
+    add [7777]
+    and [7777]
+    ior [ZBUSER<<0d12]
+    dac zta
+    lac i zta
+    dac zti
+    and [760000]
+    sad [720000]                // skip unless an IOT
+    jmp ztiot
+    jmp ztxct
+
+// Any other bank.
+// The PC word's bank, bits 2-5, is tested against the program's mask.
+ztfar,
+    lac 071
+    rar 9s
+    rar 3s
+    and [17]
+    add [zbbit]
+    dac ztp
+    lac i ztp
+    dac ztb
+    ZUP(uprv, zcur, ztp)
+    lac i ztp
+    sza                         // skip unless privileged, when no bank is protected
+    jmp ztpok
+    ZUP(umsk, zcur, ztp)
+    lac i ztp
+    and ztb
+    sza                         // skip when the bank is not protected
+    jmp ztmem
+ztpok,
+
+// The instruction before the PC, in the PC's bank.
+// x+7777 is x-1 within the 12 bits.
+    lac 071
+    and [7777]
+    add [7777]
+    and [7777]
+    dac ztq
+    lac 071
+    and [170000]
+    ior ztq
+    dac zta
+    lac i zta
+    dac zti
+
+// Follow up to four direct xcts to the instruction carried out.
+ztxct,
+    law i 4
+    dac ztn
+ztx1,
+    lac zti
+    and [760000]
+    sas [xct]                   // skip when an xct
+    jmp ztx2
+    lac zti
+    and [i]
+    sza                         // skip when direct
+    jmp ztmem
+    lac zti
+    and [7777]
+    dac ztq
+    lac zta
+    and [170000]
+    ior ztq
+    dac zta
+    lac i zta
+    dac zti
+    isp ztn
+    jmp ztx1
+    jmp ztmem
+
+// The instruction by opcode, an IOT, an operate, one the PDP-1 does not have, or a memory
+// reference.
+ztx2,
+    lac zti
+    and [760000]
+    sad [720000]
+    jmp ztiot
+    sad [760000]
+    jmp ztopr
+    sza i
+    jmp ztins
+    sad [360000]
+    jmp ztins
+    lio zta
+    lac zti
+    jmp i [zdref:ZBDSV]         // a memory reference, carried out when into core 3, or ztdrm
+
+// Only a hlt traps among the operates.
+ztopr,
+    lac zti
+    and [400]
+    sza                         // skip when no hlt bit
+    jmp zthlt
+    jmp ztmem
+
+// A call's routine is found by the table of zeuscalls.am1, in bank 1.
+// The calls given for every character typed, and qsyn, are compared first, since the table would
+// take longer.
+// zxu is set to the caller for the routines outside bank 0.
+// Each routine is entered with AC the call and IO the program's.
+// An IOT that is not in the table goes to bank ZBEXT's zxiot.
+ztiot,
+    lac zti
+    sad [ZCTYPE]
+    jmp zctyp
+    sad [ZCREAD]
+    jmp zcrd
+    sad [ZCRSKP]
+    jmp zcrsk
+    sad [ZCQSYN]
+    jmp ztend
+    lac zcur
+    dac i [zxu:ZBEXT]
+    lac zti                     // its slot, as ZCIX makes it
+    rar 4s
+    xor zti
+    and [ZCTSZ-1]
+    add [zctk:1]
+    dac ztp
+    lac i ztp
+    sas zti                     // skip when the slot is this call's
+    jmp ztnon
+    lac ztp
+    add [ZCTSZ]
+    dac ztp
+    lac i ztp
+    dac ztp
+    lac zti
+    jmp i ztp
+ztnon,
+    lac zti
+    jmp i [zxiot:ZBEXT]
+
+// qsyn sends the program to the end of the queue.
+ztend,
+    lio [070]
+    jsp zsave
+    ZUP(ust, zcur, ztp)
+    law ZSACT
+    dac i ztp
+    lio zcur
+    jsp zenq
+ztsch,
+    jsp zsched
+    sza i                       // skip when a program is to start
+    jmp ztidl
+    ZTOUSR(070)
+ztidl,
+    ZTOIDL(070)
+
+// Back to the program past a skip, with the PC one on, within its bank.
+ztsys,
+    lac 071
+    and [7777]
+    add [1]
+    and [7777]
+    dac ztq
+    lac 071
+    and [770000]
+    ior ztq
+    dac 071
+    jmp ztpx
+
+// Makes the program dormant, with the reason in AC, and orders the Error phantom to report it.
+// The program stays in the user bank until a swap writes it out.
+ztmem,
+    law ZRMEM
+    jmp ztdrm
+ztins,
+    law ZRINS
+    jmp ztdrm
+zthlt,
+    law ZRHLT
+ztdrm,
+    dac ztr
+    lio zcur
+    jsp zdcan
+    ZUP(urea, zcur, ztp)
+    lac ztr
+    dac i ztp
+    lio [070]
+    jsp zsave
+    ZUP(ust, zcur, ztp)
+    law ZSDORM
+    dac i ztp
+    jsp zyerr
+    jmp ztsch
+
+ztpx,
+    lac 070
+    lio 072
+    jmp i 071
+
+ztp, 0
+ztb, 0
+zta, 0
+zti, 0
+ztq, 0
+ztn, 0
+ztr, 0
+    endloc
+
+// Each bank's bit in an erm mask, by bank number.
+zbbit,
+    400000; 200000; 100000; 040000; 020000; 010000; 004000; 002000
+    001000; 000400; 000200; 000100; 000040; 000020; 000010; 000004
+
+// Chooses the next program, from the head of the active queue.
+// The program already in the user bank is started, or its disk transfer given (zstrt).
+// Any other program is swapped in, but not while a served drum transfer or a disk transfer into the
+// user bank runs.
+// The CPU then idles, with the head kept, until the tick finds them ended.
+// Called via jsp, with extend mode on, at a break level or with breaks off.
+// Exit, AC 1 when a program is to start, zgo having prepared it.
+// AC is 0 when the CPU is to idle, because nothing is active or a swap has begun or is waiting.
+// IO is not preserved.
+// zcur is ZNIL until the program starts.
+// zsin is set throughout, so level 2 gives no transfer to a program this can be swapping out.
+    local zsc0, zsc1, zsc2, zsc3, zschx, zschz, zsu
+zsched,
+    dap zschx
+    law 1
+    dac zsin
+    lac [ZNIL]
+    dac zcur
+    lac zdxu
+    and zdku
+    spa                         // skip while a drum or disk transfer runs, when either is a user
+    jmp zsc0
+    lac zqhd
+    sas zinb3                   // skip when the head is in the user bank already
+    jmp zsc3
+zsc0,
+    jsp zdeq
+    dio zsu
+    lac zsu
+    sma                         // skip when nothing is active
+    jmp zsc1
+zsc3,
+    cla
+    jmp zschz
+zsc1,
+    lac zsu
+    sas zinb3                   // skip when it is already in the user bank
+    jmp zsc2
+    lio zsu
+    jsp zstrt
+    jmp zschz
+zsc2,
+    lio zsu
+    jsp zswap
+    cla
+zschz,
+    dzm zsin
+zschx,
+    jmp .
+
+zsu, 0
+    endloc
+
+// Starts the program in the user bank.
+// When the program's disk request has its access in place, the transfer is given first.
+// The request becomes ZDGO, the program becomes the one in core for it (zdku), and level 2 is asked
+// to give its order.
+// The program then runs through the transfer, as memo 39 has it after disk (M39 p73).
+// It does not when it was brought in from a wait (ZUDPW) or when the request is bare's or bdsk's.
+// Then it waits on the transfer (ZWDSK), whatever it last waited for.
+// No swap begins until the transfer ends.
+// A program started in its turn, not put at the head by zenqh, clears zoot, the count of those run
+// out of turn.
+// Called via jsp, with IO the user, extend mode on, at level 4, ZCHWAK, 16 or 17 or with breaks
+// off.
+// Exit, AC 1 when the program is to start, zgo having prepared it.
+// AC is 0 when it waits on its transfer.
+// IO is not preserved.
+    local zst1, zst2, zstx, zstu, zstp, zsto
+zstrt,
+    dap zstx
+    dio zstu
+    ZUP(uoot, zstu, zstp)
+    lac i zstp
+    dac zsto
+    dzm i zstp
+    ZUP(udst, zstu, zstp)
+    lac i zstp
+    sas [ZDRDY]                 // skip when its access is in place
+    jmp zst1
+    law ZDGO
+    dac i zstp
+    lac zstu
+    dac zdku
+    isb (ZCHDSK<<6)
+    ZUP(udpw, zstu, zstp)
+    lac i zstp
+    sza                         // skip when it was brought in from no wait
+    jmp zst2
+    ZUP(udif, zstu, zstp)
+    lac i zstp
+    spa                         // skip unless a disk slot's
+    jmp zst1
+zst2,
+    ZUP(uwt, zstu, zstp)
+    law ZWDSK
+    dac i zstp
+    ZUP(ust, zstu, zstp)
+    law ZSWAIT
+    dac i zstp
+    cla
+    jmp zstx
+zst1,
+    lac zsto
+    sza i                       // skip when it was put at the head out of turn
+    dzm zoot
+    lio zstu
+    jsp zgo
+    law 1
+zstx,
+    jmp .
+
+zstu, 0
+zstp, 0
+zsto, 0
+    endloc
+
+// Starts the swap that brings a program into the user bank.
+// One full-track transfer reads the program's field while it writes the user bank to the field of
+// the program there, if any.
+// The drum's break at the transfer's end starts the program.
+// Called via jsp, with IO the user to bring in, extend mode on.
+// AC and IO are not preserved.
+    local zsw1, zsw2, zswpx, zsp, zsfi, zsfo, zsa
+zswap,
+    dap zswpx
+    dio znext
+    ZUP(ufld, znext, zsp)
+    lac i zsp
+    ral 6s
+    ral 6s
+    dac zsfi                    // the read field, in bits 1-5
+    lac zinb3
+    sma                         // skip when the user bank holds no program
+    jmp zsw1
+    cla
+    jmp zsw2
+zsw1,
+    ZUP(ufld, zinb3, zsp)
+    lac i zsp
+    ral 6s
+    ral 6s
+    ior [drmwrt]
+zsw2,
+    dac zsfo                    // the write field and bit, or nothing to write
+
+// Start at the drum's position plus 77, so the 250 us settle does not cost a revolution.
+    dra
+    lai
+    add [77]
+    and [7777]
+    dac zsa
+    ior zsfi
+    ior [drmrd]
+    lia
+    dia
+    lio zsfo                    // count 0, the entire track
+    dwc
+    lac zsa
+    ior [ZBUSER<<0d12]          // a shift count is also in the radix
+    lia
+    dcl
+    law 1
+    dac zbusy
+    idx zswps
+zswpx,
+    jmp .
+
+zsp, 0
+zsfi, 0
+zsfo, 0
+zsa, 0
+    endloc
+
+// Makes a program in the user bank the running one.
+// Sets its state, counts a new quantum, and records its start in the ring and, for the run time, in
+// its ZUT0.
+// Copies its registers, flags and mask to zgac, zgpc, zgio, zgpf and zgmk for ZTOUSR.
+// A pseudo break is given on them when one is due (zxbev, in bank ZBEXT).
+// The console test word is read here, at every start, so the privilege it gives comes and goes with
+// the switches (ZPRTW, in zeus.ah).
+// Called via jsp, with IO the user, extend mode on.
+// AC and IO are not preserved.
+    local zgo1, zgo3, zgox, zgp, zgt
+zgo,
+    dap zgox
+    dio zcur
+    ZUP(ust, zcur, zgp)
+    law ZSRUN
+    dac i zgp
+    ZUP(usac, zcur, zgp)
+    lac i zgp
+    dac zgac
+    ZUP(uspc, zcur, zgp)
+    lac i zgp
+    dac zgpc
+    ZUP(usio, zcur, zgp)
+    lac i zgp
+    dac zgio
+    ZUP(uspf, zcur, zgp)
+    lac i zgp
+    dac zgpf
+    ZUP(umsk, zcur, zgp)
+    lac i zgp
+    dac zgmk
+
+// The test word.
+// ZPRTWB plus the user's number privileges the program, with no bank protected.
+// Any other setting takes the word's privilege away.
+// The word does not change the tape's privilege, ZPRTAP, whose mask is already 0.
+// lat is not restricted, and here no break level restricts anything anyway.
+    ZUP(uprv, zcur, zgp)
+    lac i zgp
+    sad [ZPRTAP]                // skip unless privileged by the tape
+    jmp zgo3
+    lac zcur
+    add [ZPRTWB]
+    dac zgt
+    lat
+    sas zgt                     // skip when the word names this user
+    jmp zgo1
+    law ZPRTW
+    dac i zgp
+    dzm zgmk
+    jmp zgo3
+zgo1,
+    dzm i zgp
+zgo3,
+    lio [zgac]
+    jsp i [zxbev:ZBEXT]
+    ZUP(uqnt, zcur, zgp)
+    idx i zgp
+    law i ZQUANT
+    dac zqtk
+
+// The ring, with the millisecond count and the user at each start.
+    rck
+    ZUP(zrtm, zrng, zgp)
+    dio i zgp
+    ZUP(ut0, zcur, zgp)
+    dio i zgp
+    ZUP(zrus, zrng, zgp)
+    lac zcur
+    dac i zgp
+    lac zrng
+    add [1]
+    and [ZRING-1]
+    dac zrng
+zgox,
+    jmp .
+
+zgp, 0
+zgt, 0
+    endloc
+
+// Saves the running program's AC, PC word and IO, from the break's words b to b+2, and its program
+// flags, in its user entry, and adds the time since its start to the run time of its user, or of
+// the user it serves when it is a phantom.
+// Called via jsp, with IO = b, extend mode on.
+// AC and IO are not preserved.
+    local zsv1, zsv2, zsv3, zsvx, zvb, zvp, zvq, zvt, zvu
+zsave,
+    dap zsvx
+    dio zvb
+    ZUP(usac, zcur, zvp)
+    lac i zvb
+    dac i zvp
+    idx zvb
+    ZUP(uspc, zcur, zvp)
+    lac i zvb
+    dac i zvp
+    idx zvb
+    ZUP(usio, zcur, zvp)
+    lac i zvb
+    dac i zvp
+    ZUP(uspf, zcur, zvp)
+    sci iif
+    dio i zvp
+
+// The run time, in milliseconds carried into seconds.
+    rck
+    dio zvt
+    ZUP(ut0, zcur, zvp)
+    lac zvt
+    sub i zvp
+    sma                         // skip when the count wrapped
+    jmp zsv1
+    add [ZCKWR]
+zsv1,
+    dac zvt
+    ZUP(usrv, zcur, zvp)
+    lac i zvp
+    sma                         // skip when it serves no one
+    jmp zsv2
+    lac zcur
+zsv2,
+    dac zvu
+    ZUP(urms, zvu, zvp)
+    lac i zvp
+    add zvt
+    dac i zvp
+zsv3,
+    lac i zvp
+    sub [0d1000]
+    spa                         // skip at a second or more
+    jmp zsvx
+    dac i zvp
+    ZUP(ursc, zvu, zvq)
+    idx i zvq
+    jmp zsv3
+zsvx,
+    jmp .
+
+zvb, 0
+zvp, 0
+zvq, 0
+zvt, 0
+zvu, 0
+    endloc
+
+// Puts a user at the end of the active queue.
+// Called via jsp, with IO the user, extend mode on.
+// AC and IO are not preserved.
+    local zenq1, zenq2, zenqx, zqu, zqp
+zenq,
+    dap zenqx
+    dio zqu
+    ZUP(ulnk, zqu, zqp)
+    lac [ZNIL]
+    dac i zqp
+    lac zqtl
+    sma                         // skip when the queue is empty
+    jmp zenq1
+    lac zqu
+    dac zqhd
+    jmp zenq2
+zenq1,
+    add [ulnk:1]
+    dac zqp
+    lac zqu
+    dac i zqp
+zenq2,
+    lac zqu
+    dac zqtl
+zenqx,
+    jmp .
+
+zqu, 0
+zqp, 0
+    endloc
+
+// Puts a user at the head of the active queue.
+// A program whose disk access is in place or whose transfer has ended runs out of turn (THOR p4).
+// That is allowed at most ZOOTMX times between two programs started in their turn.
+// zoot counts them, and zstrt clears it.
+// Past that the user goes to the end, as zenq puts it.
+// Two programs reading by turns would otherwise keep the head between them, and every program
+// behind them, the Interpreter's among them, would wait forever.
+// The limit is a reconstruction.
+// Called via jsp, with IO the user, extend mode on.
+// AC and IO are not preserved.
+    local zenh1, zenhx, zqu, zqp
+zenqh,
+    dap zenhx
+    lac zoot
+    sub [ZOOTMX]
+    sma                         // skip while fewer than ZOOTMX ran out of turn
+    jmp zenh1
+    idx zoot
+    dio zqu
+    ZUP(uoot, zqu, zqp)
+    law 1
+    dac i zqp
+    ZUP(ulnk, zqu, zqp)
+    lac zqhd
+    dac i zqp
+    lac zqu
+    dac zqhd
+    lac zqtl
+    sma                         // skip when the queue was empty
+    jmp zenhx
+    lac zqu
+    dac zqtl
+    jmp zenhx
+zenh1,
+    jsp zenq                    // IO is still the user
+zenhx,
+    jmp .
+
+zqu, 0
+zqp, 0
+    endloc
+
+// Takes the user at the head of the active queue.
+// Called via jsp, extend mode on.
+// Exit, IO the user, or ZNIL when the queue is empty.
+// AC is not preserved.
+    local zdeqx, zqp
+zdeq,
+    dap zdeqx
+    lio zqhd
+    lac zqhd
+    spa                         // skip when the queue holds a user
+    jmp zdeqx
+    add [ulnk:1]
+    dac zqp
+    lac i zqp
+    dac zqhd
+    sma                         // skip when that was the last
+    jmp zdeqx
+    dac zqtl
+zdeqx,
+    jmp .
+
+zqp, 0
+    endloc
+
+// Takes a user out of the active queue, wherever it is.
+// A user not there changes nothing.
+// Called via jsp at level 16, 17 or ZCHWAK, with IO the user, extend mode on.
+// AC and IO are not preserved.
+    local zun1, zun2, zun3, zun4, zunqx, zuu, zupv, zucu, zunx, zup
+zunq,
+    dap zunqx
+    dio zuu
+    lac [ZNIL]
+    dac zupv
+    lac zqhd
+    dac zucu
+zun1,
+    lac zucu
+    spa                         // skip while users remain
+    jmp zunqx
+    sas zuu                     // skip at the user
+    jmp zun2
+    ZUP(ulnk, zucu, zup)
+    lac i zup
+    dac zunx
+    lac zupv
+    spa                         // skip unless it is the head
+    jmp zun3
+    ZUP(ulnk, zupv, zup)
+    lac zunx
+    dac i zup
+    jmp zun4
+zun3,
+    lac zunx
+    dac zqhd
+zun4,
+    lac zqtl
+    sas zuu                     // skip when it was the tail
+    jmp zunqx
+    lac zupv
+    dac zqtl
+    jmp zunqx
+zun2,
+    lac zucu
+    dac zupv
+    ZUP(ulnk, zucu, zup)
+    lac i zup
+    dac zucu
+    jmp zun1
+zunqx,
+    jmp .
+
+zuu, 0
+zupv, 0
+zucu, 0
+zunx, 0
+zup, 0
+    endloc
+
+#include "zeustty.am1"
+#include "zeuspriv.am1"
+#include "zeus1301.am1"
+
+// The executive's state.
+zcur, 0                         // the running program, ZNIL when none
+zinb3, 0                        // the program whose image is in the user bank, ZNIL when none
+znext, 0                        // the program a swap brings in
+zbusy, 0                        // 1 while a swap runs
+zsin, 0                         // 1 while zsched chooses, for level 2
+zpend, 0                        // 1 while a swapped-in program waits to start
+zqhd, 0                         // the active queue's head and tail, ZNIL when empty
+zqtl, 0
+zoot, 0                         // head inserts by zenqh since the last start in turn
+zqtk, 0                         // the quantum's ticks left, as a negative count
+ztck, 0                         // ticks since the start
+zswps, 0                        // swaps begun
+zmins, 0                        // minutes since the start
+zrng, 0                         // the ring's next entry
+zdrer, 0                        // swaps that ended in a drum error
+ztrps, 0                        // traps taken
+zttko, 0                        // ticks the teletypes' output pass has not yet counted
+zric, 0                         // what ric last gave
+zcbrk, 0                        // the channel 12 routine's passes
+zoutp, 0                        // 1 when a console needs the tick's output pass, set by type and
+                                // level 12
+zwkrq, 0                        // not 0 when the tick is to look at every waiting program, set by
+                                // whatever ends a wait and names no one user
+zwkn, 0                         // the user an event names (ZWKSET), for the idle loop's wake or the
+                                // tick to look at it alone, ZNIL when none, as zinit sets it
+zdxu, 0                         // the program whose drum transfer runs, ZNIL when none
+zdxdn, 0                        // 1 when the last transfer served has ended
+zdxwt, 0                        // the program waiting on its call for a display buffer's
+                                // exchange to end, ZDXMK for more than one, ZNIL for none
+zdku, 0                         // the program in core for its disk transfer, ZNIL when none
+zlnc, 0                         // the console whose line the work call took last
+zorh, 0; 0; 0                   // the order rings' heads, ring 0 the Interpreter's
+zort, 0; 0; 0                   // and their tails
+
+// What zgo prepared for ZTOUSR.
+zgac, 0
+zgpc, 0
+zgio, 0
+zgpf, 0
+zgmk, 0
+
+constants
+
+// The user tables and the ring, at the addresses zeus.ah gives them.
+bank 1
+ZUST/
+ust,
+    table ZUSERS, 0
+ZUFLD/
+ufld,
+    table ZUSERS, 0
+ZULNK/
+ulnk,
+    table ZUSERS, ZNIL
+ZUREA/
+urea,
+    table ZUSERS, 0
+ZUMSK/
+umsk,
+    table ZUSERS, 0
+ZUQNT/
+uqnt,
+    table ZUSERS, 0
+ZUMIN/
+umin,
+    table ZUSERS, 0
+ZUSAC/
+usac,
+    table ZUSERS, 0
+ZUSPC/
+uspc,
+    table ZUSERS, 0
+ZUSIO/
+usio,
+    table ZUSERS, 0
+ZUSPF/
+uspf,
+    table ZUSERS, 0
+ZUCON/
+ucon,
+    table ZUSERS, ZNIL
+ZUWT/
+uwt,
+    table ZUSERS, 0
+ZUKIL/
+ukil,
+    table ZUSERS, 0
+ZUTIC/
+utic,
+    table ZUSERS, 0
+ZUTYC/
+utyc,
+    table ZUSERS, 0
+ZURMS/
+urms,
+    table ZUSERS, 0
+ZURSC/
+ursc,
+    table ZUSERS, 0
+ZUT0/
+ut0,
+    table ZUSERS, 0
+ZUSRV/
+usrv,
+    table ZUSERS, ZNIL
+ZUPRV/
+uprv,
+    table ZUSERS, 0
+ZUWRK/
+uwrk,
+    table ZUSERS, 0
+ZUWMK/
+uwmk,
+    table ZUSERS, ZWMNRM
+ZUSTW/
+ustw,
+    table ZUSERS, 0
+ZUDST/
+udst,
+    table ZUSERS, ZDNONE
+ZUDOP/
+udop,
+    table ZUSERS, 0
+ZUDMD/
+udmd,
+    table ZUSERS, 0
+ZUDTK/
+udtk,
+    table ZUSERS, 0
+ZUDRC/
+udrc,
+    table ZUSERS, 0
+ZUDCT/
+udct,
+    table ZUSERS, 0
+ZUDAD/
+udad,
+    table ZUSERS, 0
+ZUDIF/
+udif,
+    table ZUSERS, 0
+ZUDRS/
+udrs,
+    table ZUSERS, 0
+ZUDCN/
+udcn,
+    table ZUSERS, 0
+ZUIF1/
+uif1,
+    table ZUSERS, 0
+ZUIF2/
+uif2,
+    table ZUSERS, 0
+ZUIF3/
+uif3,
+    table ZUSERS, 0
+ZUOOT/
+uoot,
+    table ZUSERS, 0
+ZUGTM/
+ugtm,
+    table ZUSERS, 0
+ZUWTC/
+uwtc,
+    table ZUSERS, 0
+ZUDPW/
+udpw,
+    table ZUSERS, 0
+ZRTM/
+zrtm,
+    table ZRING, 0
+ZRUS/
+zrus,
+    table ZRING, 0
+
+ZDATW/
+zdatw, 0                        // the date, set by zclk
+ZTODW/
+ztodw, 0                        // the time of day
+ZORB/
+zorb,
+    table 3*ZORSZ, 0
+ZIMB/
+zimb,
+    table ZIMSZ, 0
+// rstv and rvts, with their literals, between the mailbox and the translation tables.
+ZRVTS/
+#include "zeusrvts.am1"
+constants
+assert . <= ZCHTB, "rstv and rvts run into the translation tables"
+#include "zeuscalls.am1"
+assert . <= ZCHTB, "the call table runs into the translation tables"
+// The translation tables, then the open files, made by OPEN, to the end of the bank.
+ZCHTB/
+#include "zeuschars.am1"
+ZOFP/
+zofp,
+    table ZOFSZ, 0
+
+// The console bank, ZBCON, laid out by zeus.ah.
+// It has the console tables, the console words of table C's translation and of the character calls,
+// the octal debugger's registers, bank ZBEXT's console tables and the switchboard, then the input
+// rings and read's times.
+// Its image is field ZFCON, so the bindings a tape makes before the installer runs survive the
+// bootstrap.
+// The rings, here and in bank ZBCRG, are not on the tape, since a ring's head and tail say what it
+// holds.
+bank ZBCON
+ZCST/
+cst,
+    table ZNCON, 0
+ZCUSR/
+cusr,
+    table ZNCON, ZNIL
+ZCHLD/
+chld,
+    table ZNCON, 0
+ZCCM/
+ccm,
+    table ZNCON, 0
+ZCCR/
+ccr,
+    table ZNCON, 0
+ZCIH/
+cih,
+    table ZNCON, 0
+ZCIT/
+cit,
+    table ZNCON, 0
+ZCOH/
+coh,
+    table ZNCON, 0
+ZCOT/
+cot,
+    table ZNCON, 0
+ZCEH/
+ceh,
+    table ZNCON, 0
+ZCET/
+cet,
+    table ZNCON, 0
+ZCLN/
+cln,
+    table ZNCON, 0
+ZCNCT/
+cnct,
+    table ZNCON, 0
+ZCNLS/
+cnls,
+    table ZNCON, 0
+ZCSCB/
+cscb,
+    table ZNCON, 0
+ZCINT/
+cint,
+    table ZNCON, 0
+ZCRDY/
+crdy,
+    table ZNCON, 0
+ZCCRF/
+ccrf,
+    table ZNCON, 0
+ZCCRT/
+ccrt,
+    table ZNCON, 0
+ZCSUB/
+csub,
+    table ZNCON, 0
+ZCSLV/
+cslv,
+    table ZNCON, 0
+ZCREG/
+creg,
+    table ZNCON, 0
+ZCMIN/
+cmin,
+    table ZNCON, 0
+ZCT2/
+cipf,
+    table ZNCON, 0
+cian,
+    table ZNCON, 0
+ciaw,
+    table ZNCON, 0
+cicr,
+    table ZNCON, 0
+crtm,
+    table ZNCON, 0
+cxe,
+    table ZNCON, 0
+cxo,
+    table ZNCON, 0
+ctkp,
+    table ZNCON, 0
+ctks,
+    table ZNCON, 0
+ctkd,
+    table ZNCON, 0
+ctkt,
+    table ZNCON, 0
+cpnd,
+    table ZNCON, 0
+ZCRGA/
+crga,
+    table ZNCON, 0
+ZCRGK/
+crgk,
+    table ZNCON, 0
+
+// Bank ZBEXT's console tables, read and written there.
+ZCX2/
+
+// Each console's owner, ZNIL when none.
+zxown,
+    table ZNCON, ZNIL
+
+// Each console's counts of input edges, written at level 12, for a character filed in an empty ring
+// and for bit 7 of "active" rising.
+// After them are the counts the pseudo breaks have seen, written at 4, 16 and 17.
+// Last is the console's last source, written at 12, ZNIL until the first.
+zxcef,
+    table ZNCON, 0
+zxcde,
+    table ZNCON, 0
+zxcse,
+    table ZNCON, 0
+zxcsd,
+    table ZNCON, 0
+zxlsr,
+    table ZNCON, ZNIL
+
+// The permission table and the switchboard table, ZSWW words a row.
+zxpt,
+    table ZSWN*ZSWW, 0
+zxst,
+    table ZSWN*ZSWW, 0
+zxcend,
+assert zxcend <= ZCIB, "the console tables run into the input rings"
+
+ZCIB/
+cib,
+    table ZNCON*ZIBSZ
+ZTIMB/
+ztimb,
+    table ZNCON*ZIBSZ
+assert . <= 010000, "the input rings and their times run past the console bank"
+#include "zeusmany.am1"
+
+// The output, echo and line rings.
+bank ZBCRG
+ZCOB/
+cob,
+    table ZNCON*ZOBSZ
+ZCEB/
+ceb,
+    table ZNCON*ZEBSZ
+ZCLB/
+clb,
+    table ZNCON*ZLBSZ
+assert . <= 010000, "the rings run past their bank"
+
+#include "zeusext.am1"
+#include "zeustabc.am1"
+#include "zeusdpy.am1"
+
+#ifndef ZEUSTAPE
+start zinit
+#endif

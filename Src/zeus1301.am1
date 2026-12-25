@@ -1,0 +1,654 @@
+// The disk service of Zeus, the 1301 through the 7631 and the 131D channel, for memo 39's disk,
+// ddsm, bare and bdsk.
+// A request is records of one track, put in the user's ZUD...
+// words by a disk slot (zeusfile.am1) or by bare or bdsk.
+// bare, any program's read of any records of a track, and bdsk, a privileged program's write, make
+// their requests from bank ZBEXT (zxbare).
+// Level 2, the disk's break, alone gives the 7631 its commands.
+// It gives the request's seek as soon as its module is free.
+// It gives a sense at each attention, to learn which access came to rest.
+// Once the program is in the user bank, it gives the prepare-to-verify and the read or write for
+// each of the request's pieces in turn (zeusmany.am1).
+// These go straight into the user bank, or into core five for a disk slot that names it.
+// When the program is in the user bank already and no other is active, level 2 gives the transfer
+// at the sense's end.
+// Otherwise the tick (zwake) brings a program whose access is in place, or whose transfer ended, to
+// the head of the active queue, and zstrt gives the transfer.
+// No swap begins while the transfer runs (zsched).
+// Each user has one request at a time, each module one access in motion, and the 7631 one command.
+// Level 2 breaks every other level except the reader's, so it changes no queue and no user state.
+// It sets ZUDST, the module owners, and zwkn, the user whose access came to rest or whose transfer
+// ended (ZWKSET).
+// The wake's break (zwkb, in zeuscore.am1) looks at that user alone when the CPU idles, or the tick
+// does.
+// Built with ZNOWAKE, level 2 sets zwkrq instead, for the tick's look at every user.
+// Included by zeuscore.am1 in bank 0, after zeuspriv.am1, whose ZPRIV and trap words (zy...) it
+// uses.
+// It needs ibm1301sbs=2 (ZCHDSK) in pidp1.config and the IOT 10 plugin.
+#include <IBM1301/ibm1301defs.ah>
+
+// One fewer request waits for its seek.
+// zdkqn is made one less, never below 0, and a minus zero is made 0.
+// AC is not preserved.
+#define ZDKQDN lac zdkqn; sub [1]; spa; cla; dac zdkqn
+
+// The status word's attention bits for modules 0 and 1, in its word S_STW(5).
+#define ZDAT0 S_STB(5, S_AT_M(0))
+#define ZDAT1 S_STB(5, S_AT_M(1))
+
+// The disk's break on channel 2.
+// It answers the adapter, ends the command that ended, notes an attention and drops the requests it
+// was asked to drop.
+// It then gives the 7631 its next command.
+// That is a sense owed, the transfer of the program in core, or the seek of the next request whose
+// module is free, taken round the users from the one served last.
+// The users are searched only while zdkqn, the count of requests waiting for their seek, is above
+// 0.
+// zdkqn is raised after each store of ZDQUE and lowered here when a request leaves that state.
+// A search that gives no seek sets it to what the search found, so a count too high mends itself.
+// A break asked for by isb, for a new request, a program in core or a drop, answers nothing and
+// goes on the same way.
+// Entered at 013 at level 2, with AC, the PC word and IO saved at 010-012, and restores them.
+    local zq1, zq2, zq3, zq3a, zq3c, zq3d, zq3e, zq4, zq4a, zq4c, zq4e, zq5, zq5a, zq5b
+    addlocal zq5c, zq5d, zq6, zq7, zq7r, zq8, zq9, zq9a, zq9b, zq9c, zqx, zqm, zqu, zqp, zqq
+    addlocal zqn, zqk, zq3f, zq6a, zq8g, zq9r
+zdisk,
+    eem
+    S_DEN
+    dio zdkaw
+    idx zdkbr
+    lac zdkaw
+    and [S_AATTN]
+    sza i                       // skip on an attention
+    jmp zq1
+    law 1
+    dac zdkat
+
+// A command's end, or its unusual end.
+zq1,
+    lac zdkaw
+    and [S_AEND|S_AUEND]
+    sza i                       // skip when a command ended
+    jmp zq5
+    lac zdkcm
+    dzm zdkcm
+    sad [ZDCSK]
+    jmp zq2
+    sad [ZDCSN]
+    jmp zq3
+    sad [ZDCVS]
+    jmp zq4
+    sad [ZDCXF]
+    jmp zq6
+    jmp zq5
+
+// The seek's end.
+// The attention follows, or came with it, and an unusual end fails the request.
+zq2,
+    lac zdkaw
+    and [S_AUEND]
+    sza i                       // skip on an unusual end
+    jmp zq5
+    lio zdkcu
+    law ZDEDSK
+    dac zdfc
+    jsp zdfin
+    jmp zq5
+
+// The sense's end.
+// Each module whose bit is up and whose owner waits on its seek is in place.
+zq3,
+    lac zdkaw
+    and [S_AUEND]
+    sza                         // skip unless an unusual end
+    jmp zq3e
+    dzm zqm
+zq3a,
+    lac zqm
+    add [zdkab]
+    dac zqp
+    lac i zqp
+    and zdksn+S_STW(5)
+    sza i                       // skip when the module's attention is up
+    jmp zq3c
+    lac zqm
+    add [zdkmo]
+    dac zqp
+    lac i zqp
+    spa                         // skip when the module has an owner
+    jmp zq3c
+    dac zqu
+    ZUP(udst, zqu, zqp)
+    lac i zqp
+    sas [ZDSEK]                 // skip when it waits on its seek
+    jmp zq3c
+    ZUP(udcn, zqu, zqp)
+    lac i zqp
+    sza                         // skip unless it is to be dropped
+    jmp zq3d
+#ifndef ZNOWAKE
+
+// The program is in the user bank and no other is active, so its transfer is given in this break.
+// It is not given while a program is being chosen or swapped, nor for a dormant program, whose
+// request the look drops back into its slot.
+    lac zsin
+    ior zbusy
+    ior zpend
+    sza                         // skip when none is
+    jmp zq3f
+    lac zqhd
+    and zdku
+    sma                         // skip with no other active and no transfer given
+    jmp zq3f
+    lac zqu
+    sas zinb3                   // skip when it is in the user bank
+    jmp zq3f
+    ZUP(ust, zqu, zqp)
+    lac i zqp
+    sad [ZSDORM]                // skip unless dormant
+    jmp zq3f
+    ZUP(udst, zqu, zqp)
+    law ZDGO
+    dac i zqp
+    lac zqu
+    dac zdku
+    jmp zq3c
+#endif
+zq3f,
+    ZUP(udst, zqu, zqp)
+    law ZDRDY
+    dac i zqp
+#ifdef ZNOWAKE
+    law 1
+    dac zwkrq
+#else
+    ZWKSET(zqu)
+#endif
+    jmp zq3c
+zq3d,
+    lio zqu
+    law ZDECAN
+    dac zdfc
+    jsp zdfin
+zq3c,
+    idx zqm
+    sas [ZDMODS]                // skip when every module is done
+    jmp zq3a
+    jmp zq5
+zq3e,
+    idx zdker
+    jmp zq5
+
+// The prepare-to-verify's end.
+// The read or write is given here, since any order except a sense would cancel the
+// prepare-to-verify.
+zq4,
+    lac zdkaw
+    and [S_AUEND]
+    sza                         // skip unless an unusual end
+    jmp zq4e
+    ZUP(udcn, zdkcu, zqp)
+    lac i zqp
+    sza                         // skip unless it is to be dropped
+    jmp zq4c
+    lac [S_DRD]
+    dac zdkio
+    ZUP(udop, zdkcu, zqp)
+    lac i zqp
+    sza i                       // skip for a write
+    jmp zq4a
+    lac [S_DWR]
+    dac zdkio
+zq4a,
+    lio zdpa
+    lac zdpn
+    dac zdisn
+    jsp zdiss
+    sza                         // skip unless refused
+    jmp zq4e
+    law ZDCXF
+    dac zdkcm
+    jmp zq5
+zq4c,
+    lio zdkcu
+    law ZDECAN
+    dac zdfc
+    jsp zdfin
+    jmp zq5
+zq4e,
+    lio zdkcu
+    law ZDEDSK
+    dac zdfc
+    jsp zdfin
+    jmp zq5
+
+// The read's or write's end.
+// The request's next piece is given here, or the request ends.
+zq6,
+    lac zdkaw
+    and [S_AUEND]
+    sza                         // skip unless an unusual end
+    jmp zq4e
+    jsp i [zmnxt:ZBCON]
+    sza i                       // skip when a piece is left
+    jmp zq6a
+    jmp zq8g
+zq6a,
+    lio zdkcu
+    law ZDEOK
+    dac zdfc
+    jsp zdfin
+
+// The drops asked for.
+// A request whose seek or transfer is under way is dropped at its end.
+zq5,
+    lac zdkcf
+    sza i                       // skip when a drop was asked for
+    jmp zq7
+    dzm zdkcf
+    dzm zqu
+zq5a,
+    ZUP(udcn, zqu, zqp)
+    lac i zqp
+    sza i                       // skip when it is to be dropped
+    jmp zq5c
+    ZUP(udst, zqu, zqp)
+    lac i zqp
+    sza                         // skip when there is no request
+    jmp zq5b
+    ZUP(udcn, zqu, zqp)
+    dzm i zqp
+    jmp zq5c
+zq5b,
+    sad [ZDSEK]
+    jmp zq5c
+    sad [ZDXFR]
+    jmp zq5c
+    sas [ZDQUE]                 // skip when it waited for its seek, so one fewer waits
+    jmp zq5d
+    ZDKQDN
+zq5d,
+    lio zqu
+    law ZDECAN
+    dac zdfc
+    jsp zdfin
+zq5c,
+    idx zqu
+    sas [ZUSERS]                // skip when every user is done
+    jmp zq5a
+
+// The next command, when the 7631 is free, a sense owed first.
+zq7,
+    lac zdkcm
+    sza                         // skip when no command runs
+    jmp zqx
+    lac zdkat
+    sza i                       // skip when a sense is owed
+    jmp zq8
+    dzm zdkat
+    lac [S_DSN]
+    dac zdkio
+    lio [zdksn]
+    law 4
+    dac zdisn
+    jsp zdiss
+    sza                         // skip unless refused
+    jmp zq7r
+    law ZDCSN
+    dac zdkcm
+    jmp zqx
+zq7r,
+    law 1
+    dac zdkat
+    jmp zqx
+
+// Then the transfer of the program in core, with its first piece's prepare-to-verify.
+zq8,
+    lac zdku
+    spa                         // skip when a program is in core for one
+    jmp zq9
+    ZUP(udst, zdku, zqp)
+    lac i zqp
+    sas [ZDGO]                  // skip when it is not given yet
+    jmp zq9
+    law ZDXFR
+    dac i zqp
+    lac zdku
+    dac zdkcu
+    jsp zdadr
+    jsp i [zmfst:ZBCON]
+zq8g,                           // IO the order's operation code
+    jsp zdord
+    lac [S_DCT]
+    dac zdkio
+    lio [zdkord]
+    law 4
+    dac zdisn
+    jsp zdiss
+    sza                         // skip unless refused
+    jmp zq4e
+    law ZDCVS
+    dac zdkcm
+    jmp zqx
+
+// Then the seek of the next request whose module is free, round the users, while any waits.
+// zqk counts the requests the round finds waiting.
+// With one waiting, the running program is looked at first, since the one request is that program's
+// when this break came over its trap.
+zq9,
+    lac zdkqn
+    sza i                       // skip while a request waits for its seek
+    jmp zqx
+    sub [1]
+    sza                         // skip with one waiting
+    jmp zq9r
+    lac zcur
+    spa                         // skip when a program is running
+    jmp zq9r
+    ZUP(udst, zcur, zqp)
+    lac i zqp
+    sas [ZDQUE]                 // skip when the one is its
+    jmp zq9r
+    law i 1
+    dac zqn
+    dzm zqk
+    lac zcur
+    dac zqu
+    jmp zq9b
+zq9r,
+    law i ZUSERS
+    dac zqn
+    dzm zqk
+    lac zdklu
+    dac zqu
+zq9a,
+    lac zqu
+    add [1]
+    dac zqu
+    sas [ZUSERS]                // skip past the last user
+    jmp zq9b
+    dzm zqu
+zq9b,
+    ZUP(udst, zqu, zqp)
+    lac i zqp
+    sas [ZDQUE]                 // skip when it waits for its seek
+    jmp zq9c
+    idx zqk
+    ZUP(udcn, zqu, zqp)
+    lac i zqp
+    sza                         // skip unless it is to be dropped
+    jmp zq9c
+    ZUP(udmd, zqu, zqp)
+    lac i zqp
+    add [zdkmo]
+    dac zqq
+    lac i zqq
+    sma                         // skip when the module is free
+    jmp zq9c
+
+// The module is the request's until its transfer ends.
+    lac zqu
+    dac i zqq
+    dac zdklu
+    dac zdkcu
+    ZUP(udst, zqu, zqp)
+    law ZDSEK
+    dac i zqp
+    ZDKQDN
+    jsp zdadr
+    dzm zdor
+    lio [S_DSEK]
+    jsp zdord
+    lac [S_DCT]
+    dac zdkio
+    lio [zdkord]
+    law 4
+    dac zdisn
+    jsp zdiss
+    sza                         // skip unless refused
+    jmp zq4e
+    law ZDCSK
+    dac zdkcm
+    jmp zqx
+zq9c,
+    isp zqn
+    jmp zq9a
+    lac zqk                     // no seek given, so the count is what the round found
+    dac zdkqn
+
+zqx,
+    lac 010
+    lio 012
+    jmp i 011
+
+zqm, 0
+zqu, 0
+zqp, 0
+zqq, 0
+zqn, 0
+zqk, 0
+    endloc
+
+// Each module's attention bit in the status word.
+zdkab,
+    ZDAT0; ZDAT1
+
+// Ends user IO's request with the result in zdfc.
+// The result is kept, the request's module is freed when the user was its owner, and the user is no
+// longer in core for the transfer.
+// The request becomes ZDDON for the call to collect, or ZDNONE when it was to be dropped.
+// The user is named for the wake's break or the tick to look at (ZWKSET, or zwkrq with ZNOWAKE).
+// Called via jsp at level 2.
+// AC and IO are not preserved.
+    local zdf1, zdf2, zdf3, zdfx, zdfu, zdfp
+zdfin,
+    dap zdfx
+    dio zdfu
+    ZUP(udrs, zdfu, zdfp)
+    lac zdfc
+    dac i zdfp
+    ZUP(udmd, zdfu, zdfp)
+    lac i zdfp
+    add [zdkmo]
+    dac zdfp
+    lac i zdfp
+    sas zdfu                    // skip when it owns the module
+    jmp zdf1
+    lac [ZNIL]
+    dac i zdfp
+zdf1,
+    lac zdku
+    sas zdfu                    // skip when it is the program in core for a transfer
+    jmp zdf2
+    lac [ZNIL]
+    dac zdku
+zdf2,
+    ZUP(udcn, zdfu, zdfp)
+    lac i zdfp
+    dzm i zdfp
+    dac zdfc
+    ZUP(udst, zdfu, zdfp)
+    law ZDDON
+    dac i zdfp
+    lac zdfc
+    sza i                       // skip when it was to be dropped
+    jmp zdf3
+    dzm i zdfp
+zdf3,
+#ifdef ZNOWAKE
+    law 1
+    dac zwkrq
+#else
+    ZWKSET(zdfu)
+#endif
+zdfx,
+    jmp .
+
+zdfu, 0
+zdfc, 0
+zdfp, 0
+    endloc
+
+// Puts the module, track and record of user zdkcu's request in zdom, zdot and zdor, for zdord.
+// Called via jsp at level 2.
+// AC is not preserved, IO is preserved.
+    local zdax, zdap
+zdadr,
+    dap zdax
+    ZUP(udmd, zdkcu, zdap)
+    lac i zdap
+    dac zdom
+    ZUP(udtk, zdkcu, zdap)
+    lac i zdap
+    dac zdot
+    ZUP(udrc, zdkcu, zdap)
+    lac i zdap
+    dac zdor
+zdax,
+    jmp .
+
+zdap, 0
+    endloc
+
+// Builds the ten-character order in zdkord, as S_ORDER does.
+// The order is the operation code in IO, the module zdom, the track zdot in four decimal digits,
+// and the record-identifier characters 0 and zdor.
+// The words of the module and the track are kept from the last order when both are the same.
+// Called via jsp at level 2.
+// AC and IO are not preserved.
+    local zdox, zdg, zdg1, zdo1, zdo2, zdgv, zdgq, zdgp, zdoct, zdocm
+zdord,
+    dap zdox
+    lai
+    ral 6s
+    dac zdkord
+    lac zdor
+    ral 6s
+    ral 6s
+    dac zdkord+3
+    lac zdot
+    sas zdoct                   // skip for the last order's track
+    jmp zdo2
+    lac zdom
+    sad zdocm                   // skip for another module
+zdox,
+    jmp .
+zdo2,
+    lac zdom
+    dac zdocm
+    lac zdot
+    dac zdoct
+    dac zdgv
+    lio [0d1000]
+    jsp zdg
+    lac zdom
+    ral 6s
+    ior zdgq
+    ral 6s
+    dac zdkord+1
+    lio [0d100]
+    jsp zdg
+    lac zdkord+1
+    ior zdgq
+    dac zdkord+1
+    lio [0d10]
+    jsp zdg
+    lac zdgq
+    ral 6s
+    ior zdgv
+    ral 6s
+    dac zdkord+2
+    jmp i zdox                  // zdox holds the return, a jmp in bank 0
+
+// Puts the digit of zdgv at the place in IO in zdgq, and leaves the rest in zdgv.
+// Called via jsp at level 2.
+// AC is not preserved, IO is preserved.
+zdg,
+    dap zdo1
+    dio zdgp
+    dzm zdgq
+zdg1,
+    lac zdgv
+    sub zdgp
+    spa                         // skip while the place fits
+    jmp zdo1
+    dac zdgv
+    idx zdgq
+    jmp zdg1
+zdo1,
+    jmp .
+
+zdgv, 0
+zdgq, 0
+zdgp, 0
+zdoct, 0                        // the track and module zdkord holds, both 0 at the start, as
+zdocm, 0                        // are its words, which are that order's
+    endloc
+
+// Gives the 7631 the command whose IOT is in zdkio, through the channel.
+// IO is the first word's address, the bank in bits 2-5, and zdisn is the count of words.
+// Called via jsp at level 2.
+// Exit, AC not 0 when the command was refused.
+// IO is not preserved.
+    local zdisx, zdisw
+zdiss,
+    dap zdisx
+    S_SID
+    lio zdisn
+    S_SWD
+    xct zdkio
+    dio zdisw
+    lac zdisw
+    and [S_AREFUSED]
+zdisx,
+    jmp .
+
+zdisn, 0
+zdisw, 0
+    endloc
+
+// Asks level 2 to drop user IO's disk request, if it has one.
+// ZUDCN is set and the break asked for, which comes immediately, since level 2 is above every
+// caller.
+// A seek or a transfer under way is dropped at its end.
+// Called via jsp at level 4, 16, 17 or ZCHWAK, extend mode on.
+// AC and IO are not preserved.
+    local zdcx, zdcu, zdcp
+zdcan,
+    dap zdcx
+    dio zdcu
+    ZUP(udst, zdcu, zdcp)
+    lac i zdcp
+    sza i                       // skip when it has a request
+    jmp zdcx
+    ZUP(udcn, zdcu, zdcp)
+    law 1
+    dac i zdcp
+    dac zdkcf
+    isb (ZCHDSK<<6)
+zdcx,
+    jmp .
+
+zdcu, 0
+zdcp, 0
+    endloc
+
+// Level 2's words.
+zdkaw, 0                        // the adapter word S_DEN gave
+zdkbr, 0                        // the breaks taken
+zdker, 0                        // senses that ended unusually
+zdkcm, 0                        // what the 7631 does for level 2, ZDC..., 0 nothing
+zdkcu, 0                        // the user it does it for
+zdkat, 0                        // 1 when a sense is owed, since an attention came
+zdkcf, 0                        // 1 when a drop was asked for
+zdklu, 0                        // the user whose seek was given last
+zdkqn, 0                        // the requests waiting for their seek (ZDQUE), or more
+zdkmo, ZNIL; ZNIL               // each module's owner, from its seek to its transfer's end
+zdkio, 0                        // the command's IOT, for zdiss
+zdom, 0                         // the order's module, track and record
+zdot, 0
+zdor, 0
+zdkord, 0; 0; 0; 0              // the order
+zdpa, 0                         // the piece's address, its bank with it, and its words
+zdpn, 0
+zdksn, 0; 0; 0; 0               // the status word

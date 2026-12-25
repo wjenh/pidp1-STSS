@@ -1,0 +1,253 @@
+// Memo 39's rstv and rvts (M39 p111-114), any program's, and their table.
+// They are in bank 1 (ZBTAB) at ZRVTS, between its rings and its translation tables.
+// The trap reaches them by `jmp i`, and they end at bank 0's ztpx by `jmp i`.
+// Extend mode is on throughout, so the table's pointer carries bank 1 and the trap's words, 070 and
+// 072, are bank 0's.
+// Included by zeuscore.am1 in bank 1, with its literals pooled there.
+// 15-Dec-2026, Claude, created, from zeustabc.am1.
+// 21-Dec-2026, Claude, moved from bank 0 to bank 1 for the disk wake's room.
+
+#define ZXRVN 0d76              // the entries of memo 39's table for rstv and rvts, zxrv
+
+// rstv (M39 p111-113), any program's.
+// The program's IO, three Philco characters without case bits, is made the value of that symbol's
+// first entry in memo 39's table (zxrv), or 0 when the symbol is not there.
+// Entered by jmp i from the trap.
+// The program's AC is preserved.
+    local zx8r1, zx8r2
+zxrst,
+    lac [zxrv:ZBTAB]
+    dac zx8p
+    law i ZXRVN
+    dac zx8c
+zx8r1,
+    lac i zx8p
+    sad i [072]
+    jmp zx8r2
+    idx zx8p
+    idx zx8p
+    isp zx8c
+    jmp zx8r1
+    dzm i [072]
+    jmp i [ztpx:ZBEXEC]
+zx8r2,
+    idx zx8p
+    lac i zx8p
+    dac i [072]
+    jmp i [ztpx:ZBEXEC]
+    endloc
+
+// rvts (M39 p114), any program's.
+// For the value in the program's IO, its AC is made the symbol of the table's greatest value not
+// above it, and its IO the difference.
+// Of equal values, the first entry in memo 39's order is taken.
+// Memo 39 has two peculiarities.
+// A value 0-17777 gives AC 723200 and IO unchanged.
+// 777777 gives AC 621000 and IO 0.
+// Values are compared as 18 bits unsigned.
+// Entered by jmp i from the trap.
+    local zx8a, zx8l, zx8n, zx8t, zx8m, zx8z
+zxrvt,
+    lac i [072]
+    dac zx8v
+    sad [0777777]
+    jmp zx8m
+    and [0760000]
+    sza                         // skip for 0-17777
+    jmp zx8a
+    lac [0723200]
+    dac i [070]
+    jmp i [ztpx:ZBEXEC]
+zx8m,
+    lac [0621000]
+    dac i [070]
+    dzm i [072]
+    jmp i [ztpx:ZBEXEC]
+
+// An entry whose value is not above v is kept when none was kept yet or when its value is above the
+// one kept, so the first of equal values stays.
+// AND's 020000 is never above v, so one is always found.
+zx8a,
+    dzm zx8f
+    lac [zxrv:ZBTAB]
+    dac zx8p
+    law i ZXRVN
+    dac zx8c
+zx8l,
+    lac i zx8p
+    dac zx8q
+    idx zx8p
+    lac i zx8p
+    dac zx8x
+    lac zx8v
+    dac zx8y
+    jsp zx8le
+    sza i                       // skip when the value is not above v
+    jmp zx8n
+    lac zx8f
+    sza i                       // skip once an entry is kept
+    jmp zx8t
+    lac zx8b
+    dac zx8y
+    jsp zx8le
+    sza                         // skip when above the one kept
+    jmp zx8n
+zx8t,
+    lac zx8x
+    dac zx8b
+    lac zx8q
+    dac zx8s
+    law 1
+    dac zx8f
+zx8n,
+    idx zx8p
+    isp zx8c
+    jmp zx8l
+
+// The symbol, and v less its value.
+// Equal values give 0, never -0.
+    lac zx8s
+    dac i [070]
+    lac zx8v
+    sad zx8b
+    jmp zx8z
+    sub zx8b
+    dac i [072]
+    jmp i [ztpx:ZBEXEC]
+zx8z,
+    dzm i [072]
+    jmp i [ztpx:ZBEXEC]
+    endloc
+
+// Returns AC 1 when zx8x is not above zx8y, as 18 bits unsigned, else 0.
+// Equal words are found by sad, and words whose top bits differ by the top bit.
+// Only two positive unequal words are subtracted, so the result is never -0.
+// Called via jsp at level 16.
+// IO is preserved.
+    local zx8l0, zx8l1, zx8l2, zx8lx
+zx8le,
+    dap zx8lx
+    lac zx8x
+    sad zx8y
+    jmp zx8l1
+    xor zx8y
+    spa                         // skip when the top bits agree
+    jmp zx8l2
+    lac zx8x
+    and [0377777]
+    dac zx8w
+    lac zx8y
+    and [0377777]
+    sub zx8w
+    spa                         // skip when zx8y is above zx8x
+    jmp zx8l0
+zx8l1,
+    law 1
+    jmp zx8lx
+zx8l2,
+    lac zx8y
+    spa                         // skip when zx8y's top bit is clear, zx8x's set
+    jmp zx8l1
+zx8l0,
+    cla
+zx8lx,
+    jmp .
+    endloc
+
+// Memo 39's table for rstv and rvts (M39 p112-114), its 76 entries in its order, each three Philco
+// characters and the value.
+// Where memo 39 gives "as in PDP-1 manual", the value is the manual's opcode, and SZF's is the one
+// with no flag.
+// That reading is a reconstruction.
+zxrv,
+    0723200; 0                  // ILG
+    0223725; 0020000            // AND
+    0324043; 0040000            // IOR
+    0514043; 0060000            // XOR
+    0512445; 0100000            // XCT
+    0352431; 0120000            // LCH
+    0252431; 0140000            // DCH
+    0242235; 0160000            // CAL
+    0352224; 0200000            // LAC
+    0353240; 0220000            // LIO
+    0252224; 0240000            // DAC
+    0252241; 0260000            // DAP
+    0253241; 0300000            // DIP
+    0253240; 0320000            // DIO
+    0255336; 0340000            // DZM
+    0131651; 0360000            // 36X
+    0222525; 0400000            // ADD
+    0444623; 0420000            // SUB
+    0322551; 0440000            // IDX
+    0324441; 0460000            // ISP
+    0442225; 0500000            // SAD
+    0442244; 0520000            // SAS
+    0364635; 0540000            // MUL
+    0253247; 0560000            // DIV
+    0333641; 0600000            // JMP
+    0334441; 0620000            // JSP
+    0445327; 0640000            // SZF
+    0442745; 0660000            // SFT
+    0352250; 0700000            // LAW
+    0324045; 0720000            // IOT
+    0444140; 0740000            // SPO
+    0374041; 0760000            // NOP
+    0621000; 0777777            // -0
+    0243532; 0764000            // CLI
+    0352245; 0762200            // LAT
+    0243622; 0761000            // CMA
+    0313545; 0760400            // HLT
+    0352241; 0760300            // LAP
+    0243522; 0760200            // CLA
+    0445041; 0760060            // SWP
+    0352232; 0760040            // LAI
+    0353222; 0760020            // LIA
+    0444527; 0760010            // STF
+    0243632; 0770000            // CMI
+    0404143; 0760000            // OPR
+    0243527; 0760000            // CLF
+    0242527; 0746000            // CDF
+    0252732; 0744000            // DFI
+    0244527; 0752000            // CTF
+    0322524; 0741000            // IDC
+    0444140; 0740000            // SPO
+    0442443; 0677000            // SCR
+    0442435; 0667000            // SCL
+    0443243; 0676000            // SIR
+    0443235; 0666000            // SIL
+    0442243; 0675000            // SAR
+    0442235; 0665000            // SAL
+    0432443; 0673000            // RCR
+    0432435; 0663000            // RCL
+    0433243; 0672000            // RIR
+    0433235; 0662000            // RIL
+    0432243; 0671000            // RAR
+    0432235; 0661000            // RAL
+    0442745; 0660000            // SFT
+    0445332; 0654000            // SZI
+    0443732; 0644000            // SNI
+    0444132; 0642000            // SPI
+    0445340; 0641000            // SZO
+    0445336; 0640500            // SZM
+    0443622; 0640400            // SMA
+    0444122; 0640200            // SPA
+    0443722; 0650100            // SNA
+    0445322; 0640100            // SZA
+    0443441; 0640000            // SKP
+    0445344; 0640000            // SZS
+    0332522; 0170000            // JDA
+
+// rvts's words.
+// In order they are v, an entry's symbol, the value kept, its symbol, whether one is kept, zx8le's
+// two words, of which the first is an entry's value, zx8le's third word, the table's pointer and
+// the entries left.
+zx8v, 0
+zx8q, 0
+zx8b, 0
+zx8s, 0
+zx8f, 0
+zx8x, 0
+zx8y, 0
+zx8w, 0
+zx8p, 0
+zx8c, 0

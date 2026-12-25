@@ -1,0 +1,1684 @@
+BEGIN
+< ACCT, a program for Zeus's accounts and their accounting.
+< No paper of Stanford's names such a program. This one is ours.
+< To run it, LOAD 702 ACCT and then START 0. It types > and takes
+< a line at a time:
+<
+< LIST              each account, its files and segments, and
+<                   whether it has a saved world
+< USAGE             what the accounting file holds of each account
+< USAGE NAME        the same of one account
+< ADD CHARGE NAME   a new account, as ADD G101 JONES
+< REMOVE NAME       an account and its saved world taken away
+< RENAME NAME NEW   another name for an account
+< CLEAR             the accounting file emptied, after a Y
+< Q                 the end
+<
+< The last four, but for Q, and ADD change the disk, so they need
+< the console's test word at 400000 plus the user's number. ACCT
+< types the number to set.
+<
+< Numbers are octal. A comma ends a statement, as a new line
+< does. A number or a name in brackets is a literal, a word that
+< holds it, kept below SETTOP. A routine called by JSP puts the
+< address to return to in its last jump by DAP, so what it is
+< given comes in IO or in a named word, never in AC.
+
+SETTOP 3377
+ORG 0
+
+< Zeus's layout of the disk and of core, from its sources.
+< BDSK writes the disk as BARE reads it. It is a privileged
+< program's call, so PASS has no name for it.
+BDSK = 721215
+< The records of the account list on track 0, the first and the
+< words of the two that a list can fill
+LREC = 4
+LWDS = 540
+< Accounts at most, and the name of a removed account's place
+AMAX = 40
+GONE = 55000
+< The label's mark, and its count of accounting entries
+MARK = 574531
+LCNT = 1
+< The master file's first track and the one after its last
+MTRK = 5
+MEND = 31
+< The accounting file's first track, an entry's words, the entries
+< of a track and of the file
+UTRK = 31
+EWDS = 20
+ETRK = 67
+EMAX = 1471
+< Account N's saved world begins WSEG+N segments of five tracks in.
+< Word HUSE of its first record is 0 for a world never saved.
+WSEG = 10
+HUSE = 4
+< In core, the user states in bank 1 and the login words in core 6,
+< six for each user, his charge number and his name
+USTA = 10100
+LOGW = 67574
+USRS = 24
+
+< The buffers, above the program: the account list and a 0 after
+< it, a track of the disk, and the tables, a word an account
+LIST = 3400
+DSK = 4430
+< Where each account's name and charge number are in LIST
+NAMT = 6220
+CHGT = 6260
+< The charge numbers as the master file has them, two words
+KEY1 = 6320
+KEY2 = 6360
+< Six sums, each with one place more, for entries whose account is
+< gone. The first two serve LIST too, for files and segments.
+SUMS = 6420
+CNT = SUMS
+HRS = SUMS+50
+MIN = SUMS+120
+RMIN = SUMS+170
+RSEC = SUMS+240
+RMS = SUMS+310
+SUMZ = SUMS+360
+< The line typed, a code a word, and one word of it
+LINE = 7000
+LMAX = 110
+WRD = 7120
+WMAX = 14
+< The strings of a new name, a charge number and another name
+NEWN = 7140
+NEWC = 7150
+NEW2 = 7160
+< A saved world's first words, and an account's login words
+HEAD = 7170
+LOGX = 7200
+
+< -- The commands
+GO: DZM ICAS
+DZM OCAS
+LIO [DTAB]
+SNDT
+
+NEXT: LIO [1]
+JSP OUT
+JSP RLINE
+DZM CP
+JSP WORD
+SZA I
+JMP NEXT
+LAC LONG
+IOR WBAD
+SZA
+JMP WHAT
+LAC WL
+SUB [7]
+SMA
+JMP WHAT
+LAW 2
+DAC PW
+LIO [CMD]
+JSP PACK
+LAW CTAB
+DAC AP
+NEXT1: LAC I AP
+SZA I
+JMP WHAT
+DAC T
+IDX AP
+LAC T
+SAS CMD
+JMP NEXT2
+LAC I AP
+SAS CMD+1
+JMP NEXT2
+IDX AP
+LAC I AP
+DAP .+1
+JMP .
+NEXT2: IDX AP
+IDX AP
+JMP NEXT1
+
+< The commands' names, two words each, and their places
+CTAB: 353244, 450000, CLIST
+464422, 302600, CUSE
+222525, 000000, CADD
+432636, 404726, CREM
+432637, 223626, CREN
+243526, 224300, CCLR
+420000, 000000, CQUIT
+0
+CMD: 0, 0
+
+< What is not understood, and the other answers. SAY types the
+< message in IO and takes the next line.
+WHAT: LIO [MWHAT]
+SAY: JSP TEXT
+JMP NEXT
+ERRD: LIO [MDISK]
+JMP SAY
+ERRL: LIO [MLIST]
+JMP SAY
+
+CQUIT: JSP LAST
+QUIT1: THOR
+JMP QUIT1
+< LIST
+CLIST: JSP LAST
+JSP RLIST
+JSP FILES
+LIO [HLIST]
+JSP TEXT
+DZM J
+DZM LIVE
+CLI1: LAC J
+SAD NACC
+JMP CLI9
+JSP PICK
+SZA I
+JMP CLI5
+IDX LIVE
+JSP TWO
+LIO [CNT]
+JSP GETJ
+DAC NV
+LIO [5]
+JSP NUM
+LIO [HRS]
+JSP GETJ
+DAC NV
+LIO [6]
+JSP NUM
+< Two spaces, more than a number at its widest leaves
+LIO [MGAP]
+JSP TEXT
+JSP WORLD
+JSP DREAD
+LIO [MNONE]
+LAC HEAD+HUSE
+SZA
+LIO [MSAVE]
+JSP TEXT
+CLI5: IDX J
+JMP CLI1
+CLI9: LAC LIVE
+DAC NV
+CLI
+JSP NUM
+LIO [MACCT]
+JMP SAY
+
+< USAGE, of every account or of the one named
+CUSE: DZM ONE
+JSP WORD
+SZA I
+JMP CUS1
+IDX ONE
+JSP NAME
+LIO [NEWN]
+JSP ASCII
+JSP LAST
+CUS1: JSP RLIST
+LAC ONE
+SZA I
+JMP CUS2
+JSP FIND
+SZA I
+JMP NOTON
+LAC J
+DAC EPL
+CUS2: JSP RLABL
+LAC DSK+LCNT
+SUB [EMAX]
+SPA
+JMP .+3
+LAW EMAX
+JMP .+2
+LAC DSK+LCNT
+DAC ENTS
+DAC LEFT
+JSP ZSUMS
+LAW UTRK
+DAC BTRK
+CUS3: LAC LEFT
+SZA I
+JMP CUS5
+JSP RTRK
+LAW DSK
+DAC EP
+LAW I ETRK
+DAC EK
+CUS4: JSP ENTRY
+LAC EP
+ADD [EWDS]
+DAC EP
+LAC LEFT
+SUB [1]
+DAC LEFT
+SZA I
+JMP CUS5
+ISP EK
+JMP CUS4
+IDX BTRK
+JMP CUS3
+< The sums typed
+CUS5: LIO [HUSAG]
+JSP TEXT
+LAC ONE
+SZA I
+JMP CUS6
+LAC EPL
+DAC J
+JSP PICK
+JSP TWO
+JSP ROW
+JMP CUS9
+CUS6: DZM J
+CUS7: LAC J
+SAD NACC
+JMP CUS8
+JSP PICK
+SZA I
+JMP .+3
+JSP TWO
+JSP ROW
+IDX J
+JMP CUS7
+CUS8: LAW AMAX
+DAC J
+LIO [CNT]
+JSP GETJ
+SZA I
+JMP CUS9
+LIO [MGONE]
+JSP TEXT
+JSP ROW
+CUS9: LAC ENTS
+DAC NV
+CLI
+JSP NUM
+LIO [MENTS]
+JMP SAY
+
+< ADD. The saved world is marked never saved before the list
+< names the account.
+CADD: JSP WORD
+JSP CHARG
+LIO [NEWC]
+JSP ASCII
+JSP WORD
+JSP NAME
+LIO [NEWN]
+JSP ASCII
+JSP LAST
+JSP PRIV
+JSP RLIST
+JSP FIND
+SZA
+JMP ISON
+DZM J
+CAD1: LAC J
+SAD NACC
+JMP CAD2
+JSP PICK
+SZA I
+JMP CAD3
+IDX J
+JMP CAD1
+CAD2: LAC J
+SAD [AMAX]
+JMP FULL
+CAD3: LAC J
+DAC EPL
+JSP WCLR
+JSP BUILD
+JSP LWRIT
+JMP DONE
+< REMOVE. The last account of a charge number that owns files stays.
+CREM: JSP WORD
+JSP NAME
+LIO [NEWN]
+JSP ASCII
+JSP LAST
+JSP PRIV
+JSP RLIST
+JSP FIND
+SZA I
+JMP NOTON
+LAC J
+DAC EPL
+LAC CHP
+DAC CHO
+DZM J
+CRE1: LAC J
+SAD NACC
+JMP CRE3
+SAD EPL
+JMP CRE2
+JSP PICK
+SZA I
+JMP CRE2
+LAC CHP
+DAC QA
+LAC CHO
+DAC QB
+LAW I 4
+DAC QK
+JSP SAME
+SZA
+JMP CRE4
+CRE2: IDX J
+JMP CRE1
+CRE3: JSP FILES
+LAC EPL
+DAC J
+LIO [CNT]
+JSP GETJ
+SZA
+JMP OWNS
+CRE4: JSP IN
+LAC [GONE]
+DAC NEWN
+DAC NEWC
+JSP BUILD
+JSP TAKE
+JSP WCLR
+JMP DONE
+
+< RENAME
+CREN: JSP WORD
+JSP NAME
+LIO [NEWN]
+JSP ASCII
+JSP WORD
+JSP NAME
+LIO [NEW2]
+JSP ASCII
+JSP LAST
+JSP PRIV
+JSP RLIST
+JSP FIND
+SZA I
+JMP NOTON
+LAC J
+DAC EPL
+JSP IN
+< The new name in the old one's place, and the charge number kept
+LAW NEW2
+DAC SRC
+LAW NEWN
+DAC DST
+JSP COPY
+JSP FIND
+SZA
+JMP ISON
+LAC EPL
+DAC J
+JSP PICK
+LAC CHP
+DAC SRC
+LAW NEWC
+DAC DST
+JSP COPY
+JSP BUILD
+JSP TAKE
+JMP DONE
+< CLEAR. A LOGOUT under way may have read the count before it was
+< cleared and write it back, one more, after. So the label is read
+< again after a second and a half, and cleared again when the
+< count has grown.
+CCLR: JSP LAST
+JSP PRIV
+LIO [MSURE]
+JSP TEXT
+JSP RLINE
+LAC LN
+SAS [1]
+JMP CCL9
+LAC LINE
+AND [1077]
+SAS [52]
+JMP CCL9
+JSP PRIV
+CCL1: JSP RLABL
+LAC DSK+LCNT
+SZA I
+JMP DONE
+DAC ENTS
+DZM DSK+LCNT
+JSP DWRIT
+LIO [2734]
+STMR
+LIO [10000]
+WAIT
+LIO [2400]
+WAIT
+JSP RLABL
+LAC ENTS
+SUB DSK+LCNT
+SPA
+JMP CCL1
+DONE: LIO [MDONE]
+JMP SAY
+CCL9: LIO [MKEPT]
+JMP SAY
+
+NOTON: LIO [MNOT]
+JMP SAY
+ISON: LIO [MON]
+JMP SAY
+FULL: LIO [MFULL]
+JMP SAY
+OWNS: LIO [MOWNS]
+JMP SAY
+BUSY: LIO [MBUSY]
+JMP SAY
+
+< -- What the commands ask of a line and of the user
+
+< Nothing more is on the line, else ?
+LAST: DAP LASTX
+JSP WORD
+SZA
+JMP WHAT
+LASTX: JMP .
+
+< The word just taken is a name, 1 to 12 letters and digits. AC is
+< not kept.
+NAME: DAP NAMEX
+LAC WBAD
+SZA
+JMP NAM1
+LAC WL
+SZA
+NAMEX: JMP .
+NAM1: LIO [MNAME]
+JMP SAY
+
+< The word just taken is a charge number, a letter and three digits
+CHARG: DAP CHARX
+LAC WBAD
+SZA
+JMP CHA1
+LAC WL
+SAS [4]
+JMP CHA1
+LAC WRD
+SUB [22]
+SPA
+JMP CHA1
+LAC WRD+1
+SUB [22]
+SMA
+JMP CHA1
+LAC WRD+2
+SUB [22]
+SMA
+JMP CHA1
+LAC WRD+3
+SUB [22]
+SMA
+JMP CHA1
+CHARX: JMP .
+CHA1: LIO [MCHRG]
+JMP SAY
+< The test word makes this user's program privileged, else the
+< setting is typed. Zeus reads the word when it starts a program
+< again, so QSYN lets the others run and comes back privileged.
+PRIV: DAP PRIVX
+USER
+LAI
+ADD [400000]
+DAC T
+LAT
+SAS T
+JMP PRI1
+QSYN
+PRIVX: JMP .
+PRI1: LIO [MTEST]
+JSP TEXT
+LAW I 6
+DAC K
+PRI2: LAC T
+RAL 7
+DAC T
+AND [7]
+ADD [10]
+LIA
+JSP OUT
+ISP K
+JMP PRI2
+LIO [MCR]
+JMP SAY
+
+< Account EPL is not logged in, else that is typed
+IN: DAP INX
+LAC EPL
+DAC J
+JSP PICK
+JSP LOGGD
+SZA
+JMP BUSY
+INX: JMP .
+
+< -- The account list
+
+< Reads the list into LIST, NACC the places in it, and their names'
+< and charge numbers' addresses into NAMT and CHGT
+RLIST: DAP RLISX
+DZM BTRK
+LAW LREC
+DAC BREC
+LAW LIST
+DAC BADR
+LAW LWDS
+DAC BCNT
+JSP DREAD
+< The list's third record, on the next track
+LAW 1
+DAC BTRK
+DAC BREC
+LAW LIST+LWDS
+DAC BADR
+LAW 260
+DAC BCNT
+JSP DREAD
+DZM LIST+1020
+DZM NACC
+LAW LIST
+DAC AP
+RLI1: LAC I AP
+SZA I
+JMP RLISX
+LAC NACC
+SAD [AMAX]
+JMP ERRL
+ADD [NAMT]
+DAC P
+LAC AP
+DAC I P
+JSP PASS1
+LAC NACC
+ADD [CHGT]
+DAC P
+LAC AP
+DAC I P
+JSP PASS1
+IDX NACC
+LAC AP
+SUB [LIST+1021]
+SPA
+JMP RLI1
+JMP ERRL
+RLISX: JMP .
+< AP past the string it is at. A string is two characters a word,
+< and ends with the word whose right half is 0.
+PASS1: DAP PASSX
+PAS1: LAC I AP
+DAC T
+IDX AP
+LAC T
+AND [777]
+SZA
+JMP PAS1
+PASSX: JMP .
+
+< Place J of the list: its name's address into NMP and its charge
+< number's into CHP. AC is 0 for the place of a removed account.
+PICK: DAP PICKX
+LAC J
+ADD [NAMT]
+DAC P
+LAC I P
+DAC NMP
+LAC J
+ADD [CHGT]
+DAC P
+LAC I P
+DAC CHP
+LAC I NMP
+XOR [GONE]
+PICKX: JMP .
+
+< Looks for the name NEWN. AC is 1 when it is on the list, J its
+< place, NMP and CHP set, else 0.
+FIND: DAP FINDX
+DZM J
+FIN1: LAC J
+SAD NACC
+JMP FIN9
+JSP PICK
+SZA I
+JMP FIN2
+LAC NMP
+DAC QA
+LAW NEWN
+DAC QB
+LAW I 7
+DAC QK
+JSP SAME
+SZA
+JMP FINDX
+FIN2: IDX J
+JMP FIN1
+FIN9: CLA
+FINDX: JMP .
+
+< AC is 1 when the strings at QA and QB are the same, else 0. QK is
+< the words to look at, at most, as a negative count.
+SAME: DAP SAMEX
+SAM1: LAC I QA
+SAS I QB
+JMP SAM9
+AND [777]
+SZA I
+JMP SAM8
+IDX QA
+IDX QB
+ISP QK
+JMP SAM1
+SAM8: LAW 1
+JMP SAMEX
+SAM9: CLA
+SAMEX: JMP .
+
+< Copies the string at SRC to DST, both left past it
+COPY: DAP COPYX
+COP1: LAC I SRC
+DAC I DST
+DAC T
+IDX SRC
+IDX DST
+LAC T
+AND [777]
+SZA
+JMP COP1
+COPYX: JMP .
+< Builds the list again at DSK, with NEWN and NEWC at place EPL,
+< which may be the one past the end. The rest keep their places.
+BUILD: DAP BUILX
+LAW DSK
+DAC DST
+LAW I LWDS
+DAC K
+BUI1: DZM I DST
+IDX DST
+ISP K
+JMP BUI1
+LAW DSK
+DAC DST
+DZM J
+BUI2: LAC J
+SAD EPL
+JMP BUI3
+SUB NACC
+SMA
+JMP BUI5
+JSP PICK
+LAC NMP
+DAC SRC
+JSP COPY
+LAC CHP
+DAC SRC
+JSP COPY
+JMP BUI4
+BUI3: LAW NEWN
+DAC SRC
+JSP COPY
+LAW NEWC
+DAC SRC
+JSP COPY
+BUI4: IDX J
+JMP BUI2
+< A list must leave a 0 word in the two records.
+BUI5: LAC DST
+SUB [DSK+LWDS]
+SMA
+JMP ERRL
+BUILX: JMP .
+
+< Writes the list at DSK. Both records go in one request, so a
+< LOGIN reads the list as it was or as it is.
+LWRIT: DAP LWRIX
+LAW DSK
+DAC BADR
+JSP LBLK
+JSP DWRIT
+LWRIX: JMP .
+
+LBLK: DAP LBLKX
+DZM BTRK
+LAW LREC
+DAC BREC
+LAW LWDS
+DAC BCNT
+LBLKX: JMP .
+
+< Writes the list at DSK, then sees that account EPL did not log in
+< meanwhile. A LOGIN that had read the list before goes on while
+< the label is read. If it did, the list is put back as it was.
+TAKE: DAP TAKEX
+JSP LWRIT
+JSP RLABL
+LAC EPL
+DAC J
+JSP PICK
+JSP LOGGD
+SZA I
+TAKEX: JMP .
+LAW LIST
+DAC BADR
+JSP LBLK
+JSP DWRIT
+JMP BUSY
+< AC is 1 when the account of NMP and CHP is logged in, else 0. Its
+< login words are made and looked for in core 6, among the users
+< whose state is not 0. A program reaches other banks in extend
+< mode, where its own words are at 40000 on.
+LOGGD: DAP LOGGX
+LAW 2
+DAC PW
+LIO CHP
+JSP CODES
+LIO [LOGX]
+JSP PACK
+LAW 4
+DAC PW
+LIO NMP
+JSP CODES
+LIO [LOGX+2]
+JSP PACK
+DZM FOUND
+LAC [USTA]
+DAC UP
+LAC [LOGW]
+DAC WP
+LAW I USRS
+DAC K
+EEM
+LOG1: LAC I UP
+SZA I
+JMP LOG3
+LAC WP
+DAC QA
+LAC [40000 LOGX]
+DAC QB
+LAW I 6
+DAC QK
+LOG2: LAC I QA
+SAS I QB
+JMP LOG3
+IDX QA
+IDX QB
+ISP QK
+JMP LOG2
+IDX FOUND
+LOG3: IDX UP
+LAC WP
+ADD [6]
+DAC WP
+ISP K
+JMP LOG1
+LEM
+LAC FOUND
+LOGGX: JMP .
+
+< -- Files and entries
+< Counts each account's files into CNT and their segments into HRS.
+< A file is its charge number's, so accounts that share one show
+< the same files.
+FILES: DAP FILEX
+JSP ZSUMS
+DZM J
+FIL1: LAC J
+SAD NACC
+JMP FIL3
+JSP PICK
+SZA I
+JMP FIL2
+LAW 2
+DAC PW
+LIO CHP
+JSP CODES
+LIO [CMD]
+JSP PACK
+LAC J
+ADD [KEY1]
+DAC P
+LAC CMD
+DAC I P
+LAC J
+ADD [KEY2]
+DAC P
+LAC CMD+1
+DAC I P
+FIL2: IDX J
+JMP FIL1
+FIL3: LAW MTRK
+DAC BTRK
+FIL4: JSP RTRK
+LAW DSK
+DAC EP
+LAW I 5
+DAC EK
+< Two file control records in each record of the disk
+FIL5: LAC EP
+DAC FP
+JSP ONEF
+LAC EP
+ADD [112]
+DAC FP
+JSP ONEF
+LAC EP
+ADD [260]
+DAC EP
+ISP EK
+JMP FIL5
+IDX BTRK
+SAS [MEND]
+JMP FIL4
+FILEX: JMP .
+< The file control record at FP. Its word 4 holds 57 when it is in
+< use, the module and the number of blocks. Words 6 on are the
+< blocks, the segments of each in the right six bits, and words 64
+< and 65 the owner's charge number.
+ONEF: DAP ONEFX
+LAC FP
+ADD [4]
+DAC P
+LAC I P
+DAC T
+RAL 77
+AND [77]
+SAS [57]
+JMP ONEFX
+DZM SEGS
+IDX P
+LAC T
+AND [77]
+DAC K
+ONE1: LAC K
+SZA I
+JMP ONE2
+SUB [1]
+DAC K
+IDX P
+LAC I P
+AND [77]
+ADD SEGS
+DAC SEGS
+JMP ONE1
+ONE2: LAC FP
+ADD [64]
+DAC P
+LAC I P
+DAC F1
+IDX P
+LAC I P
+DAC F2
+DZM J
+ONE3: LAC J
+SAD NACC
+JMP ONEFX
+LIO [KEY1]
+JSP GETJ
+SAS F1
+JMP ONE4
+LIO [KEY2]
+JSP GETJ
+SAS F2
+JMP ONE4
+LIO [CNT]
+JSP GETJ
+IDX I P
+LIO [HRS]
+JSP GETJ
+ADD SEGS
+DAC I P
+ONE4: IDX J
+JMP ONE3
+ONEFX: JMP .
+< Adds the accounting entry at EP to the sums of its account, or to
+< those of place AMAX when no account has its name and number
+ENTRY: DAP ENTRX
+DZM J
+ENT1: LAC J
+SAD NACC
+JMP ENT3
+JSP PICK
+SZA I
+JMP ENT2
+LAC NMP
+DAC QA
+LAC EP
+DAC QB
+LAW I 6
+DAC QK
+JSP SAME
+SZA I
+JMP ENT2
+LAC CHP
+DAC QA
+LAC EP
+ADD [6]
+DAC QB
+LAW I 3
+DAC QK
+JSP SAME
+SZA
+JMP ENT4
+ENT2: IDX J
+JMP ENT1
+ENT3: LAW AMAX
+DAC J
+ENT4: LIO [CNT]
+JSP GETJ
+IDX I P
+< The console's minutes, then the run time, seconds and thousandths
+LAC EP
+ADD [11]
+DAC EQ
+LAC I EQ
+DAC V
+LIO [MIN]
+JSP SIXTY
+LIO [HRS]
+JSP CARRY
+IDX EQ
+LAC I EQ
+DAC V
+IDX EQ
+LIO [RMS]
+JSP GETJ
+ADD I EQ
+DAC I P
+SUB [1750]
+SPA
+JMP ENT5
+DAC I P
+IDX V
+ENT5: LIO [RSEC]
+JSP SIXTY
+LIO [RMIN]
+JSP CARRY
+ENTRX: JMP .
+
+< Adds V to word J of the table in IO, kept below 60. The sixties
+< go to V, which CARRY then adds to the table in IO.
+SIXTY: DAP SIXTX
+JSP GETJ
+ADD V
+DAC T
+DZM V
+SIX1: LAC T
+SUB [74]
+SPA
+JMP SIX2
+DAC T
+IDX V
+JMP SIX1
+SIX2: LAC T
+DAC I P
+SIXTX: JMP .
+CARRY: DAP CARRX
+JSP GETJ
+ADD V
+DAC I P
+CARRX: JMP .
+
+< Word J of the table whose address is in IO, into AC, its own
+< address into P
+GETJ: DAP GETJX
+LAI
+ADD J
+DAC P
+LAC I P
+GETJX: JMP .
+< The sums cleared
+ZSUMS: DAP ZSUMX
+LAW SUMS
+DAC P
+ZSU1: DZM I P
+IDX P
+SAS [SUMZ]
+JMP ZSU1
+ZSUMX: JMP .
+
+< -- The disk
+
+< BARE's and BDSK's five words: the module, the track, the record,
+< the address and the count
+BLK: 0
+BTRK: 0
+BREC: 0
+BADR: 0
+BCNT: 0
+
+< Reads or writes them. IO comes back 0 when it was done.
+DREAD: DAP DREAX
+LIO [BLK]
+BARE
+SNI
+DREAX: JMP .
+JMP ERRD
+DWRIT: DAP DWRIX
+LIO [BLK]
+BDSK
+SNI
+DWRIX: JMP .
+JMP ERRD
+
+< The whole of track BTRK, into DSK
+RTRK: DAP RTRKX
+LAW 1
+DAC BREC
+LAW DSK
+DAC BADR
+LAW 1560
+DAC BCNT
+JSP DREAD
+RTRKX: JMP .
+
+< The label, into DSK, its mark seen
+RLABL: DAP RLABX
+DZM BTRK
+LAW 1
+DAC BREC
+LAW DSK
+DAC BADR
+LAW 260
+DAC BCNT
+JSP DREAD
+LAC DSK
+SAS [MARK]
+JMP ERRD
+RLABX: JMP .
+
+< Sets the five words for the first record of place J's saved world
+WORLD: DAP WORLX
+LAC J
+ADD [WSEG]
+DAC T
+RAL 3
+ADD T
+DAC BTRK
+LAW 1
+DAC BREC
+LAW HEAD
+DAC BADR
+LAW 5
+DAC BCNT
+WORLX: JMP .
+
+< Marks the world of place EPL never saved
+WCLR: DAP WCLRX
+LAC EPL
+DAC J
+JSP WORLD
+DZM HEAD
+DZM HEAD+1
+DZM HEAD+2
+DZM HEAD+3
+DZM HEAD+4
+JSP DWRIT
+WCLRX: JMP .
+
+< -- Strings. A name is a string of ASCII on the disk, a code a
+< word at WRD here, and codes three a word in a file's record.
+< The string at IO to codes at WRD, WL of them
+CODES: DAP CODEX
+DIO SRC
+DZM WL
+COD1: LAC I SRC
+DAC T
+IDX SRC
+LAC T
+RAR 777
+AND [777]
+SZA I
+JMP CODEX
+LIA
+JSP CODE
+LAC T
+AND [777]
+SZA I
+JMP CODEX
+LIA
+JSP CODE
+JMP COD1
+CODEX: JMP .
+
+< Puts the ASCII letter or digit in IO at WRD, as its code
+CODE: DAP CODX
+LAC WL
+SAD [WMAX]
+JMP CODX
+ADD [WRD]
+DAC P
+LAI
+SUB [101]
+SPA
+JMP COD2
+ADD [22]
+JMP COD3
+COD2: LAI
+SUB [50]
+COD3: DAC I P
+IDX WL
+CODX: JMP .
+
+< The WL codes at WRD to a string at IO, and its 0
+ASCII: DAP ASCIX
+DIO DST
+DZM PI
+ASC1: JSP ACHAR
+RAL 777
+DAC T
+JSP ACHAR
+IOR T
+DAC I DST
+IDX DST
+LAC WL
+SUB PI
+SMA
+JMP ASC1
+ASCIX: JMP .
+
+< The next of the WL codes at WRD, as ASCII, into AC, and 0 past
+< them
+ACHAR: DAP ACHAX
+LAC PI
+SUB WL
+SMA
+JMP ACH3
+LAC PI
+ADD [WRD]
+DAC P
+LAC I P
+SUB [22]
+SPA
+JMP ACH1
+ADD [101]
+JMP ACH2
+ACH1: LAC I P
+ADD [50]
+ACH2: DAC ACH
+IDX PI
+LAC ACH
+ACHAX: JMP .
+ACH3: IDX PI
+CLA
+JMP ACHAX
+ACH: 0
+< The WL codes at WRD to PW words at IO, three codes a word, filled
+< out with spaces, 00
+PACK: DAP PACKX
+DIO DST
+DZM PI
+PAC1: DZM T
+LAW I 3
+DAC PK
+PAC2: LAC T
+RAL 77
+DAC T
+LAC PI
+SUB WL
+SMA
+JMP PAC3
+LAC PI
+ADD [WRD]
+DAC P
+LAC I P
+IOR T
+DAC T
+PAC3: IDX PI
+ISP PK
+JMP PAC2
+LAC T
+DAC I DST
+IDX DST
+LAC PW
+SUB [1]
+DAC PW
+SZA
+JMP PAC1
+PACKX: JMP .
+
+< -- The line typed
+
+< Reads a line into LINE, LN its codes, 100 added to a code of the
+< upper case. LONG is 1 when it had more than LMAX.
+RLINE: DAP RLINX
+DZM LN
+DZM LONG
+RLN1: READ
+LAI
+AND [377]
+DAC T
+SAD [73]
+JMP RLINX
+SAD [77]
+JMP RLN5
+SAD [70]
+JMP RLN3
+SAD [72]
+JMP RLN4
+< A control button's character is no letter: 1000 marks it.
+AND [300]
+SZA
+LAW 1000
+SZA I
+LAC ICAS
+ADD T
+DAC T
+LAC LN
+SAD [LMAX]
+JMP RLN2
+ADD [LINE]
+DAC P
+LAC T
+DAC I P
+IDX LN
+JMP RLN1
+RLN2: LAW 1
+DAC LONG
+JMP RLN1
+RLN3: LAW 100
+DAC ICAS
+JMP RLN1
+RLN4: DZM ICAS
+JMP RLN1
+< The erase, 77, takes a code back.
+RLN5: LAC LN
+SZA I
+JMP RLN1
+SUB [1]
+DAC LN
+JMP RLN1
+RLINX: JMP .
+< Takes the line's next word into WRD, WL codes, a letter's the same
+< in either case. WBAD is 1 when it holds what is no letter or digit
+< or more than WMAX. AC is 0 when the line has no more words.
+WORD: DAP WORDX
+DZM WL
+DZM WBAD
+WOR1: JSP GCHAR
+SPA
+JMP WOR9
+JSP BLANK
+SZA
+JMP WOR1
+WOR2: LAC C
+AND [1077]
+DAC T
+SUB [22]
+SPA
+JMP WOR3
+SUB [32]
+SPA
+JMP WOR4
+JMP WOR5
+WOR3: LAC C
+SUB [10]
+SPA
+JMP WOR5
+SUB [12]
+SMA
+JMP WOR5
+WOR4: LAC WL
+SAD [WMAX]
+JMP WOR5
+ADD [WRD]
+DAC P
+LAC T
+DAC I P
+IDX WL
+JMP WOR6
+WOR5: LAW 1
+DAC WBAD
+WOR6: JSP GCHAR
+SPA
+JMP WOR9
+JSP BLANK
+SZA I
+JMP WOR2
+WOR9: LAC WL
+IOR WBAD
+WORDX: JMP .
+
+< The line's next code into C and AC, or a negative AC at its end
+GCHAR: DAP GCHAX
+LAC CP
+SAD LN
+JMP GCH1
+ADD [LINE]
+DAC P
+IDX CP
+LAC I P
+DAC C
+GCHAX: JMP .
+GCH1: LAW I 1
+JMP GCHAX
+
+< AC is 1 when C is a space or a tab, in either case, else 0
+BLANK: DAP BLANX
+LAC C
+AND [1077]
+SZA I
+JMP BLA1
+SAD [71]
+JMP BLA1
+CLA
+BLANX: JMP .
+BLA1: LAW 1
+JMP BLANX
+
+< -- Typing
+
+< Types the code in IO, 100 added for the upper case. The case code
+< goes first when the case changes.
+OUT: DAP OUTX
+DIO OCH
+LAI
+AND [100]
+SAD OCAS
+JMP OUT1
+DAC OCAS
+LIO [72]
+SZA
+LIO [70]
+TYPE
+OUT1: LAC OCH
+AND [77]
+LIA
+TYPE
+OUTX: JMP .
+< Types the message at IO: three codes a word to a word of 0, the
+< lower case at its start, 70 and 72 the cases and 77 nothing
+TEXT: DAP TEXTX
+DIO SP
+DZM SCAS
+TEX1: LAC I SP
+SZA I
+JMP TEXTX
+DAC SW
+IDX SP
+LAW I 3
+DAC SK
+TEX2: LAC SW
+RAL 77
+DAC SW
+AND [77]
+SAD [77]
+JMP TEX3
+SAD [70]
+JMP TEX4
+SAD [72]
+JMP TEX5
+ADD SCAS
+LIA
+JSP OUT
+TEX3: ISP SK
+JMP TEX2
+JMP TEX1
+TEX4: LAW 100
+DAC SCAS
+JMP TEX3
+TEX5: DZM SCAS
+JMP TEX3
+TEXTX: JMP .
+
+< Types the name at NMP and the charge number at CHP, each filled
+< out with spaces
+TWO: DAP TWOX
+LIO NMP
+JSP CODES
+LAW 16
+DAC PW
+JSP SHOW
+LIO CHP
+JSP CODES
+LAW 6
+DAC PW
+JSP SHOW
+TWOX: JMP .
+
+< Types the WL codes at WRD, letters in the upper case, and spaces
+< to PW in all
+SHOW: DAP SHOWX
+DZM PI
+SHO1: LAC PI
+SAD PW
+JMP SHOWX
+CLI
+SUB WL
+SMA
+JMP SHO2
+LAC PI
+ADD [WRD]
+DAC P
+LIO I P
+LAC I P
+SUB [22]
+SPA
+JMP SHO2
+ADD [122]
+LIA
+SHO2: JSP OUT
+IDX PI
+JMP SHO1
+SHOWX: JMP .
+< Types the sums of place J: the entries, the console time in hours
+< and minutes, and the run time in minutes and seconds
+ROW: DAP ROWX
+LIO [CNT]
+JSP GETJ
+DAC NV
+LIO [6]
+JSP NUM
+LIO [HRS]
+JSP GETJ
+DAC NV
+LIO [6]
+JSP NUM
+LIO [6]
+JSP OUT
+LIO [MIN]
+JSP GETJ
+DAC NV
+LIO [2]
+JSP ZNUM
+LIO [RMIN]
+JSP GETJ
+DAC NV
+LIO [6]
+JSP NUM
+LIO [6]
+JSP OUT
+LIO [RSEC]
+JSP GETJ
+DAC NV
+LIO [2]
+JSP ZNUM
+LIO [75]
+JSP OUT
+LIO [RMS]
+JSP GETJ
+DAC NV
+LIO [3]
+JSP ZNUM
+LIO [73]
+JSP OUT
+ROWX: JMP .
+
+< Types NV in decimal, spaces before it to the width in IO. ZNUM
+< types it with zeros before it to the digits in IO.
+NUM: DAP NUMX
+DIO NW
+LAW 1
+DAC ND
+JMP NUM1
+ZNUM: DAP NUMX
+DIO ND
+DZM NW
+NUM1: LAW TENS
+DAC NP
+LAW 6
+DAC NK
+DZM NST
+NUM2: DZM DIG
+NUM3: LAC NV
+SUB I NP
+SPA
+JMP NUM4
+DAC NV
+IDX DIG
+JMP NUM3
+< A digit is typed when it or one before it is not 0, or when its
+< place is among the last ND.
+NUM4: LAC DIG
+IOR NST
+SZA
+JMP NUM5
+LAC ND
+SUB NK
+SMA
+JMP NUM5
+LAC NW
+SUB NK
+SPA
+JMP NUM6
+CLI
+JSP OUT
+JMP NUM6
+NUM5: IDX NST
+LAC DIG
+ADD [10]
+LIA
+JSP OUT
+NUM6: IDX NP
+LAC NK
+SUB [1]
+DAC NK
+SZA
+JMP NUM2
+NUMX: JMP .
+TENS: 303240, 23420, 1750, 144, 12, 1
+
+< -- Words
+< The delimiters: a return alone, in either case, wakes READ.
+DTAB: 0, 0, 0, 10000, 0, 0, 0, 10000
+
+ICAS: 0
+OCAS: 0
+OCH: 0
+LN: 0
+LONG: 0
+CP: 0
+C: 0
+WL: 0
+WBAD: 0
+PW: 0
+PI: 0
+PK: 0
+P: 0
+T: 0
+K: 0
+V: 0
+J: 0
+EPL: 0
+NACC: 0
+LIVE: 0
+ONE: 0
+ENTS: 0
+LEFT: 0
+AP: 0
+NMP: 0
+CHP: 0
+CHO: 0
+QA: 0
+QB: 0
+QK: 0
+SRC: 0
+DST: 0
+EP: 0
+EQ: 0
+EK: 0
+FP: 0
+F1: 0
+F2: 0
+SEGS: 0
+UP: 0
+WP: 0
+FOUND: 0
+SP: 0
+SW: 0
+SK: 0
+SCAS: 0
+NV: 0
+NW: 0
+ND: 0
+NP: 0
+NK: 0
+NST: 0
+DIG: 0
+< The messages. The comment before each gives its text.
+< "?"
+MWHAT: 706773, 0
+< A new line
+MCR: 737777, 0
+< "  ", and no new line
+MGAP: 000077, 0
+< "Disk error"
+MDISK: 702572, 324434, 002643, 434043, 737777, 0
+< "The account list cannot be used"
+MLIST: 704572, 312600, 222424, 404637, 450035, 324445, 002422, 373740
+450023, 260046, 442625, 737777, 0
+< "A name is 1 to 12 letters and digits"
+MNAME: 702200, 723722, 362600, 324400, 110045, 400011, 120035, 264545
+264344, 002237, 250025, 323032, 454473, 0
+< "A charge number is a letter and 3 digits"
+MCHRG: 702200, 722431, 224330, 260037, 463623, 264300, 324400, 220035
+264545, 264300, 223725, 001300, 253230, 324544, 737777, 0
+< "Not on the list"
+MNOT: 703772, 404500, 403700, 453126, 003532, 444573, 0
+< "Already on the list"
+MON: 702272, 354326, 222552, 004037, 004531, 260035, 324445, 737777
+0
+< "The list is full"
+MFULL: 704572, 312600, 353244, 450032, 440027, 463535, 737777, 0
+< "Its charge number owns files"
+MOWNS: 703272, 454400, 243122, 433026, 003746, 362326, 430040, 503744
+002732, 352644, 737777, 0
+< "It is logged in"
+MBUSY: 703272, 450032, 440035, 403030, 262500, 323773, 0
+< "Set the test word to ", and no new line
+MTEST: 704472, 264500, 453126, 004526, 444500, 504043, 250045, 400077
+0
+< "Empty the accounting file, Y or N? ", and no new line
+MSURE: 702672, 364145, 520045, 312600, 222424, 404637, 453237, 300027
+323526, 670070, 520072, 404300, 703767, 007777, 0
+< "Not emptied"
+MKEPT: 703772, 404500, 263641, 453226, 257377, 0
+< "Done"
+MDONE: 702572, 403726, 737777, 0
+< "Name          Charge Files Segments World"
+HLIST: 703772, 223626, 000077, 000077, 000077, 000077, 000077, 702472
+312243, 302600, 702772, 323526, 440070, 447226, 303626, 374544
+007050, 724043, 352573, 0
+< "saved"
+MSAVE: 442247, 262573, 0
+< "none"
+MNONE: 374037, 267377, 0
+< " of 32 accounts"
+MACCT: 004027, 001312, 002224, 244046, 374544, 737777, 0
+< "Name          Charge Entries  Console       Run"
+HUSAG: 703772, 223626, 000077, 000077, 000077, 000077, 000077, 702472
+312243, 302600, 702672, 374543, 322644, 000077, 702472, 403744
+403526, 000077, 000077, 000077, 007043, 724637, 737777, 0
+< "Not on the list     ", and no new line
+MGONE: 703772, 404500, 403700, 453126, 003532, 444500, 000077, 000077
+0
+< " of 825 entries used"
+MENTS: 004027, 002012, 150026, 374543, 322644, 004644, 262573, 0
+END

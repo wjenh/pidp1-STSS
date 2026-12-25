@@ -1,0 +1,794 @@
+// The reader of a paged text (zeusdisk.h, ZT...) for Zeus's utilities.
+// It checks that an internal file is a paged text (ztopn), goes to a page (ztpag) and gives the
+// characters one at a time (ztgch).
+// A character is the system's code plus ZCUPR for the upper case.
+// Included by a utility ahead of its code, which uses the defines here.
+// It needs zeusulib.am1, whose zuif names the internal file.
+// It needs a buffer in the utility, ztbuf, of ZDRWD words with the word ZTGRD right after it.
+// Every name here begins zt.
+// A utility that defines ZTWRITER before including it also gets the writer.
+// The writer makes a text on internal file 1 from characters given one at a time, or adds pages to
+// the text there, while the reader reads internal file 3.
+// The writer needs zuext of zeusulib.am1, so not ZULEAN.
+// It needs three more buffers in the utility, ztobf and ztodr of ZDRWD words each, and ztwln of
+// ZTWLM+1.
+// A utility that defines ZTSOURCE sets ztsrc to the routine that gives the stream's codes.
+// That routine is ztcod for a text on the disk.
+// 23-Dec-2026, Claude, created.
+// 23-Dec-2026, Claude, the writer, and ZTSOURCE.
+// 24-Dec-2026, Claude, the comments cleaned for release.
+
+// What ztgch gives that is no character.
+// Bit ZTEND is set in the last two alone.
+#define ZTMRK 0200              // a page mark
+#define ZTEND 0400              // the text's end
+#define ZTBAD 0600              // a record that cannot be read, or is not a text's
+
+// The escape and the record's end, for the word after the buffer.
+// This word stops the reader in a record that has no end.
+#define ZTGRD 0742677
+
+// Checks that internal file zuif is a paged text and keeps its count of pages.
+// Called via jsp.
+// AC is 0 when it is, 1 when no file is open, 2 when the file is no text.
+// IO is not preserved.
+    local zto2, zto3, ztox
+ztopn,
+    dap ztox
+    jsp zuinf
+    sza                         // skip when none is open
+    jmp zto2
+    law 1
+    jmp ztox
+zto2,
+    law ztbuf
+    lio [1]
+    jda zudrd
+    sza                         // skip when read
+    jmp zto3
+    lac ztbuf+ZTDMK
+    sas [ZTDMV]                 // skip for a text's directory
+    jmp zto3
+    lac ztbuf+ZTDNP
+    dac ztnp
+    cla
+    jmp ztox
+zto3,
+    law 2
+ztox,
+    jmp .
+    endloc
+
+// Goes to page IO, from 1, so that ztgch gives its first character next.
+// The mark a page from 2 on starts with is passed.
+// Called via jsp after ztopn.
+// AC is 0 when there, else not 0, because the text has no such page or the page cannot be read.
+// IO is not preserved.
+    local ztq1, ztq2, ztq3, ztq4, ztq5, ztq9, ztqx, ztn, ztl
+ztpag,
+    dap ztqx
+    dio ztn
+#ifdef ZTWRITER
+    dzm ztlc
+#endif
+    lac ztn
+    sub [1]
+    spa                         // skip from page 1
+    jmp ztq9
+    lac ztnp
+    sub ztn
+    spa                         // skip through the last page
+    jmp ztq9
+    law ztbuf
+    lio [1]
+    jda zudrd
+    sza                         // skip when read
+    jmp ztq9
+    lac ztn
+    sub [1]
+    ral 1s
+    add [ztbuf+ZTDPG]
+    dac ztp
+    lac i ztp
+    lia
+    idx ztp
+    lac i ztp
+    dac ztl
+    jsp ztlod
+    sza                         // skip when read
+    jmp ztq9
+
+// Passes the lines before the page in its record.
+// A mark is a line.
+ztq1,
+    lac ztl
+    sza i                       // skip while lines are left
+    jmp ztq3
+ztq2,
+    jsp ztgch
+    sad [ZPCR]                  // skip unless a line's end
+    jmp ztq4
+    sad [ZTMRK]                 // skip unless a mark
+    jmp ztq4
+    and [ZTEND]
+    sza i                       // skip at the end, or at a bad record
+    jmp ztq2
+    jmp ztq9
+ztq4,
+    lac ztl
+    sub [1]
+    dac ztl
+    jmp ztq1
+
+ztq3,
+    lac ztn
+    sad [1]                     // skip unless page 1, which has no mark
+    jmp ztq5
+    jsp ztgch
+    sas [ZTMRK]                 // skip at its mark
+    jmp ztq9
+ztq5,
+    cla
+    jmp ztqx
+ztq9,
+    law 1
+ztqx,
+    jmp .
+
+ztn, 0                          // the page
+ztl, 0                          // the lines still to pass
+    endloc
+
+// Gives the text's next character, following the case codes and the records' links.
+// Called via jsp after ztpag, and not again once it gives ZTEND or ZTBAD.
+// AC is the character, ZPCALL for a call in the text, ZTMRK, ZTEND or ZTBAD.
+// IO is not preserved.
+    local ztg1, ztg2, ztg3, ztg4, ztg5, ztg6, ztg7, ztgx
+ztgch,
+    dap ztgx
+ztg1,
+#ifdef ZTSOURCE
+    jsp i ztsrc
+#else
+    jsp ztcod
+#endif
+    sad [ZPNOP]                 // skip unless a filler
+    jmp ztg1
+    sad [ZPUPS]                 // skip unless the upper case
+    jmp ztg2
+    sad [ZPLWS]                 // skip unless the lower case
+    jmp ztg3
+    sad [ZTESC]                 // skip unless the escape
+    jmp ztg4
+    sza i                       // skip unless a space, which has no case
+    jmp ztgx
+    sad [ZPTAB]                 // skip unless a tab
+    jmp ztgx
+    sad [ZPCR]                  // skip unless a return
+    jmp ztgx
+    ior ztcs
+    jmp ztgx
+ztg2,
+    law ZCUPR
+    dac ztcs
+    jmp ztg1
+ztg3,
+    dzm ztcs
+    jmp ztg1
+
+// After the escape comes a call, a mark, or the record's end.
+ztg4,
+#ifdef ZTSOURCE
+    jsp i ztsrc
+#else
+    jsp ztcod
+#endif
+    sad [ZTESC]                 // skip unless a call
+    jmp ztgx
+    sad [ZTEPG]                 // skip unless a mark
+    jmp ztg5
+    sas [ZTEER]                 // skip at the record's end
+    jmp ztg6
+    lio ztbuf+ZTRFW
+    lac ztbuf+ZTRFW
+    sza                         // skip when no record follows
+    jmp ztg7
+    law ZTEND
+    jmp ztgx
+ztg7,
+    jsp ztlod
+    sza i                       // skip when it cannot be read
+    jmp ztg1
+ztg6,
+    law ZTBAD
+    jmp ztgx
+ztg5,
+    law ZTMRK
+ztgx,
+    jmp .
+    endloc
+
+// Reads text record IO into the buffer, its stream to be taken from the start.
+// Under ZTWRITER it refuses to read more records than internal file 3 has, so links that loop end.
+// Called via jsp.
+// AC is 0 when read, else not 0, IO is not preserved.
+    local ztlx
+ztlod,
+    dap ztlx
+#ifdef ZTWRITER
+    idx ztlc
+    lac zurct+2
+    sub ztlc
+    spa                         // skip unless the links loop
+    jmp ztlx
+#endif
+    law ztbuf
+    dac ztp
+    dzm ztk
+    dzm ztcs
+    jda zudrd
+ztlx,
+    jmp .
+    endloc
+
+// Takes the next code of the stream at ztp.
+// ztk is set to 0 to begin a stream.
+// Called via jsp.
+// AC is the code, IO is preserved.
+    local ztc1, ztcx, ztw
+ztcod,
+    dap ztcx
+    lac ztk
+    sza                         // skip when the word is used up
+    jmp ztc1
+    lac i ztp
+    dac ztw
+    idx ztp
+    law 3
+    dac ztk
+ztc1,
+    lac ztk
+    sub [1]
+    dac ztk
+    lac ztw
+    ral 6s
+    dac ztw
+    and [077]
+ztcx,
+    jmp .
+
+ztw, 0                          // the word, turned as its codes are taken
+    endloc
+
+ztnp, 0                         // the text's pages
+ztp, 0                          // the stream's next word's address
+ztk, 0                          // the codes left in the word taken
+ztcs, 0                         // the case, 0 or ZCUPR
+
+#ifdef ZTSOURCE
+ztsrc, ztcod                    // the routine ztgch takes a code from
+#endif
+
+#ifdef ZTWRITER
+// The writer.
+// ztwnw begins a new text on internal file 1, or ztwap goes to the end of the one there.
+// Then ztput takes each character or mark, and ztwcl ends the text.
+// Lines are laid out as zeusdisk's put lays them out.
+// A line that would pass ZTRPF words begins the next record, which leaves a fifth of a record free
+// for insertions.
+// Nothing of a text ztwap was given is changed before ztwcl.
+// A text ztwnw begins is a new file, its first record 0, until ztwcl.
+// A copy cut short therefore leaves the old text or a new file.
+// Each routine returns AC 0 when done, else why not.
+#define ZTWEX 1                 // the file cannot be lengthened, and the system has said why
+#define ZTWPG 010               // more pages than a text may have
+#define ZTWBD 011               // the text on internal file 1 is damaged
+// Any other value is zudrd's or zudwr's.
+
+// The characters of a line at most.
+// A longer line is ended there and goes on as the next.
+// This is past the 120 of a sound text, and the line's codes still fit in a record.
+#define ZTWLM 0d200
+
+// Checks that internal file 1 is open and may be written.
+// Called via jsp.
+// AC is 0 when so, 1 when it is not open, 2 when it may not be written.
+// IO is not preserved.
+// zuif is left 1.
+    local ztk1, ztkx
+ztwok,
+    dap ztkx
+    law 1
+    dac zuif
+    jsp zuinf
+    sza                         // skip when it is not open
+    jmp ztk1
+    law 1
+    jmp ztkx
+ztk1,
+    lac zuwrt
+    sza i                       // skip when it may be written
+    jmp .+3
+    cla
+    jmp ztkx
+    law 2
+ztkx,
+    jmp .
+    endloc
+
+// Begins a new text of one page on internal file 1, whatever the file held.
+// Called via jsp after ztwok.
+// AC is 0 when done, else why not, IO is not preserved.
+// zuif is left 1.
+    local ztn1, ztnx, ztna
+ztwnw,
+    dap ztnx
+    law 1
+    dac zuif
+    law ztodr
+    dac ztna
+ztn1,
+    dzm i ztna
+    idx ztna
+    sas [ztodr+ZDRWD]           // skip at the record's end
+    jmp ztn1
+    law ZTFTR
+    dac ztodr+ZTDNX
+    dzm ztwol
+    dzm ztwbk
+    jsp ztwnr
+    sza                         // skip when there is room
+    jmp ztnx
+
+// Record 1 is written as a new file's, all 0.
+    dzm ztodr+ZTDNX
+    law ztodr
+    lio [1]
+    jda zudwr
+    sza                         // skip when written
+    jmp ztnx
+    law 1
+    dac ztodr+ZTDNP
+    law ZTFTR
+    dac ztodr+ZTDPG
+    law ZTFTR+1
+    dac ztodr+ZTDNX
+    jsp ztwbn
+    law ztwln
+    dac ztwlp
+    dzm ztwk
+    cla
+ztnx,
+    jmp .
+
+ztna, 0
+    endloc
+
+// Goes to the end of the text on internal file 1, so that what is put next follows its last page in
+// records of their own.
+// Called via jsp after ztwok.
+// AC is 0 when done, else why not, IO is not preserved.
+// zuif is left 1.
+    local zta1, zta2, ztax, ztac, ztaa
+ztwap,
+    dap ztax
+    law 1
+    dac zuif
+    law ztodr
+    lio [1]
+    jda zudrd
+    sza                         // skip when read
+    jmp ztax
+
+// Follows the last page's record and the links from it to the last record.
+    lac ztodr+ZTDNP
+    sub [1]
+    ral 1s
+    add [ztodr+ZTDPG]
+    dac ztaa
+    dzm ztac
+    lac i ztaa
+zta1,
+    dac ztwol
+    idx ztac
+    lac zurct
+    sub ztac
+    sma                         // skip when the links loop
+    jmp zta2
+    law ZTWBD
+    jmp ztax
+zta2,
+    law ztobf
+    lio ztwol
+    jda zudrd
+    sza                         // skip when read
+    jmp ztax
+    lac ztobf+ZTRFW
+    sza                         // skip at the last record
+    jmp zta1
+    jsp ztwnr
+    sza                         // skip when there is room
+    jmp ztax
+    lac ztwol
+    dac ztwbk
+    lac ztwrn
+    dac ztwfr
+    jsp ztwbn
+    law ztwln
+    dac ztwlp
+    dzm ztwk
+    cla
+ztax,
+    jmp .
+
+ztac, 0                         // the records passed
+ztaa, 0
+    endloc
+
+// Puts the character in IO, as ztgch gives it, or ZTMRK to begin a page.
+// A line without its return before a mark is given one.
+// Called via jsp.
+// AC is 0 when done, else why not, IO is not preserved.
+// zuif is preserved.
+    local ztp1, ztp2, ztp3, ztp4, ztp5, ztp6, ztpx, ztpc
+ztput,
+    dap ztpx
+    dio ztpc
+    lac ztpc
+    sad [ZTMRK]                 // skip unless a mark
+    jmp ztp5
+    sad [ZPCR]                  // skip unless the line's end
+    jmp ztp4
+    lac ztwlp
+    sas [ztwln+ZTWLM]           // skip when the line is full
+    jmp ztp1
+    jsp ztwce
+    sza                         // skip when written
+    jmp ztpx
+
+// The codes the line takes are counted.
+// There is one for the character, one for a change of case, and two for a call.
+ztp1,
+    lac ztpc
+    sza i                       // skip unless a space, which has no case
+    jmp ztp3
+    sad [ZPTAB]                 // skip unless a tab
+    jmp ztp3
+    sad [ZPCALL]                // skip unless a call
+    jmp ztp2
+    and [ZCUPR]
+    sad ztwcs                   // skip when the case changes
+    jmp ztp3
+    dac ztwcs
+ztp2,
+    idx ztwk
+ztp3,
+    idx ztwk
+    lac ztpc
+    dac i ztwlp
+    idx ztwlp
+    cla
+    jmp ztpx
+ztp4,
+    jsp ztwce
+    jmp ztpx
+
+// A mark is a line of its own.
+ztp5,
+    lac ztwlp
+    sad [ztwln]                 // skip when a line is begun
+    jmp ztp6
+    jsp ztwce
+    sza                         // skip when written
+    jmp ztpx
+ztp6,
+    law ZTMRK
+    dac i ztwlp
+    idx ztwlp
+    law 2
+    dac ztwk
+    jsp ztwfl
+ztpx,
+    jmp .
+
+ztpc, 0                         // the character
+    endloc
+
+// Ends the text.
+// It writes what is left, links a text ztwap was given to the records put after it, and writes the
+// directory last, with its mark.
+// Called via jsp.
+// AC is 0 when done, else why not, IO is not preserved.
+// zuif is left 1.
+    local ztz1, ztz2, ztzx
+ztwcl,
+    dap ztzx
+    law 1
+    dac zuif
+    lac ztwlp
+    sad [ztwln]                 // skip when a line is begun
+    jmp ztz1
+    jsp ztwce
+    sza                         // skip when written
+    jmp ztzx
+ztz1,
+    lio [0]
+    jsp ztwer
+    sza                         // skip when written
+    jmp ztzx
+    lac ztwol
+    sza i                       // skip when the text was there before
+    jmp ztz2
+    law ztobf
+    lio ztwol
+    jda zudrd
+    sza                         // skip when read
+    jmp ztzx
+    lac ztwfr
+    dac ztobf+ZTRFW
+    law ztobf
+    lio ztwol
+    jda zudwr
+    sza                         // skip when written
+    jmp ztzx
+ztz2,
+    lac [ZTDMV]
+    dac ztodr+ZTDMK
+    law ztodr
+    lio [1]
+    jda zudwr
+ztzx,
+    jmp .
+    endloc
+
+// Ends the line with a return and writes it.
+// Called via jsp.
+// AC is 0 when done, else why not, IO is not preserved.
+    local ztex
+ztwce,
+    dap ztex
+    law ZPCR
+    dac i ztwlp
+    idx ztwlp
+    idx ztwk
+    jsp ztwfl
+ztex,
+    jmp .
+    endloc
+
+// Writes the line at ztwln, of ztwk codes, into the record, or into a new one when the line does
+// not fit, and begins the next line.
+// Called via jsp.
+// AC is 0 when done, else why not, IO is not preserved.
+    local ztf1, ztf2, ztf3, ztf4, ztfx, ztfp
+ztwfl,
+    dap ztfx
+    lac ztwnl
+    sza i                       // skip when the record has a line
+    jmp ztf2
+    lac zupn
+    add ztwk
+    sub [3*ZTRPF-1]             // two codes more for the record's end
+    spa                         // skip when it does not fit
+    jmp ztf2
+    jsp ztwnr
+    sza                         // skip when there is room
+    jmp ztfx
+    lio ztwrn
+    jsp ztwer
+    sza                         // skip when written
+    jmp ztfx
+    lac ztwcu
+    dac ztwbk
+    jsp ztwbn
+
+// A mark's page goes in the directory.
+ztf2,
+    lac ztwln
+    sas [ZTMRK]                 // skip for a mark
+    jmp ztf3
+    lac ztodr+ZTDNP
+    sad [ZTDMXP]                // skip while a page has room
+    jmp ztf1
+    ral 1s
+    add [ztodr+ZTDPG]
+    dac ztfp
+    lac ztwcu
+    dac i ztfp
+    idx ztfp
+    lac ztwnl
+    dac i ztfp
+    idx ztodr+ZTDNP
+ztf3,
+    law ztwln
+    dac ztfp
+ztf4,
+    lio i ztfp
+    jsp ztenc
+    idx ztfp
+    sas ztwlp                   // skip at the line's end
+    jmp ztf4
+    idx ztwnl
+
+// A new record began in the lower case, so the line may end in another case than was counted.
+    lac ztwes
+    dac ztwcs
+    law ztwln
+    dac ztwlp
+    dzm ztwk
+    cla
+    jmp ztfx
+ztf1,
+    law ZTWPG
+ztfx,
+    jmp .
+
+ztfp, 0
+    endloc
+
+// Gives the codes of the character in IO, or of ZTMRK, one at a time to the routine whose address
+// is in ztwsk, each in IO via jsp.
+// ztwes is the case the stream is in, 0 at its start.
+// Called via jsp.
+// AC and IO are not preserved.
+    local zte3, zte4, zte5, ztex, ztec
+ztenc,
+    dap ztex
+    dio ztec
+    lac ztec
+    sad [ZTMRK]                 // skip unless a mark
+    jmp zte5
+    sad [ZPCALL]                // skip unless a call
+    jmp zte4
+    sza i                       // skip unless a space, which has no case
+    jmp zte3
+    sad [ZPTAB]                 // skip unless a tab
+    jmp zte3
+    sad [ZPCR]                  // skip unless a return
+    jmp zte3
+    and [ZCUPR]
+    sad ztwes                   // skip when the case changes
+    jmp zte3
+    dac ztwes
+    lio [ZPLWS]
+    sza                         // skip for the lower case
+    lio [ZPUPS]
+    jsp i ztwsk
+zte3,
+    lac ztec
+    and [077]
+    lia
+    jsp i ztwsk
+ztex,
+    jmp .
+zte4,
+    lio [ZTESC]
+    jsp i ztwsk
+    jmp zte3
+zte5,
+    lio [ZTESC]
+    jsp i ztwsk
+    lio [ZTEPG]
+    jsp i ztwsk
+    jmp ztex
+
+ztec, 0                         // the character
+    endloc
+
+// Takes the file's first record never used, for ztwrn, lengthening the file when it has none.
+// Called via jsp.
+// AC is 0 when taken, else ZTWEX, IO is not preserved.
+// zuif is preserved.
+    local ztr1, ztr2, ztrx, ztrf, ztra
+ztwnr,
+    dap ztrx
+ztr1,
+    lac zurct
+    sub ztodr+ZTDNX
+    sma                         // skip past the file's end
+    jmp ztr2
+    lac zuif
+    dac ztrf
+    law 1
+    dac zuif
+    jsp zuext
+    dac ztra
+    lac ztrf
+    dac zuif
+    lac ztra
+    sza i                       // skip when refused
+    jmp ztr1
+    law ZTWEX
+    jmp ztrx
+ztr2,
+    lac ztodr+ZTDNX
+    dac ztwrn
+    idx ztodr+ZTDNX
+    cla
+ztrx,
+    jmp .
+
+ztrf, 0
+ztra, 0
+    endloc
+
+// Begins record ztwrn.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local ztbx
+ztwbn,
+    dap ztbx
+    lac ztwrn
+    dac ztwcu
+    law ztobf
+    dac zupp
+    jsp zupbg
+    law zupc
+    dac ztwsk
+    dzm ztwes
+    dzm ztwcs
+    dzm ztwnl
+ztbx,
+    jmp .
+    endloc
+
+// Ends the record, with the record after it in IO, 0 for none, and writes it.
+// The words its stream leaves are set to 0.
+// Called via jsp.
+// AC is 0 when written, else what zudwr returned, IO is not preserved.
+// zuif is preserved.
+    local zto1, zto2, ztox, ztof, ztoa
+ztwer,
+    dap ztox
+    dio ztobf+ZTRFW
+    lio [ZTESC]
+    jsp zupc
+    lio [ZTEER]
+    jsp zupc
+    jsp zupfn
+    lac zupp
+    sub [ztobf]
+    dac ztobf+ZTRUS
+zto1,
+    lac zupp
+    sad [ztobf+ZTRSW]           // skip until the tail
+    jmp zto2
+    dzm i zupp
+    idx zupp
+    jmp zto1
+zto2,
+    lac ztwnl
+    dac ztobf+ZTRLN
+    lac ztwbk
+    dac ztobf+ZTRBK
+    lac zuif
+    dac ztof
+    law 1
+    dac zuif
+    law ztobf
+    lio ztwcu
+    jda zudwr
+    dac ztoa
+    lac ztof
+    dac zuif
+    lac ztoa
+ztox,
+    jmp .
+
+ztof, 0
+ztoa, 0
+    endloc
+
+ztwlp, 0                        // the line's next character's address
+ztwk, 0                         // the codes the line takes
+ztwcs, 0                        // the case its last character leaves
+ztwes, 0                        // the case the stream put is in
+ztwsk, 0                        // the routine that takes a code
+ztwrn, 0                        // the record taken
+ztwcu, 0                        // the record being filled
+ztwbk, 0                        // the one before it
+ztwnl, 0                        // the lines in it
+ztwol, 0                        // the last record of the text added to, 0 for a new text
+ztwfr, 0                        // the first record added after it
+ztlc, 0                         // the records read since ztpag
+#endif

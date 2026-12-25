@@ -1,0 +1,3140 @@
+Zeus teletype editor
+// The teletype editor of Zeus.
+// It is an ordinary user program on memo 39's calls, kept on the disk as file 388 ate, loaded by ATE
+// and started at 0.
+// It asks FILE? and opens the file named, memo 39's D1 S1, as internal file 1, or makes it when only
+// a name is given (zeusulib.am1).
+// It edits the file one page at a time in THOR's paged text form (zeusdisk.h, ZT...).
+// A file whose first record is all 0, as make and CREATE leave it, becomes a new text.
+// FILE? is asked again until a file opens as a text.
+// When a page cannot be loaded after that, at the start or by G with no page to fall back on, the
+// file is closed and the editor ends, since the opening is overwritten by then.
+//
+// Command mode prompts with *.
+// Each line is a command, with a decimal count before or after its letter.
+// The count is 1 when none is typed, except for G, and the letters are in either case.
+//   n          goes down n lines, typing the line reached
+//   nU         goes up n lines, typing the line reached
+//   nG         goes to page n's first line, or with no count to the next page's (M39 p129,
+//              TVEDIT's), the page in core written back first when changed
+//   nP         types n lines from the pointer
+//   nW         types 15n lines from the pointer and moves past them
+//   nK         kills n lines from the pointer, not past the page's end
+//   I          inserts the lines typed above the pointer, until a lone period
+//   M          puts a page mark above the pointer, typing the count of the page's lines above it
+//   S<key>S    finds the next line holding the key, spaces matched as one, and SS searches again
+//   C<old>C<new>C  changes the first old in the pointer's line to new
+//   F          finishes, with the page written back, the file closed, DONE, and thor
+// What cannot be done types ? and changes nothing.
+// A page mark is typed as <PAGE>.
+// A call in the text stays there and is not typed.
+//
+// In core, the user bank's 4K, the code is from 1, then the tables, then the buffer, ebuf to the
+// 4K's end.
+// The opening, which asks for the file and opens it, sits in the buffer's top (EOPN) and is
+// overwritten once the buffer fills.
+// The buffer holds the page in core with the rest of its first and last records, as lines.
+// A line is a header word, its codes in bits 0-8 and its words in bits 9-17, then the codes packed
+// as a stream from the lower case, ending in the carriage return.
+// A page mark is a header of 0.
+// The lines from npf to npl are the page's.
+// ptr is a line of them, or npl, the page's end.
+// The records read are chn's nch, in order, and chs is the buffer's line each starts at.
+//
+// A write-back packs again only the records a change reached, from the one before the first
+// line changed to the last.
+// They are filled to their room when their lines all go in one, else to ZTRPF, a fifth left free for
+// lines put in later.
+// More are linked in when they fill, and those left over are freed.
+// The directory is written when it changed.
+// The buffer's records are not what chn says after that, so the page is loaded again.
+//
+// A character held in a word is its code plus ZCUPR for the upper case, or EMRK for a page
+// mark, or EEND for the end of what is read.
+// 13-Dec-2026, Claude, created.
+// 14-Dec-2026, Claude, the prompt's * is table C's times sign, 57.
+// 15-Dec-2026, Claude, memo 39's calls, read, type, open, make, finf, ddsm, extn, clos and thor.
+// The opening in the buffer's top, the code from 1, a page not loaded ending the editor.
+// 22-Dec-2026, Claude, a page's codes moved by lch and dch, only the records changed written.
+// 23-Dec-2026, Claude, a call in a line typed is passed over (zeusulib.am1, ZUNOCALL).
+// 24-Dec-2026, Claude, the comments cleaned for release.
+#include "zeus.ah"
+
+#define EMRK 0200               // a page mark, as a character
+#define EEND 0400               // the end of what is read
+#define ELCMX ((2*ZTLMX)+2)     // a line's codes at most, with a case code before each character
+#define ELWMX ((ELCMX+2)/3)     // and its words
+#define ELIN 0d240              // the codes asked of each line read (zurdb)
+#define EWIN 0d15               // a window's lines
+#define EKYMX 0d24              // a search key's characters at most
+#define ECHMX 0d40              // the records of the buffer at most
+#define EBIG 03777              // a source's codes when it has no count, a record's
+#define EBEND 010000            // the buffer's end, the 4K's
+#define EOPN 07160              // the opening, in the buffer's top, below ZDBTOP, the block's end
+#define CUPS (ZPUPS*010000)     // codes as lch and dch hold them, in bits 0-5, the upper case,
+#define CLWS (ZPLWS*010000)     // the lower,
+#define CCR (ZPCR*010000)       // the return,
+#define CTAB (ZPTAB*010000)     // the tab,
+#define CNOP (ZPNOP*010000)     // the filler,
+#define CESC (ZTESC*010000)     // the escape,
+#define CEPG (ZTEPG*010000)     // and after it a page mark
+#define CEER (ZTEER*010000)     // or the record's end
+#define NOCH 07777              // clo and cht with nothing changed
+#define tch rbf                // a line as characters, for S and C, over the record
+
+0/
+    jmp go                      // started at 0
+
+// The file
+
+// Loads page 1 of the file the opening opened, and goes to the commands.
+// When page 1 cannot be loaded, the editor ends (gnd).
+ope,
+    lac dir+ZTDNP
+    dac np
+    lio [1]
+    jsp ldp
+    sza                         // skip when page 1 is in core
+    jmp op7
+    law 1
+    dac pg
+    lac npf
+    dac ptr
+    jmp cml
+op7,
+    jsp ldq
+    jmp gnd
+
+// The commands
+
+// Reads a command and carries it out.
+// cn1 and cd1 are the count before the letter and its digits, and cn2 and cd2 the count after.
+// clc is the letter as typed, and clk is its code.
+cml,
+    lio [mstr]
+    jsp tym
+    jsp rdl
+    lac ltl
+    sza                         // skip unless too long
+    jmp qq
+    dzm cp
+    jsp sps
+    jsp num
+    lac nmv
+    dac cn1
+    lac ndg
+    dac cd1
+    jsp sps
+    jsp gtc
+    dac clc
+    sad [EEND]                  // skip when a letter follows
+    jmp cdn
+    and [077]
+    dac clk
+    sub [022]
+    spa                         // skip from a
+    jmp qq
+    sub [032]
+    sma                         // skip to z
+    jmp qq
+    idx cp
+    lac clk
+    sad [044]                   // skip unless s
+    jmp cse
+    sad [024]                   // skip unless c
+    jmp cch
+    jsp sps
+    jsp num
+    lac nmv
+    dac cn2
+    lac ndg
+    dac cd2
+    jsp sps
+    jsp gtc
+    sas [EEND]                  // skip at the line's end
+    jmp qq
+    lac cd1
+    sza i                       // skip when a count came first
+    jmp cm1
+    lac cd2
+    sza                         // skip unless a count came after too
+    jmp qq
+    lac cn1
+    jmp cm3
+cm1,
+    lac cd2
+    sza i                       // skip when a count came after
+    jmp cm2
+    lac cn2
+    jmp cm3
+cm2,
+    law 1
+cm3,
+    dac cnt
+    sza i                       // skip unless 0
+    jmp qq
+    lac clk
+    sad [046]                   // skip unless u
+    jmp cup
+    sad [030]                   // skip unless g
+    jmp cgo
+    sad [041]                   // skip unless p
+    jmp cpr
+    sad [050]                   // skip unless w
+    jmp cwn
+    sad [034]                   // skip unless k
+    jmp ckl
+    sad [032]                   // skip unless i
+    jmp cin
+    sad [036]                   // skip unless m
+    jmp cmk
+    sad [027]                   // skip unless f
+    jmp cfn
+qq,
+    lio [mq]
+    jsp tym
+    jmp cml
+
+// A count alone, or nothing, goes down that many lines.
+cdn,
+    lac cd1
+    sza i                       // skip when a count was typed
+    jmp cd2a
+    lac cn1
+    sza i                       // skip unless 0
+    jmp qq
+    jmp cd3a
+cd2a,
+    law 1
+cd3a,
+    add ptr
+    dac t1
+    lac npl
+    sub t1
+    spa                         // skip when not past the page's end
+    jmp qq
+    lac t1
+    dac ptr
+    sas npl                     // skip at the page's end
+    jmp ctp
+    jmp cml
+
+// Types the pointer's line.
+ctp,
+    law 1
+    dac tyn
+    lio ptr
+    jsp tyr
+    jmp cml
+
+// nU goes up n lines.
+cup,
+    lac ptr
+    sub cnt
+    dac t1
+    sub npf
+    spa                         // skip when not above the page's start
+    jmp qq
+    lac t1
+    dac ptr
+    jmp ctp
+
+// nG goes to page n.
+cgo,
+    lac cd1
+    ior cd2
+    sza                         // skip with no count
+    jmp cg3
+    lac pg
+    add [1]
+    dac cnt
+cg3,
+    lac cnt
+    sub np
+    sub [1]
+    sma                         // skip for a page of the file
+    jmp qq
+    lac clo
+    sad [NOCH]                  // skip when the page was changed
+    jmp cg1
+    jsp wbk
+    sza                         // skip when written back
+    jmp qq
+    jmp cg2
+// When unchanged, the page in core is not read again.
+cg1,
+    lac cnt
+    sas pg                      // skip for the page in core
+    jmp cg2
+    lac npf
+    dac ptr
+    jmp cml
+cg2,
+    lac pg
+    dac gfb
+    lio cnt
+    jsp gop
+    jmp cml
+
+// nW types 15n lines and moves the pointer past them.
+// nP types n lines and keeps the pointer.
+cwn,
+    lac cnt
+    sub [0d101]
+    spa                         // skip above 100
+    jmp cw1
+    law 0d100
+    dac cnt
+cw1,
+    lac cnt
+    sal 4s
+    sub cnt
+    dac cnt
+    law 1
+    dac cmv
+    jmp cp1
+cpr,
+    dzm cmv
+cp1,
+    lac npl
+    sub ptr
+    sza i                       // skip when a line is left
+    jmp qq
+    dac t1
+    sub cnt
+    spa                         // skip when n are left
+    jmp cp2
+    lac cnt
+    dac t1
+cp2,
+    lac t1
+    dac tyn
+    lio ptr
+    jsp tyr
+    lac cmv
+    sza i                       // skip for W
+    jmp cml
+    lac ptr
+    add t1
+    dac ptr
+    jmp cml
+
+// nK kills n lines.
+// Killing the page's mark joins the page to the one before.
+// The page is written back and the page before is loaded, with the pointer on the same line.
+// When none of the page is left, that line is the next page's mark, and that page is loaded.
+ckl,
+    lac npl
+    sub ptr
+    sza i                       // skip when a line is left
+    jmp qq
+    dac t1
+    sub cnt
+    spa                         // skip when n are left
+    jmp ck1
+    lac cnt
+    dac t1
+ck1,
+    lio ptr
+    jsp lad
+    dac t2
+    lac i t2
+    dac ckm
+    lac t1
+    dac dln
+    lio ptr
+    jsp dell
+    lac npl
+    sub t1
+    dac npl
+    lac ckm
+    sza                         // skip when the page's mark was killed
+    jmp cml
+    jsp wbk
+    sza                         // skip when written back
+    jmp qq
+    lac pg
+    dac t3
+    lac npl
+    sas ptr                     // skip when none of the page is left
+    jmp ck2
+    lac np
+    sub pg
+    sma                         // skip when no page follows
+    jmp mk3
+ck2,
+    lac pg
+    sub [1]
+    dac t1
+    lio t1
+    jsp rps
+    jmp cml
+
+// I inserts each line typed above the pointer, until a lone period.
+cin,
+    jsp rdl
+    lac ltl
+    sza                         // skip unless too long
+    jmp ci8
+    lac lln
+    sas [1]                     // skip for one character
+    jmp ci2
+    lac lnc
+    sad [075]                   // skip unless a period
+    jmp cml
+ci2,
+    law lnc
+    dac cpa
+    lac lln
+    dac cpn
+    jsp pkl
+    lio ptr
+    jsp insl
+    sza                         // skip when inserted
+    jmp ci9
+    idx ptr
+    idx npl
+    jmp cin
+ci8,
+    lio [mq]
+    jsp tym
+    jmp cin
+ci9,
+    lio [mful]
+    jsp tym
+    jmp cin
+
+// M types the count of the page's lines above the pointer, the page's mark not counted.
+// The page is written back and the page the mark starts is loaded.
+// That is the page after this one, but has this one's number when the mark goes above this page's
+// mark.
+cmk,
+    lac np
+    sub [ZTDMXP]
+    sma                         // skip when the directory has room
+    jmp qq
+    lac pg
+    add [1]
+    dac t3
+    lac ptr
+    sub npf
+    dac t1
+    lac pg
+    sad [1]                     // skip unless page 1, which starts with no mark
+    jmp mk1
+    lac t1
+    sza i                       // skip when lines are above the pointer
+    jmp mk2
+    sub [1]
+    dac t1
+    jmp mk1
+mk2,
+    lac pg
+    dac t3
+mk1,
+    dzm lsc
+    lio ptr
+    jsp insl
+    sza                         // skip when inserted
+    jmp cfl
+    idx npl
+    dzm tdq
+    lio t1
+    jsp tdec
+    jsp wbk
+    sza                         // skip when written back
+    jmp qq
+mk3,
+    law 1
+    dac gfb
+    lio t3
+    jsp gop
+    jmp cml
+cfl,
+    lio [mful]
+    jsp tym
+    jmp cml
+
+// F writes the page back, closes the file, types DONE and gives thor (zuend).
+// The file is closed before DONE so that the stop follows DONE at once.
+// A line typed in between goes to the program's input buffer (M39 p39-40), and the close would widen
+// that window.
+cfn,
+    lac clo
+    sad [NOCH]                  // skip when the page was changed
+    jmp cf1
+    jsp wbk
+    sza                         // skip when written back
+    jmp qq
+cf1,
+    lac mdon
+    rar 9s
+    and [0777]
+    dac t1
+    lio t1
+    law mdon+1
+    jda zuend
+
+// S<key>S searches for the key, which runs to the line's last character, the letter as typed.
+// SS searches for the last key again.
+// The rest of the page is searched first.
+// Then the page is written back when changed, and the pages after it are searched on the disk.
+cse,
+    jsp lsd
+    dac t1
+    lac lln
+    sub [1]
+    sas t1                      // skip when the letter ends the line
+    jmp qq
+    lac t1
+    sub cp
+    spa                         // skip unless the letter alone
+    jmp qq
+    sza                         // skip for SS
+    jmp se1
+    lac kln
+    sza i                       // skip when there is a last key
+    jmp qq
+    jmp se4
+se1,
+    dzm kln
+    lac cp
+    dac t2
+se2,
+    lac t2
+    sas t1                      // skip at the key's end
+    jmp se3
+    jmp se4
+se3,
+    add [lnc]
+    dac sep
+    lac i sep
+    dac sec
+    sza                         // skip for a space
+    jmp se5
+    lac kln
+    sza i                       // skip after a character
+    jmp se5
+    add [key-1]
+    dac sep
+    lac i sep
+    sza i                       // skip unless after a space
+    jmp se6
+se5,
+    lac kln
+    sas [EKYMX]                 // skip when the key is full
+    jmp se7
+    dzm kln
+    jmp qq
+se7,
+    add [key]
+    dac sep
+    lac sec
+    dac i sep
+    idx kln
+se6,
+    idx t2
+    jmp se2
+se4,
+    law key
+    dac mpa
+    lac kln
+    dac mpn
+    law 1
+    dac gcl
+    lac ptr
+    dac t1
+    lio ptr
+    jsp lad
+    dac t2
+se8,
+    idx t1
+    sub npl
+    sma                         // skip within the page
+    jmp se9
+    lac i t2
+    and [0777]
+    add [1]
+    add t2
+    dac t2
+    lac i t2
+    sza i                       // skip unless a page mark
+    jmp se8
+    lio t2
+    jsp gla
+    jsp mtc
+    sza                         // skip when found
+    jmp se8
+    lac t1
+    dac ptr
+    jmp ctp
+se9,
+    lac pg
+    sas np                      // skip on the last page
+    jmp sea
+    jmp qq
+sea,
+    lac clo
+    sad [NOCH]                  // skip when the page was changed
+    jmp seb
+    jsp wbk
+    sza                         // skip when written back
+    jmp qq
+seb,
+    jsp sdk
+    sza i                       // skip when not found
+    jmp sec1
+    lac clo
+    sad [NOCH]                  // skip when the page was written back
+    jmp qq
+    lio pg
+    jsp rps
+    jmp qq
+sec1,
+    lac pg
+    dac gfb
+    lio sdq
+    jsp gop
+    sza                         // skip when that page is in core
+    jmp cml
+    lac npf
+    add sdi
+    dac ptr
+    jmp ctp
+sep,
+    0
+sec,
+    0
+
+// C<old>C<new>C has old up to the letter's first repeat, and new up to the line's last character,
+// the letter.
+// The line is replaced by the changed one and typed.
+cch,
+    lac ptr
+    sas npl                     // skip at the page's end
+    jmp ch1
+    jmp qq
+ch1,
+    lio ptr
+    jsp lad
+    dac t2
+    lac i t2
+    sza i                       // skip unless a page mark
+    jmp qq
+    jsp fsd
+    dac chd1
+    sub cp
+    sub [1]
+    spa                         // skip when old is not empty
+    jmp qq
+    jsp lsd
+    dac chd2
+    lac lln
+    sub [1]
+    sas chd2                    // skip when the letter ends the line
+    jmp qq
+    lac chd2
+    sub chd1
+    sub [1]
+    spa                         // skip unless the first repeat is the last
+    jmp qq
+    dac chn1
+    dzm gcl
+    lio t2
+    jsp gla
+    lac cp
+    add [lnc]
+    dac mpa
+    lac chd1
+    sub cp
+    dac mpn
+    jsp mtc
+    sza                         // skip when old is in the line
+    jmp qq
+    lac tln
+    sub mpn
+    add chn1
+    dac chl
+    sub [ZTLMX+1]
+    sma                         // skip when the line is not too long
+    jmp qq
+    lac mts
+    add mpn
+    add [tch]
+    dac mvs
+    lac mts
+    add chn1
+    add [tch]
+    dac mvd
+    lac tln
+    sub mts
+    sub mpn
+    dac mvn
+    jsp mvw
+    lac chd1
+    add [lnc+1]
+    dac mvs
+    lac mts
+    add [tch]
+    dac mvd
+    lac chn1
+    dac mvn
+    jsp mvw
+    law tch
+    dac cpa
+    lac chl
+    dac cpn
+    jsp pkl
+    lio ptr
+    jsp insl
+    sza                         // skip when inserted
+    jmp cfl
+    lac ptr
+    add [1]
+    dac t1
+    law 1
+    dac dln
+    lio t1
+    jsp dell
+    jmp ctp
+chd1,
+    0
+chd2,
+    0
+chn1,
+    0
+chl,
+    0
+
+// Pages
+
+// Loads page IO into the buffer.
+// The records are read from the one with the page's start, following the forward links, through the
+// one holding the next page's start, or through the file's last.
+// The next page's record is not read when that page starts at its line 0.
+// It sets the chain, cbk and cfw, npf and npl, pg0 and npo, and notes nothing as changed.
+// A page too big for the buffer is counted but not kept, and lpn is its lines.
+// Called via jsp.
+// AC is 0 when loaded, 1 when too big, and 2 when the disk failed, or the directory or a record is
+// wrong.
+// IO is not preserved.
+    local ld1, ld2, ld3, ld4, ld5, ld7, ld8, ld9, la1, la2, la3, la4, la5, la6, la7, \
+        la8, la9, laa, lab, lb1, lb2, lb3, ld9a, ld9b, ld9c, ld9d, lpe, lr1, ll1, lr2, ll2, \
+        lrc, llj, lcp, ldw, lk, lof, lmf, lsp, ldx
+ldp,
+    dap ldx
+    dio lpg
+    lac lpg
+    sub [1]
+    sal 1s
+    add [dir+ZTDPG]
+    dac lpe
+    lac i lpe
+    dac lr1
+    idx lpe
+    lac i lpe
+    dac ll1
+    idx lpe
+    dzm lr2
+    dzm ll2
+    lac lpg
+    sub np
+    sma                         // skip when a page follows
+    jmp ld1
+    lac i lpe
+    dac lr2
+    idx lpe
+    lac i lpe
+    dac ll2
+ld1,
+    dzm bnl
+    law ebuf
+    dac bend
+    dzm nch
+    dzm lof
+    dzm lpn
+    law i 1
+    dac npf
+    dac npl
+    law NOCH
+    dac clo
+    dac cht
+    lac lr1
+    dac lrc
+
+// Takes a record, or stops before it when the next page starts at its line 0.
+ld2,
+    lac lrc
+    sas lr2                     // skip at the next page's record
+    jmp ld3
+    lac ll2
+    sza                         // skip when the next page starts at its line 0
+    jmp ld3
+    lac nch
+    sza i                       // skip when records are read already
+    jmp ld3
+    lac lrc
+    dac cfw
+    jmp ld8
+ld3,
+    lac nch
+    sas [ECHMX]                 // skip when the chain is full
+    jmp ld4
+    law 1
+    dac lof
+    jmp ld5
+ld4,
+    add [chn]
+    dac lcp
+    lac lrc
+    dac i lcp
+    lac lcp
+    add [ECHMX]
+    dac lcp
+    lac bnl
+    dac i lcp                   // its place in chs
+    idx nch
+ld5,
+    law rbf
+    dac dka
+    lio lrc
+    jsp drd
+    sza                         // skip when read
+    jmp ld9
+    lac nch
+    sas [1]                     // skip at the first record
+    jmp ld7
+    lac rbf+ZTRBK
+    dac cbk
+ld7,
+    lac [CLWS]
+    dac rcs
+    law rbf
+    dac ssp
+    dzm llj
+    dzm cpm
+
+// Takes a line, and notes the page's start and the next page's when reached.
+la1,
+    lac lrc
+    sas lr1                     // skip at the page's record
+    jmp la2
+    lac llj
+    sas ll1                     // skip at its line
+    jmp la2
+    lac bnl
+    dac npf
+la2,
+    lac lrc
+    sas lr2                     // skip at the next page's record
+    jmp la3
+    lac llj
+    sas ll2                     // skip at its line
+    jmp la3
+    lac bnl
+    dac npl
+
+// The line's first code says whether it is a line, a page mark or the record's end.
+la3,
+    lac ssp
+    dac lsp
+    lch i ssp
+    sad [CUPS]                  // skip unless a case code
+    jmp la4
+    sad [CLWS]                  // skip unless a case code
+    jmp la4
+    sad [CNOP]                  // skip unless a filler
+    jmp la3
+    sas [CESC]                  // skip for the escape
+    jmp la5
+    lch i ssp
+    sad [CEER]                  // skip unless the record's end
+    jmp lb1
+    sas [CEPG]                  // skip for a page mark
+    jmp la5
+    cla
+    jmp la6
+la4,
+    dac rcs
+    jmp la3
+la5,
+    lac lsp
+    dac ssp                     // the first code is read again
+    law 1
+la6,
+    dac lmf
+    lac lof
+    sza                         // skip while lines are kept
+    jmp la8
+    lac bend
+    sub [EBEND-ELWMX-1]
+    spa                         // skip when no line has room
+    jmp laa
+    law 1
+    dac lof
+
+// When too big, the line is passed over.
+la8,
+    lac lmf
+    sza i                       // skip unless a page mark
+    jmp la9
+la7,
+    lch i ssp
+    sas [CCR]                   // skip at the line's end
+    jmp la7
+    jmp la9
+
+// A page mark is kept, or the header and the codes.
+laa,
+    lac lmf
+    sza                         // skip for a page mark
+    jmp lab
+    dzm i bend
+    idx bend
+    jmp la9
+lab,
+    lac bend
+    add [1]
+    dac ldw
+    dac dsp
+    lac [CLWS]
+    dac rtc
+    jsp cpl
+    sza                         // skip when the line is right
+    jmp ld9
+    lio ldw
+    jsp hdr
+    sza i                       // skip unless too long
+    jmp ld9
+    dac i bend
+    jsp pad
+    dac bend
+la9,
+    idx bnl
+    idx llj
+    jmp la1
+
+// At the record's end, goes on to the next, or is done.
+lb1,
+    lac lrc
+    sas lr2                     // skip at the next page's record
+    jmp lb2
+    lac rbf+ZTRFW
+    dac cfw
+    jmp ld8
+lb2,
+    lac rbf+ZTRFW
+    dac lrc
+    sza i                       // skip unless the last record
+    jmp lb3
+    jmp ld2
+lb3,
+    dzm cfw
+
+// When done, the page's end is the buffer's if no start ended it.
+// The starts before the page's start, in order, give pg0.
+ld8,
+    lac bnl
+    dac bn0
+    lac npl
+    sma                         // skip unless set
+    jmp ld9a
+    lac bnl
+    dac npl
+ld9a,
+    lac npf
+    spa                         // skip when the page's start was reached
+    jmp ld9
+    lac lof
+    sza i                       // skip when too big
+    jmp ld9b
+    lac npl
+    sub npf
+    dac lpn
+    law 1
+    jmp ldx
+ld9b,
+    lio npf
+    jsp cst
+    dac lk
+    lac lpg
+    sas [1]                     // skip for page 1
+    jmp ld9c
+    jmp ld9d
+ld9c,
+    lac npf
+    sza                         // skip when the page starts at the buffer's line 0
+    jmp ld9d
+    lac chn
+    sas [ZTFTR]                 // skip when that is page 1's start too
+    jmp ld9d
+    law 1
+    dac lk
+ld9d,
+    lac lpg
+    sub lk
+    dac pg0
+    lio [07777]
+    jsp cst
+    dac npo
+    cla
+    jmp ldx
+ld9,
+    law 2
+ldx,
+    jmp .
+lpe,
+    0
+lr1,
+    0
+ll1,
+    0
+lr2,
+    0
+ll2,
+    0
+lrc,
+    0
+llj,
+    0
+lcp,
+    0
+ldw,
+    0
+lk,
+    0
+lof,
+    0
+lmf,                            // 0 for a page mark, 1 for a line
+    0
+lsp,                            // the place before the code read
+    0
+    endloc
+
+// Goes to page IO, at its first line.
+// When the page cannot be loaded, it types why and loads page gfb, or else page 1, or else ends the
+// editor (gnd).
+// Called via jsp.
+// AC is 0 when page IO is in core, 1 when another is.
+// IO is not preserved.
+    local gp8, gp9, gpr, gpx
+gop,
+    dap gpx
+    jsp ldp
+    sza i                       // skip unless loaded
+    jmp gp9
+    jsp ldq
+    lio gfb
+    jsp ldp
+    sza i                       // skip unless loaded
+    jmp gp8
+    lio [1]
+    jsp ldp
+    sza i                       // skip unless loaded
+    jmp gp8
+    jmp gnd
+gp8,
+    law 1
+gp9,
+    dac gpr
+    lac lpg
+    dac pg
+    lac npf
+    dac ptr
+    lac gpr
+gpx,
+    jmp .
+gpr,
+    0
+    endloc
+
+// Ends the editor when no page can be loaded.
+// The file is closed and thor given (zuend), with no message, since ldq has typed why.
+// Reached by jmp.
+gnd,
+    cla
+    cli
+    jda zuend
+
+// Types why ldp failed, ? and the page's line count when it was too big, lpn not 0, else ?.
+// Called via jsp.
+// AC and IO are not preserved.
+    local lq1, lqx
+ldq,
+    dap lqx
+    lac lpn
+    sza i                       // skip when too big
+    jmp lq1
+    law 1
+    dac tdq
+    lio lpn
+    jsp tdec
+    jmp lqx
+lq1,
+    lio [mq]
+    jsp tym
+lqx,
+    jmp .
+    endloc
+
+// Loads page IO after a write-back, with the pointer as many lines above the page's end as before.
+// Called via jsp.
+// AC and IO are not preserved.
+    local rpt, rpx
+rps,
+    dap rpx
+    lac npl
+    sub ptr
+    dac rpt
+    law 1
+    dac gfb
+    jsp gop
+    sza                         // skip when that page is in core
+    jmp rpx
+    lac npl
+    sub rpt
+    dac ptr
+rpx,
+    jmp .
+rpt,
+    0
+    endloc
+
+// Counts the page starts among the buffer's lines below line IO.
+// They are the page marks, and page 1's start at line 0 when the buffer starts at record ZTFTR.
+// Called via jsp.
+// AC is the count, IO is preserved.
+    local cs1, cs2, cs5, csq, csk, csa, csi, csx
+cst,
+    dap csx
+    dio csq
+    dzm csk
+    dzm csi
+    law ebuf
+    dac csa
+    lac csq
+    sza i                       // skip unless line 0
+    jmp cs5
+    lac chn
+    sad [ZTFTR]                 // skip unless page 1's start is here
+    idx csk
+cs1,
+    lac csi
+    sad bnl                     // skip until the last line is passed
+    jmp cs5
+    sad csq                     // skip until line IO
+    jmp cs5
+    lac i csa
+    sza i                       // skip unless a page mark
+    idx csk
+    lac i csa
+    and [0777]
+    add [1]
+    add csa
+    dac csa
+    idx csi
+    jmp cs1
+cs5,
+    lac csk
+csx,
+    jmp .
+csq,
+    0
+csk,
+    0
+csa,
+    0
+csi,
+    0
+    endloc
+
+// Writes what changed back.
+// The records packed again are the chain's from wk, the last that starts below the first line
+// changed, up to but not including wm, the first after it that starts at a line past the changes.
+// Their lines, from wfl up to wel, are what they held with the changes in.
+// When there are no such lines, wm's record is also taken in, so no record is left empty.
+// The next record's backward link is set when the last changed.
+// In the directory the starts of those lines' pages are replaced and the later ones moved.
+// The page must be loaded again afterwards.
+// On a failure the directory is read again, so that nothing in it is kept.
+// Called via jsp.
+// AC is 0 when written, else 1.
+// IO is not preserved.
+    local wb1, wb2, wb3, wb4, wb5, wb6, wb7, wb8, wb9, wba, wbb1, wbc, wbd, wbe, wbf, wbg, wbh, \
+        wcf, wc1, wsd, wsr, wol, wx, wtp, wt, wbx
+wbk,
+    dap wbx
+    dzm wk
+wb1,
+    lac wk
+    add [1]
+    sad nch                     // skip while records are left
+    jmp wb2
+    add [chs]
+    dac wtp
+    lac i wtp
+    sub clo
+    sma                         // skip when it starts below the first line changed
+    jmp wb2
+    idx wk
+    jmp wb1
+wb2,
+    lac wk
+    dac wm
+    add [chs]
+    dac wtp
+    lac i wtp
+    dac wfl
+
+// A later record's start is counted now, bnl less bn0 lines on.
+wb3,
+    idx wm
+    sad nch                     // skip while records are left
+    jmp wb4
+    add [chs]
+    dac wtp
+    lac i wtp
+    add bnl
+    sub bn0
+    dac wel
+    sub wfl
+    sza i                       // skip unless no line is left before it
+    jmp wb3
+    spa                         // skip when lines are
+    jmp wb3
+    lac wel
+    sub bnl
+    add cht
+    spa                         // skip when the lines from it on are unchanged
+    jmp wb3
+    lac wm
+    add [chn]
+    dac wtp
+    lac i wtp
+    jmp wb5
+wb4,
+    lac bnl
+    dac wel
+    lac cfw
+wb5,
+    dac wcf
+
+// In the directory, the starts after these lines' are moved when their number changed.
+    lio [07777]
+    jsp cst
+    dac npn
+    lac np
+    add npn
+    sub npo
+    dac wt
+    sub [ZTDMXP+1]
+    sma                         // skip when the directory has room
+    jmp wbf
+    lio wel
+    jsp cst
+    add pg0
+    sub [1]
+    dac wc1
+    lac npn
+    sad npo                     // skip when their number changed
+    jmp wb6
+    law 1
+    dac dcg
+    lac wc1
+    sal 1s
+    add [dir+ZTDPG]
+    dac mvd
+    lac wc1
+    add npo
+    sub npn
+    dac wc1
+    sal 1s
+    add [dir+ZTDPG]
+    dac mvs
+    lac np
+    sub wc1
+    sal 1s
+    dac mvn
+    jsp mvw
+    lac wt
+    dac np
+    dac dir+ZTDNP
+wb6,
+    lio wfl
+    jsp cst
+    add pg0
+    sub [1]
+    sal 1s
+    add [dir+ZTDPG]
+    dac wsp
+
+// The first record, with wrc its number and wbb the one before it.
+    lac wm
+    add [chn-1]
+    dac wtp
+    lac i wtp
+    dac wol
+    lac wk
+    add [chn]
+    dac wtp
+    lac i wtp
+    dac wrc
+    lac wk
+    add [chn-1]                 // cbk for the chain's first
+    dac wtp
+    lac i wtp
+    dac wbb
+    lio wfl
+    jsp lad
+    dac wa
+    jsp wst
+    lac wfl
+    sza                         // skip at the buffer's line 0
+    jmp wb7
+    lac chn
+    sad [ZTFTR]                 // skip unless page 1 starts here
+    jsp wss
+
+// Each line is put in whole.
+// When a line does not fit, the record is ended and the line goes in the next.
+// Such a line runs on over the record's tail and lnc, neither in use.
+wb7,
+    lac wfl
+    sad wel                     // skip while lines are left
+    jmp wbc
+wb8,
+    lac dsp
+    dac wsd
+    lac rtc
+    dac wsr
+    lac i wa
+    sza i                       // skip unless a page mark
+    jmp wba
+    lac wa
+    add [1]
+    dac ssp
+    lac [CLWS]
+    dac rcs
+    law 1
+    dac cpm
+    jsp cpl
+    jmp wbb1
+wba,
+    lac [CESC]
+    dch i dsp
+    lac [CEPG]
+    dch i dsp
+wbb1,
+    lac dsp
+    and [07777]
+    sub wlm
+    spa                         // skip when it did not fit
+    jmp wbe
+    lac wsd
+    dac dsp
+    lac wsr
+    dac rtc
+    jsp wnx
+    sza                         // skip when the next record is begun
+    jmp wb9
+    jmp wb8
+wbe,
+    lac i wa
+    sza i                       // skip unless a page mark, a start
+    jsp wss
+    idx wln
+    idx wfl
+    lac i wa
+    and [0777]
+    add [1]
+    add wa
+    dac wa
+    jmp wb7
+
+// The last record is linked to what followed, and the records left over are freed.
+wbc,
+    lac wcf
+    dac wfw
+    jsp wfn
+    sza                         // skip when written
+    jmp wb9
+wbd,
+    idx wk
+    sub wm
+    sma                         // skip for a record left over
+    jmp wbg
+    lac wk
+    add [chn]
+    dac wtp
+    lac i wtp
+    dac wx
+    lac dir+ZTDFR
+    dac rbf+ZTRFW
+    law rbf
+    dac dka
+    lio wx
+    jsp dwr
+    sza                         // skip when written
+    jmp wb9
+    lac wx
+    dac dir+ZTDFR
+    dac dcg
+    jmp wbd
+wbg,
+    lac wrc
+    sad wol                     // skip when the last record changed
+    jmp wbh
+    lac wcf
+    sza i                       // skip when a record follows
+    jmp wbh
+    law rbf
+    dac dka
+    lio wcf
+    jsp drd
+    sza                         // skip when read
+    jmp wb9
+    lac wrc
+    dac rbf+ZTRBK
+    lio wcf
+    jsp dwr
+    sza                         // skip when written
+    jmp wb9
+wbh,
+    lac dcg
+    sza i                       // skip when the directory changed
+    jmp wbx
+    law dir
+    dac dka
+    lio [1]
+    jsp wrr
+    sza                         // skip when written
+    jmp wb9
+    dzm dcg
+    jmp wbx
+wb9,
+    law dir
+    dac dka
+    lio [1]
+    jsp drd
+    lac dir+ZTDNP
+    dac np
+    dzm dcg
+wbf,
+    law 1
+wbx,
+    jmp .
+wcf,                            // the record after wm's before, 0 for none
+    0
+wc1,                            // a place among the directory's starts
+    0
+wsd,                            // dsp and rtc before a line
+    0
+wsr,
+    0
+wol,                            // the last of the records, as it was
+    0
+wx,
+    0
+wtp,
+    0
+wt,
+    0
+    endloc
+
+// Begins record wrc in rbf, with an empty stream and no lines.
+// wlm is the word the record may not reach.
+// It is the last of the record's room when the lines left, from wa and line wfl up to the count wel,
+// all go in, else ZTRPF's last.
+// A line is taken as its codes and one case code more.
+// Called via jsp.
+// AC and IO are not preserved.
+    local ws1, ws2, wsn, wsa, wsc, wsx
+wst,
+    dap wsx
+    law rbf
+    dac dsp
+    lac [CLWS]
+    dac rtc
+    dzm wln
+    lac wel
+    sub wfl
+    dac wsn
+    dac wsc
+    lac wa
+    dac wsa
+ws1,
+    lac wsn
+    sza i                       // skip while lines are left
+    jmp ws2
+    sub [1]
+    dac wsn
+    lac i wsa
+    rar 9s
+    and [0777]
+    add wsc
+    dac wsc
+    lac i wsa
+    and [0777]
+    add [1]
+    add wsa
+    dac wsa
+    jmp ws1
+ws2,
+    law rbf+ZTRSW-1
+    dac wlm
+    lac wsc
+    sub [(3*ZTRSW)-3]
+    spa                         // skip when they do not all go in
+    jmp wsx
+    law rbf+ZTRPF-1
+    dac wlm
+wsx,
+    jmp .
+wsn,
+    0
+wsa,
+    0
+wsc,
+    0
+    endloc
+
+// Notes a page start at record wrc's line wln in the directory, at wsp.
+// dcg is set when it is not what was there.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local wzt, wzx
+wss,
+    dap wzx
+    lac i wsp
+    xor wrc
+    ior dcg
+    dac dcg
+    lac wrc
+    dac i wsp
+    idx wsp
+    lac i wsp
+    xor wln
+    ior dcg
+    dac dcg
+    lac wln
+    dac i wsp
+    idx wsp
+wzx,
+    jmp .
+    endloc
+
+// Goes to the next record when record wrc is full.
+// The next is the next of those packed again, or a free one, or the first never used.
+// Record wrc is ended, linked to the next and written, and the next is begun.
+// A free one is read into lnc and lsc.
+// Called via jsp.
+// AC is 0 when begun, else 1.
+// IO is not preserved.
+    local wn1, wn2, wn4, wn9, wy, wyp, wnx9
+wnx,
+    dap wnx9
+    idx wk
+    sub wm
+    sma                         // skip for one of those
+    jmp wn1
+    lac wk
+    add [chn]
+    dac wyp
+    lac i wyp
+    dac wy
+    jmp wn4
+wn1,
+    law 1
+    dac dcg
+    lac dir+ZTDFR
+    sza i                       // skip when a record is free
+    jmp wn2
+    dac wy
+    law lnc
+    dac dka
+    lio wy
+    jsp drd
+    sza                         // skip when read
+    jmp wn9
+    lac lnc+ZTRFW
+    dac dir+ZTDFR
+    jmp wn4
+wn2,
+    lac dir+ZTDNX
+    dac wy
+    idx dir+ZTDNX
+wn4,
+    lac wy
+    dac wfw
+    jsp wfn
+    sza                         // skip when written
+    jmp wn9
+    lac wrc
+    dac wbb
+    lac wy
+    dac wrc
+    jsp wst
+    cla
+    jmp wnx9
+wn9,
+    law 1
+wnx9,
+    jmp .
+wy,
+    0
+wyp,
+    0
+    endloc
+
+// Ends record wrc's stream with the escape and ZTEER, clears the room after it, sets its tail,
+// the forward link wfw and the backward wbb, and writes it.
+// Called via jsp.
+// AC is 0 when written, else not 0.
+// IO is not preserved.
+    local wf1, wf3, wz, wfx
+wfn,
+    dap wfx
+    lac [CESC]
+    dch i dsp
+    lac [CEER]
+    dch i dsp
+    jsp pad
+    dac wz
+    sub [rbf]
+    dac rbf+ZTRUS
+wf1,
+    lac wz
+    sub [rbf+ZTRSW]
+    sma                         // skip within the stream's room
+    jmp wf3
+    dzm i wz
+    idx wz
+    jmp wf1
+wf3,
+    lac wln
+    dac rbf+ZTRLN
+    lac wbb
+    dac rbf+ZTRBK
+    lac wfw
+    dac rbf+ZTRFW
+    law rbf
+    dac dka
+    lio wrc
+    jsp wrr
+wfx,
+    jmp .
+wz,
+    0
+    endloc
+
+// Searches the pages after the pointer's on the disk for the key, from the next page's start
+// along the forward links.
+// sdq is the page found, and sdi is the line's place in it, where the page's mark is line 0.
+// Called via jsp.
+// AC is 0 when found, else 1.
+// IO is not preserved.
+    local sd1, sd2, sd3, sd4, sd6, sd9, sde, sdr, sdl, sdc, sdx
+sdk,
+    dap sdx
+    law key
+    dac mpa
+    lac kln
+    dac mpn
+    law 1
+    dac gcl
+    law lnc
+    dac tcp                     // the record is where a line's characters go else
+    lac pg
+    dac sdq
+    sal 1s
+    add [dir+ZTDPG]
+    dac sde
+    lac i sde
+    dac sdr
+    idx sde
+    lac i sde
+    dac sdl
+sd1,
+    law rbf
+    dac dka
+    lio sdr
+    jsp drd
+    sza                         // skip when read
+    jmp sd9
+    lio [rbf]
+    jsp sbeg
+    law 1
+    dac ssm
+sd2,
+    jsp gln
+    sad [EEND]                  // skip unless the record's end
+    jmp sd6
+    dac sdc
+    lac sdl
+    sza i                       // skip for a line before the page's start
+    jmp sd3
+    sub [1]
+    dac sdl
+    jmp sd2
+sd3,
+    lac sdc
+    sas [EMRK]                  // skip for a page mark
+    jmp sd4
+    idx sdq
+    dzm sdi
+    jmp sd2
+sd4,
+    idx sdi
+    jsp mtc
+    sza                         // skip when found
+    jmp sd2
+    cla
+    jmp sdx
+sd6,
+    lac rbf+ZTRFW
+    sza i                       // skip unless the last record
+    jmp sd9
+    dac sdr
+    jmp sd1
+sd9,
+    law 1
+sdx,
+    jmp .
+sde,
+    0
+sdr,
+    0
+sdl,
+    0
+sdc,
+    0
+    endloc
+
+// The buffer
+
+// Finds the address of buffer line IO.
+// Called via jsp.
+// AC is the address, IO is preserved.
+    local la1, la2, lan, lap1, lax
+lad,
+    dap lax
+    dio lan
+    law ebuf
+    dac lap1
+la1,
+    lac lan
+    sza i                       // skip while lines remain to pass
+    jmp la2
+    sub [1]
+    dac lan
+    lac i lap1
+    and [0777]
+    add [1]
+    add lap1
+    dac lap1
+    jmp la1
+la2,
+    lac lap1
+lax,
+    jmp .
+lan,
+    0
+lap1,
+    0
+    endloc
+
+// Inserts the line at lsc as buffer line IO, and moves the lines from there up.
+// Called via jsp.
+// AC is 0 when inserted, 1 when the buffer has no room.
+// IO is not preserved.
+    local in1, ini, ina, ins, inx
+insl,
+    dap inx
+    dio ini
+    lac lsc
+    and [0777]
+    add [1]
+    dac ins
+    add bend
+    sub [EBEND+1]
+    sma                         // skip when it has room
+    jmp in1
+    lio ini
+    jsp lad
+    dac ina
+    dac mvs
+    dzm mkn
+    jsp mrk
+    lac mvs
+    add ins
+    dac mvd
+    lac bend
+    sub ina
+    dac mvn
+    jsp mvw
+    law lsc
+    dac mvs
+    lac ina
+    dac mvd
+    lac ins
+    dac mvn
+    jsp mvw
+    lac bend
+    add ins
+    dac bend
+    idx bnl
+    cla
+    jmp inx
+in1,
+    law 1
+inx,
+    jmp .
+ini,
+    0
+ina,
+    0
+ins,
+    0
+    endloc
+
+// Deletes dln buffer lines from line IO, and moves the lines after down.
+// Called via jsp.
+// AC and IO are not preserved.
+    local dl1, dl2, dla, dlb, dlk, dlx
+dell,
+    dap dlx
+    lac dln
+    dac mkn
+    jsp mrk
+    jsp lad
+    dac dla
+    dac dlb
+    lac dln
+    dac dlk
+dl1,
+    lac dlk
+    sza i                       // skip while lines remain
+    jmp dl2
+    sub [1]
+    dac dlk
+    lac i dlb
+    and [0777]
+    add [1]
+    add dlb
+    dac dlb
+    jmp dl1
+dl2,
+    lac dlb
+    dac mvs
+    lac dla
+    dac mvd
+    lac bend
+    sub dlb
+    dac mvn
+    jsp mvw
+    lac bend
+    sub dlb
+    add dla
+    dac bend
+    lac bnl
+    sub dln
+    dac bnl
+dlx,
+    jmp .
+dla,
+    0
+dlb,
+    0
+dlk,
+    0
+    endloc
+
+// Notes a change at buffer line IO, with mkn lines there about to go.
+// clo is the first line changed, and cht is the lines after the last that are as they were loaded.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local mk1, mka, mkx
+mrk,
+    dap mkx
+    dio mka
+    lac clo
+    sub mka
+    spa                         // skip when it is before clo or at it
+    jmp mk1
+    lac mka
+    dac clo
+mk1,
+    lac bnl
+    sub mka
+    sub mkn
+    dac mka
+    sub cht
+    sma                         // skip when fewer than cht
+    jmp mkx
+    lac mka
+    dac cht
+mkx,
+    jmp .
+mka,
+    0
+    endloc
+
+// Moves mvn words from mvs to mvd, the areas overlapping or not.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+// mvs, mvd and mvn are used up.
+    local mv1, mv3, mv4, mvx
+mvw,
+    dap mvx
+    lac mvn
+    sza i                       // skip when there are words
+    jmp mvx
+    lac mvd
+    sub mvs
+    sma                         // skip when moving down
+    jmp mv3
+mv1,
+    lac i mvs
+    dac i mvd
+    idx mvs
+    idx mvd
+    lac mvn
+    sub [1]
+    dac mvn
+    sza                         // skip after the last
+    jmp mv1
+    jmp mvx
+mv3,
+    lac mvs
+    add mvn
+    dac mvs
+    lac mvd
+    add mvn
+    dac mvd
+mv4,
+    lac mvs
+    sub [1]
+    dac mvs
+    lac mvd
+    sub [1]
+    dac mvd
+    lac i mvs
+    dac i mvd
+    lac mvn
+    sub [1]
+    dac mvn
+    sza                         // skip after the last
+    jmp mv4
+mvx,
+    jmp .
+    endloc
+
+// Streams
+
+// Begins reading a stream at IO, in the lower case, not a record, with no count to stop at.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local sbx
+sbeg,
+    dap sbx
+    dio ssp
+    dzm scs
+    dzm ssm
+    law EBIG
+    dac ssn
+sbx,
+    jmp .
+    endloc
+
+// Takes the source's next code, or EEND when its count is used up.
+// Called via jsp.
+// AC is the code, IO is preserved.
+    local gc2, gcx
+gcd,
+    dap gcx
+    lac ssn
+    sza i                       // skip while codes remain
+    jmp gc2
+    sub [1]
+    dac ssn
+    lch i ssp
+    ral 6s
+    jmp gcx
+gc2,
+    law EEND
+gcx,
+    jmp .
+    endloc
+
+// Takes the source's next character, following case codes and passing over fillers.
+// In a record (ssm) the escape's next code says whether it is a call, a page mark or the end.
+// After the end every call gives EEND.
+// Called via jsp.
+// AC is the character, IO is preserved.
+    local gh1, gh2, gh3, gh4, gh5, gh6, gh7, ghc, ghx
+gch,
+    dap ghx
+gh1,
+    jsp gcd
+    sad [EEND]                  // skip unless the end
+    jmp ghx
+    sad [ZPNOP]                 // skip unless a filler
+    jmp gh1
+    sad [ZPUPS]                 // skip unless the upper case
+    jmp gh2
+    sad [ZPLWS]                 // skip unless the lower case
+    jmp gh3
+    sad [ZTESC]                 // skip unless the escape
+    jmp gh5
+    dac ghc
+    sza i                       // skip unless a space
+    jmp gh4
+    sad [ZPTAB]                 // skip unless a tab
+    jmp gh4
+    sad [ZPCR]                  // skip unless a return
+    jmp gh4
+    ior scs
+    jmp ghx
+gh4,
+    lac ghc
+    jmp ghx
+gh2,
+    law ZCUPR
+    dac scs
+    jmp gh1
+gh3,
+    dzm scs
+    jmp gh1
+gh5,
+    lac ssm
+    sza i                       // skip in a record
+    jmp gh6
+    jsp gcd
+    sad [ZTESC]                 // skip unless a call
+    jmp gh6
+    sad [ZTEPG]                 // skip unless a page mark
+    jmp gh7
+    dzm ssn
+    law EEND
+    jmp ghx
+gh6,
+    law ZTESC
+    jmp ghx
+gh7,
+    law EMRK
+ghx,
+    jmp .
+ghc,
+    0
+    endloc
+
+// Packs cpn characters at cpa and a return as a line at lsc, its header first.
+// Called via jsp.
+// AC and IO are not preserved.
+// cpa and cpn are used up.
+    local pk1, pk2, pk3, pk4, pk5, pkc, pkx
+pkl,
+    dap pkx
+    law lsc+1
+    dac dsp
+    lac [CLWS]
+    dac rtc
+pk1,
+    lac cpn
+    sza i                       // skip while characters remain
+    jmp pk2
+    sub [1]
+    dac cpn
+    lac i cpa
+    dac pkc
+    idx cpa
+    lac pkc
+    and [077]
+    sza i                       // skip unless a space
+    jmp pk4
+    sad [ZPTAB]                 // skip unless a tab
+    jmp pk4
+    sad [ZTESC]                 // skip unless the call
+    jmp pk4
+    lac pkc
+    and [ZCUPR]
+    sza i                       // skip for the upper case
+    jmp pk3
+    lac [CUPS]
+    jmp pk5
+pk3,
+    lac [CLWS]
+pk5,
+    sad rtc                     // skip when the case changes
+    jmp pk4
+    dac rtc
+    dch i dsp
+pk4,
+    lac pkc
+    rar 6s
+    dch i dsp
+    jmp pk1
+pk2,
+    lac [CCR]
+    dch i dsp
+    lio [lsc+1]
+    jsp hdr
+    dac lsc
+    jsp pad
+pkx,
+    jmp .
+pkc,
+    0
+    endloc
+
+// Reads buffer line IO, not a page mark, into tch as characters (gln).
+// Called via jsp.
+// AC and IO are not preserved.
+    local gaa, gab, gax
+gla,
+    dap gax
+    dio gaa
+    lac gaa
+    add [1]
+    dac gab
+    lio gab
+    jsp sbeg
+    lac i gaa
+    rar 9s
+    and [0777]
+    dac ssn
+    law rbf
+    dac tcp
+    jsp gln
+gax,
+    jmp .
+gaa,
+    0
+gab,
+    0
+    endloc
+
+// Reads the source's next line to tcp as characters, tln of them, its return left off.
+// At most ZTLMX are kept.
+// With gcl set, spaces after a space are dropped.
+// Called via jsp.
+// AC is 0 for a line, EMRK for a page mark, EEND at the end.
+// IO is not preserved.
+    local gl1, gl2, gl3, gl5, glc, glp, glx
+gln,
+    dap glx
+    dzm tln
+gl1,
+    jsp gch
+    sad [EEND]                  // skip unless the end
+    jmp glx
+    sad [EMRK]                  // skip unless a page mark
+    jmp glx
+    sad [ZPCR]                  // skip unless the line's end
+    jmp gl5
+    dac glc
+    sza                         // skip for a space
+    jmp gl2
+    lac gcl
+    sza i                       // skip when spaces are joined
+    jmp gl2
+    lac tln
+    sza i                       // skip after a character
+    jmp gl2
+    add tcp
+    sub [1]
+    dac glp
+    lac i glp
+    sza i                       // skip unless after a space
+    jmp gl1
+gl2,
+    lac tln
+    sas [ZTLMX]                 // skip when full
+    jmp gl3
+    jmp gl1
+gl3,
+    add tcp
+    dac glp
+    lac glc
+    dac i glp
+    idx tln
+    jmp gl1
+gl5,
+    cla
+glx,
+    jmp .
+glc,
+    0
+glp,
+    0
+    endloc
+
+// Looks for the mpn characters at mpa in the line at tcp.
+// mts is where they start.
+// Called via jsp.
+// AC is 0 when found, else 1.
+// IO is not preserved.
+    local mt1, mt2, mt3, mt4, mt8, mtj, mtp, mtq, mtx
+mtc,
+    dap mtx
+    dzm mts
+mt1,
+    lac tln
+    sub mts
+    sub mpn
+    spa                         // skip when it could fit from here
+    jmp mt8
+    dzm mtj
+mt2,
+    lac mtj
+    sas mpn                     // skip when every one matched
+    jmp mt3
+    cla
+    jmp mtx
+mt3,
+    add mts
+    add tcp
+    dac mtp
+    lac mtj
+    add mpa
+    dac mtq
+    lac i mtp
+    sas i mtq                   // skip when the same
+    jmp mt4
+    idx mtj
+    jmp mt2
+mt4,
+    idx mts
+    jmp mt1
+mt8,
+    law 1
+mtx,
+    jmp .
+mtj,
+    0
+mtp,
+    0
+mtq,
+    0
+    endloc
+
+// Copies a line, through its return, from the byte pointer ssp to the byte pointer dsp, both
+// left at the last code moved.
+// rcs and rtc are the case codes in force in the two.
+// A case code is put before the first character that needs it.
+// A case code that no character needs is dropped, as are fillers.
+// With cpm 0 the source is a record, in which a call is two escapes and is put as one.
+// With cpm 1 the destination is a record, and a call is put as two.
+// Called via jsp.
+// AC is 0 when copied, 1 when an escape in the record is not a call.
+// IO is preserved.
+    local cp1a, cp2a, cp3a, cp4a, cp5a, cp6a, cp7a, cp8a, cpe, cpc, cpx
+cpl,
+    dap cpx
+// While the cases agree, only a code from 70 up needs a look.
+cp1a,
+    lac rcs
+    sas rtc                     // skip when the cases agree
+    jmp cp3a
+cp2a,
+    lch i ssp
+    dac cpc
+    and [0700000]
+    sad [0700000]               // skip below 70
+    jmp cp4a
+    lac cpc
+    dch i dsp
+    jmp cp2a
+// While the cases differ, the next character with a case is given its code first.
+cp3a,
+    lch i ssp
+    dac cpc
+    sza i                       // skip unless a space
+    jmp cp7a
+    and [0700000]
+    sas [0700000]               // skip from 70
+    jmp cp6a
+cp4a,
+    lac cpc
+    sad [CUPS]                  // skip unless the upper case
+    jmp cp5a
+    sad [CLWS]                  // skip unless the lower case
+    jmp cp5a
+    sad [CNOP]                  // skip unless a filler
+    jmp cp1a
+    sad [CTAB]                  // skip unless a tab
+    jmp cp7a
+    sad [CCR]                   // skip unless the return
+    jmp cp8a
+    sas [CESC]                  // skip for the escape
+    jmp cp6a
+    lac cpm
+    sza i                       // skip when the destination is the record
+    jmp cpe
+    lac cpc
+    dch i dsp
+    jmp cp7a
+cpe,
+    lch i ssp
+    sad [CESC]                  // skip unless a call
+    jmp cp7a
+    law 1
+    jmp cpx
+cp5a,
+    dac rcs
+    jmp cp1a
+cp6a,
+    lac rcs
+    sad rtc                     // skip when the case changes
+    jmp cp7a
+    dac rtc
+    dch i dsp
+cp7a,
+    lac cpc
+    dch i dsp
+    jmp cp1a
+cp8a,
+    dch i dsp
+    cla
+cpx,
+    jmp .
+cpc,
+    0
+    endloc
+
+// Makes the header of the line whose codes run from the address in IO to dsp, the word there not yet
+// filled out.
+// Called via jsp.
+// AC is the header, 0 when the line has more codes than a line may.
+// IO is preserved.
+    local hdf, hdw, hdc, hdx
+hdr,
+    dap hdx
+    dio hdf
+    lac dsp
+    ral 2s
+    and [3]
+    dac hdc
+    lac dsp
+    and [07777]
+    sub hdf
+    dac hdw
+    add hdw
+    add hdw
+    add hdc
+    dac hdc                     // three codes for each word before dsp's, and those in it
+    sub [ELCMX+1]
+    spa                         // skip when too many
+    jmp .+3
+    cla
+    jmp hdx
+    lac hdc
+    ral 9s
+    ior hdw
+    add [1]
+hdx,
+    jmp .
+hdf,
+    0
+hdw,
+    0
+hdc,
+    0
+    endloc
+
+// Fills the word dsp is at with fillers.
+// Called via jsp.
+// AC is the next word's address, IO is preserved.
+    local pd1, pd2, pdx
+pad,
+    dap pdx
+pd1,
+    lac dsp
+    and [0600000]
+    sad [0600000]               // skip until the word's third code
+    jmp pd2
+    lac [CNOP]
+    dch i dsp
+    jmp pd1
+pd2,
+    lac dsp
+    and [07777]
+    add [1]
+pdx,
+    jmp .
+    endloc
+
+// The console
+
+// Reads a line typed into lnc, lln characters, its return left off.
+// Past ZTLMX the rest is dropped and ltl set.
+// zurdb, with the return as its delimiter table, gives a line or what the input buffer holds.
+// Called via jsp.
+// AC and IO are not preserved.
+    local rd1, rd2, rd3, rdn, rdc, rdp, rdx
+rdl,
+    dap rdx
+    dzm lln
+    dzm ltl
+rd1,
+    law lsc
+    lio [ELIN]
+    jda zurdb
+    dio rdn
+    lio [lsc]
+    jsp sbeg
+    lac rdn
+    dac ssn
+rd2,
+    jsp gch
+    sad [EEND]                  // skip unless what was read is used up
+    jmp rd1
+    sad [ZPCR]                  // skip unless the line's end
+    jmp rdx
+    dac rdc
+    lac lln
+    sas [ZTLMX]                 // skip when full
+    jmp rd3
+    law 1
+    dac ltl
+    jmp rd2
+rd3,
+    add [lnc]
+    dac rdp
+    lac rdc
+    dac i rdp
+    idx lln
+    jmp rd2
+rdx,
+    jmp .
+rdn,
+    0
+rdc,
+    0
+rdp,
+    0
+    endloc
+
+// Types tyn buffer lines from line IO, a page mark as <PAGE>.
+// Called via jsp.
+// AC and IO are not preserved.
+// tyn is used up.
+    local ty1, ty2, ty3, tya, tyc, tyx
+tyr,
+    dap tyx
+    jsp lad
+    dac tya
+ty1,
+    lac tyn
+    sza i                       // skip while lines remain
+    jmp tyx
+    lac i tya
+    sza i                       // skip unless a page mark
+    jmp ty2
+    rar 9s
+    and [0777]
+    dac tyc
+    lac tya
+    add [1]
+    lio tyc
+    jda zutyb
+    jmp ty3
+ty2,
+    lio [mpag]
+    jsp tym
+ty3,
+    lac i tya
+    and [0777]
+    add [1]
+    add tya
+    dac tya
+    lac tyn
+    sub [1]
+    dac tyn
+    jmp ty1
+tyx,
+    jmp .
+tya,
+    0
+tyc,
+    0
+    endloc
+
+// Types the message at IO, a header and a stream as a buffer line.
+// Called via jsp.
+// AC and IO are not preserved.
+    local tma, tmn, tmx
+tym,
+    dap tmx
+    dio tma
+    lac i tma
+    rar 9s
+    and [0777]
+    dac tmn
+    lac tma
+    add [1]
+    lio tmn
+    jda zutyb
+tmx,
+    jmp .
+tma,
+    0
+tmn,
+    0
+    endloc
+
+// Types IO in decimal and a return, after ? and a space when tdq is set.
+// Called via jsp.
+// AC and IO are not preserved.
+    local td1, td2, td3, td4, td5, td6, tdg, tgx, tdv, tdn, tdz, tdd, tdt, tdw, tdp, tdx
+tdec,
+    dap tdx
+    dio tdv
+    dzm tdn
+    dzm tdz
+    lac tdq
+    sza i                       // skip after ?
+    jmp td1
+    law 0167
+    dac dgc
+    dzm dgc+1
+    law 2
+    dac tdn
+td1,
+    law tdp
+    dac tdt
+td2,
+    lac i tdt
+    sza i                       // skip while powers remain
+    jmp td5
+    dzm tdd
+td3,
+    lac tdv
+    sub i tdt
+    spa                         // skip while the power goes in
+    jmp td4
+    dac tdv
+    idx tdd
+    jmp td3
+td4,
+    lac tdd
+    ior tdz
+    sza i                       // skip unless a leading zero
+    jmp td6
+    law 1
+    dac tdz
+    jsp tdg
+td6,
+    idx tdt
+    jmp td2
+td5,
+    lac tdv
+    dac tdd
+    jsp tdg
+    law dgc
+    dac cpa
+    lac tdn
+    dac cpn
+    jsp pkl
+    lio [lsc]
+    jsp tym
+tdx,
+    jmp .
+
+// Puts digit tdd next in dgc.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+tdg,
+    dap tgx
+    lac tdn
+    add [dgc]
+    dac tdw
+    lac tdd
+    add [010]
+    dac i tdw
+    idx tdn
+tgx,
+    jmp .
+tdv,
+    0
+tdn,
+    0
+tdz,
+    0
+tdd,
+    0
+tdt,
+    0
+tdw,
+    0
+tdp,
+    0d10000
+    0d1000
+    0d100
+    0d10
+    0
+    endloc
+
+// Calls
+
+// Reads record IO of internal file 1 into dka, a record's words (zudrd).
+// Called via jsp.
+// AC is 0 when read, else ZDEREC past the file's end.
+// IO is not preserved.
+    local drx
+drd,
+    dap drx
+    lac dka
+    jda zudrd
+drx,
+    jmp .
+    endloc
+
+// Writes record IO of internal file 1 from dka, a record's words (zudwr).
+// Called via jsp.
+// AC is 0 when written, else ZDEREC past the file's end or ZDEPRO when it may not be written.
+// IO is not preserved.
+    local dwx
+dwr,
+    dap dwx
+    lac dka
+    jda zudwr
+dwx,
+    jmp .
+    endloc
+
+// Writes record IO of internal file 1 from dka, extending the file by a segment (zuext) when
+// the record is past its end.
+// Called via jsp.
+// AC is 0 when written, else not 0.
+// IO is not preserved.
+    local wr1, wr9, wrn, wrt, wrx
+wrr,
+    dap wrx
+    dio wrn
+    law i 3
+    dac wrt
+wr1,
+    lio wrn
+    jsp dwr
+    sza i                       // skip unless written
+    jmp wrx
+    sas [ZDEREC]                // skip when past the file's end
+    jmp wr9
+    jsp zuext
+    sza                         // skip when extended
+    jmp wr9
+    isp wrt
+    jmp wr1
+wr9,
+    law 1
+wrx,
+    jmp .
+wrn,
+    0
+wrt,
+    0
+    endloc
+
+// Line parsing
+
+// Gives the command line's character at cp, or EEND past the line's end.
+// Called via jsp.
+// AC is the character, IO is preserved.
+    local gt1, gtp, gtx
+gtc,
+    dap gtx
+    lac cp
+    sub lln
+    sma                         // skip within the line
+    jmp gt1
+    lac cp
+    add [lnc]
+    dac gtp
+    lac i gtp
+    jmp gtx
+gt1,
+    law EEND
+gtx,
+    jmp .
+gtp,
+    0
+    endloc
+
+// Passes the spaces at cp.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local sp1, spx
+sps,
+    dap spx
+sp1,
+    jsp gtc
+    sza                         // skip for a space
+    jmp spx
+    idx cp
+    jmp sp1
+spx,
+    jmp .
+    endloc
+
+// Reads a decimal count at cp, at most four digits.
+// nmv is its value, and ndg the number of its digits.
+// Called via jsp.
+// AC and IO are not preserved.
+    local nm1, nmd, nmx
+num,
+    dap nmx
+    dzm nmv
+    dzm ndg
+nm1,
+    lac ndg
+    sad [4]                     // skip unless four already
+    jmp nmx
+    jsp gtc
+    sub [010]
+    spa                         // skip from 0
+    jmp nmx
+    dac nmd
+    sub [012]
+    sma                         // skip to 9
+    jmp nmx
+    lac nmv
+    sal 2s
+    add nmv
+    sal 1s
+    add nmd
+    dac nmv
+    idx ndg
+    idx cp
+    jmp nm1
+nmx,
+    jmp .
+nmd,
+    0
+    endloc
+
+// Finds the last place of the letter clc in the line typed.
+// Called via jsp.
+// AC is the place, -1 when none.
+// IO is not preserved.
+    local ls1, ls8, lsi, lsp, lsx
+lsd,
+    dap lsx
+    lac lln
+    dac lsi
+ls1,
+    lac lsi
+    sza i                       // skip while places remain
+    jmp ls8
+    sub [1]
+    dac lsi
+    add [lnc]
+    dac lsp
+    lac i lsp
+    sas clc                     // skip at the letter
+    jmp ls1
+    lac lsi
+    jmp lsx
+ls8,
+    law i 1
+lsx,
+    jmp .
+lsi,
+    0
+lsp,
+    0
+    endloc
+
+// Finds the first place of the letter clc at or after cp.
+// Called via jsp.
+// AC is the place, -1 when none.
+// IO is not preserved.
+    local fs1, fs2, fs8, fsi, fsp, fsx
+fsd,
+    dap fsx
+    lac cp
+    dac fsi
+fs1,
+    lac fsi
+    sub lln
+    sma                         // skip within the line
+    jmp fs8
+    lac fsi
+    add [lnc]
+    dac fsp
+    lac i fsp
+    sas clc                     // skip at the letter
+    jmp fs2
+    lac fsi
+    jmp fsx
+fs2,
+    idx fsi
+    jmp fs1
+fs8,
+    law i 1
+fsx,
+    jmp .
+fsi,
+    0
+fsp,
+    0
+    endloc
+
+// Messages and texts
+
+// Each message is a header, the codes in bits 0-8 and the words in bits 9-17, then the stream.
+mq,                             // ? and a return
+    03001
+    0706773
+mstr,                           // *, table C's times sign 57 in the lower case
+    02001
+    0725777
+mfil,                           // FILE?
+    06002
+    0702732
+    0352667
+mdon,                           // DONE and a return
+    06002
+    0702540
+    0372673
+mful,                           // FULL and a return
+    06002
+    0702746
+    0353573
+mpag,                           // <PAGE> and a return
+    011003
+    0667041
+    0223026
+    0720173
+
+// State
+
+// The source being read, with its codes left, the case, and whether it is a record.
+// ssp is its byte pointer.
+ssn,
+    0
+scs,
+    0
+ssm,
+    0
+// cpl's byte pointers, the case codes in force at each, and whether the destination is a record.
+ssp,
+    0
+dsp,
+    0
+rcs,
+    0
+rtc,
+    0
+cpm,
+    0
+// The file and the page.
+//   np         the file's pages
+//   pg, ptr    the page in core, and the pointer
+//   npf, npl   the page's first line, and its end
+//   bnl, bn0   the buffer's lines, now and when loaded
+//   bend       the buffer's end
+//   nch, cfw   the chain's records, and the record after the chain
+//   pg0        the page the buffer's first start begins
+//   npo, npn   the buffer's page starts, when loaded and now
+//   clo, cht   the first line changed, and the lines after the last
+//   dcg        not 0 when the directory is to be written
+np,
+    0
+pg,
+    0
+ptr,
+    0
+npf,
+    0
+npl,
+    0
+bnl,
+    0
+bn0,
+    0
+bend,
+    0
+nch,
+    0
+cfw,
+    0
+pg0,
+    0
+npo,
+    0
+npn,
+    0
+clo,
+    0
+cht,
+    0
+mkn,                            // mrk's, the lines about to go
+    0
+dcg,
+    0
+// ldp's words, the page asked and the page's lines when too big.
+lpg,
+    0
+lpn,
+    0
+// The write-back's words.
+//   wrc, wln   the record and its line
+//   wk, wm     the record's place in the chain, and the end's
+//   wfl, wel   the buffer's line, and the one to stop at
+//   wa         the line's address
+//   wlm        the word a record may not reach
+//   wbb, wfw   the backward and forward links
+//   wsp        the start's place in the directory
+wrc,
+    0
+wln,
+    0
+wk,
+    0
+wm,
+    0
+wfl,
+    0
+wel,
+    0
+wa,
+    0
+wlm,
+    0
+wbb,
+    0
+wfw,
+    0
+wsp,
+    0
+t3,
+    0
+// The disk calls' address, gop's fallback page, and sdk's page and line.
+dka,
+    0
+gfb,
+    0
+sdq,
+    0
+sdi,
+    0
+// The line typed and the command read from it.
+lln,
+    0
+ltl,
+    0
+cp,
+    0
+nmv,
+    0
+ndg,
+    0
+cn1,
+    0
+cd1,
+    0
+cn2,
+    0
+cd2,
+    0
+clc,
+    0
+clk,
+    0
+cnt,
+    0
+cmv,
+    0
+ckm,
+    0
+t1,
+    0
+t2,
+    0
+// The words of the search, the moves and the typing.
+//   kln        the search key's characters
+//   mpa, mpn   the matcher's pattern, and its characters
+//   mts        where the pattern is found
+//   tln        the characters at tcp
+//   gcl        not 0 to join spaces
+//   mvs, mvd, mvn   the move's source, destination and words
+//   dln        the lines to delete
+//   tyn        the lines to type
+//   cpa, cpn   the characters to pack, and how many
+//   tdq        not 0 for tdec's ?
+kln,
+    0
+mpa,
+    0
+tcp,                            // where a line's characters are
+    0
+mpn,
+    0
+mts,
+    0
+tln,
+    0
+gcl,
+    0
+mvs,
+    0
+mvd,
+    0
+mvn,
+    0
+dln,
+    0
+tyn,
+    0
+cpa,
+    0
+cpn,
+    0
+tdq,
+    0
+
+#define ZUSPLIT
+#define ZUNOCALL
+#include "zeusulib.am1"
+
+    constants
+
+// Tables, not on the tape
+
+dir,                            // the page directory, record 1
+    table ZDRWD
+rbf,                            // a record read or written, with tch over it
+    table ZDRWD
+lnc,                            // the line typed, as characters, next to rbf
+    table ZTLMX
+lsc,                            // zurdb's stream, a line packed, next to lnc
+    table ELWMX+1
+key,                            // the search key
+    table EKYMX
+cbk,                            // the record before the chain, next to chn
+    table 1
+chn,                            // the chain's records
+    table ECHMX
+chs,                            // and the buffer's line each starts at, next to chn
+    table ECHMX
+dgc,                            // tdec's characters
+    table 010
+ebuf,                           // the buffer, to the 4K's end
+
+// The opening, in the buffer's top, overwritten once the buffer fills
+
+    assert . <= EOPN
+EOPN/
+
+// Asks for the file and opens it as internal file 1 (zuopn), made first when only a name is given.
+// It reads the file's directory, or makes the file a new text when it has no records or its first
+// record is all 0.
+// Then ope loads page 1.
+// When the file is not a text, or none is opened, FILE? is asked again.
+go,
+    jsp zuini
+    law 1
+    dac zuif
+    dzm kln
+    dzm dcg
+opn,
+    lio [mfil]
+    jsp tym
+    law lsc
+    lio [ELIN]
+    jda zurdb
+    law lsc
+    jda zuopn
+    sza                         // skip when open
+    jmp opq
+    law dir
+    dac dka
+    lio [1]
+    jsp drd
+    sza i                       // skip when not read
+    jmp op4
+    sas [ZDEREC]                // skip when the file has no records
+    jmp op8
+op3,
+    jsp nwt
+    sza                         // skip when made a text
+    jmp op8
+    jmp ope
+op4,
+    lac dir+ZTDMK
+    sad [ZTDMV]                 // skip unless a paged text
+    jmp ope
+    law dir
+    dac t1
+op6,
+    lac i t1
+    sza                         // skip while 0
+    jmp op8
+    idx t1
+    sas [dir+ZDRWD]             // skip at the record's end
+    jmp op6
+    jmp op3
+op8,
+    lio [mq]
+    jsp tym
+op9,
+    lio [1]
+    ZCCLOS
+    jmp opn
+opq,
+    lio [mq]
+    jsp tym
+    jmp opn
+
+// Makes the file a new text, its directory and one empty page at record ZTFTR written.
+// Called via jsp.
+// AC is 0 when written, else not 0.
+// IO is not preserved.
+    local nw1, nwp, nwx
+nwt,
+    dap nwx
+    law dir
+    dac nwp
+nw1,
+    dzm i nwp
+    idx nwp
+    sas [dir+ZDRWD]             // skip at the record's end
+    jmp nw1
+    lac [ZTDMV]
+    dac dir+ZTDMK
+    law 1
+    dac dir+ZTDNP
+    dac np
+    dac pg0
+    dac npo
+    dac nch
+    law ZTFTR+1
+    dac dir+ZTDNX
+    law ZTFTR
+    dac dir+ZTDPG
+    dac chn
+    dac dcg
+    dzm chs
+    dzm bnl
+    dzm bn0
+    dzm clo
+    dzm cht
+    law ebuf
+    dac bend
+    dzm cbk
+    dzm cfw
+    jsp wbk
+nwx,
+    jmp .
+nwp,
+    0
+    endloc
+
+#define ZUOPENER
+#include "zeusulib.am1"
+
+    constants
+    assert . <= ZDBTOP+1
+
+start go

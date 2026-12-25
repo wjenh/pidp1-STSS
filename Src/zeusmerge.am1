@@ -1,0 +1,400 @@
+Zeus merge
+// MERGE, the program of Zeus that adds pages of one text file to another (memo 39, Appendix II).
+// It is an ordinary user program on memo 39's calls, kept on the disk as file 77 merge.
+// The command MERGE loads it and starts it at 0.
+// It types "MERGE FROM ___ TO ___" and gives the console to the Interpreter.
+// The user opens the text to take pages from as internal file 3, and the file they go to as
+// internal file 1, then types T; to continue.
+// MERGE asks "Page numbers ", answered with a list such as 1-3,5,7,9-14 and a semicolon or a
+// return.
+// It asks again when the list has a page that the text does not have.
+// The pages go after the last page of file 1, in the order typed.
+// A file 1 that is new becomes a text whose first page is the first one merged.
+// Then the console is the Interpreter's again, for another file 3 and T; or for T 1; to end.
+// File 1 is complete after each list, so stopping there loses nothing.
+// MERGE needs zeusulib.am1 and zeustext.am1.
+// 23-Dec-2026, Claude, created.
+// 24-Dec-2026, Claude, the comments cleaned for release.
+#include "zeus.ah"
+
+#define ANSC 0d72               // the codes asked of an answer (zurdb), three to a word
+#define KCOMMA 067
+#define KMINUS 062
+#define KZERO 010               // the digits' codes begin here
+
+0/
+    jmp go                      // started at 0
+    jmp end                     // and at 1, to end
+
+0100/
+
+#define ZTWRITER
+#include "zeustext.am1"
+
+go,
+    jsp zuini
+    law mfrm
+    lio [033]
+
+// Types the message at AC, IO codes of it, and gives the console to the Interpreter.
+// The user's T; continues the program after ZCTHOR.
+hand,
+    jda zutyb
+    ZCTHOR
+
+    law 3
+    dac zuif
+    jsp ztopn
+    sza i                       // skip unless a text
+    jmp ck1
+    sad [1]                     // skip when a file is open
+    jmp no3
+    law mnt3
+    lio [027]
+    jmp hand
+no3,
+    law mno3
+    lio [025]
+    jmp hand
+ck1,
+    jsp ztwok
+    sza i                       // skip unless it may be written
+    jmp ck2
+    sad [1]                     // skip when a file is open
+    jmp no1
+    law mnw1
+    lio [034]
+    jmp hand
+no1,
+    law mno1
+    lio [025]
+    jmp hand
+
+// Internal file 1 must be a text, or new, with no records or its first record 0.
+ck2,
+    dzm new
+    dzm npo
+    law ztodr
+    lio [1]
+    jda zudrd
+    sza i                       // skip when not read
+    jmp ck3
+    sad [ZDEREC]                // skip when the file has a record
+    jmp ck5
+    jmp nt1
+ck3,
+    lac ztodr+ZTDMK
+    sad [ZTDMV]                 // skip unless a text
+    jmp ck6
+    law ztodr
+    dac ptr
+ck4,
+    lac i ptr
+    sza                         // skip while 0
+    jmp nt1
+    idx ptr
+    sas [ztodr+ZDRWD]           // skip at the record's end
+    jmp ck4
+ck5,
+    law 1
+    dac new
+    jmp ask
+nt1,
+    law mnt1
+    lio [027]
+    jmp hand
+ck6,
+    lac ztodr+ZTDNP
+    dac npo
+
+ask,
+    law mpag
+    lio [017]
+    jda zutyb
+    jsp lst
+    sza i                       // skip when refused
+    jmp mr0
+    sad [1]                     // skip when they are too many
+    jmp as1
+    law mmny
+    lio [021]
+    jmp as2
+as1,
+    law mnsp
+    lio [017]
+as2,
+    jda zutyb
+    jmp ask
+
+mr0,
+    lac new
+    sza                         // skip for a text
+    jmp mr1
+    jsp ztwap
+    jmp mr2
+mr1,
+    jsp ztwnw
+mr2,
+    sza                         // skip when begun
+    jmp nmg
+    law 3
+    dac zuif
+    law pgl
+    dac ptr
+
+// Writes each page after a mark, except the first page of a new text.
+mr3,
+    lac new
+    sza                         // skip unless a new text's first page
+    jmp mr4
+    lio [ZTMRK]
+    jsp ztput
+    sza                         // skip when written
+    jmp nmg
+mr4,
+    dzm new
+    lio i ptr
+    jsp ztpag
+    sza                         // skip when there
+    jmp bad
+mr5,
+    jsp ztgch
+    sad [ZTMRK]                 // skip unless the page's end
+    jmp mr6
+    sad [ZTEND]                 // skip unless the text's end
+    jmp mr6
+    sad [ZTBAD]                 // skip unless unreadable
+    jmp bad
+    lia
+    jsp ztput
+    sza                         // skip when written
+    jmp nmg
+    jmp mr5
+mr6,
+    idx ptr
+    sub cnt
+    sas [pgl]                   // skip after the last page
+    jmp mr3
+    jsp ztwcl
+    sza                         // skip when written
+    jmp nmg
+    law mmrg
+    lio [011]
+    jmp hand
+
+bad,
+    law mbad
+    lio [026]
+    jmp hand
+nmg,
+    law mnot
+    lio [015]
+    jmp hand
+
+// The end.
+// Started again where it stopped, the program stops again.
+end,
+    jsp zuini
+    law mend
+    lio [015]
+    jda zutyb
+en1,
+    ZCTHOR
+    jmp en1
+
+new, 0                          // 1 when internal file 1 is new
+npo, 0                          // the pages of internal file 1
+ptr, 0
+
+// Reads the answer, a list of pages and of ranges of pages, into pgl, and counts them in cnt.
+// Called via jsp.
+// AC is 0 when the list is right, 1 when file 3 has no such page or the answer is not a list, and
+// 2 when file 1 would have too many pages.
+// IO is not preserved.
+    local ls1, ls2, ls3, ls4, ls5, ls8, ls9, lsx, lsa, lsb
+lst,
+    dap lsx
+    dzm cnt
+    law abuf
+    lio [ANSC]
+    jda zurdb
+    law abuf
+    dac ztp
+    dzm ztk
+ls1,
+    jsp num
+    lac nmv
+    dac lsa
+    dac lsb
+    lac dlm
+    sas [KMINUS]                // skip for a range
+    jmp ls2
+    jsp num
+    lac nmv
+    dac lsb
+ls2,
+    lac lsa
+    sza i                       // skip unless page 0, or none
+    jmp ls8
+    lac lsb
+    sub lsa
+    spa                         // skip unless the range runs back
+    jmp ls8
+    lac ztnp
+    sub lsb
+    spa                         // skip when the text has the page
+    jmp ls8
+ls3,
+    lac npo
+    add cnt
+    sub [ZTDMXP]
+    sma                         // skip while a page has room
+    jmp ls9
+    lac cnt
+    add [pgl]
+    dac ptr
+    lac lsa
+    dac i ptr
+    idx cnt
+    lac lsa
+    sad lsb                     // skip until the range's last
+    jmp ls4
+    idx lsa
+    jmp ls3
+ls4,
+    lac dlm
+    sad [KCOMMA]                // skip unless more follow
+    jmp ls1
+    sad [ZPCR]                  // skip unless the answer's end
+    jmp ls5
+    sas [ZPSEM]                 // skip at the answer's end
+    jmp ls8
+ls5,
+    cla
+    jmp lsx
+ls8,
+    law 1
+    jmp lsx
+ls9,
+    law 2
+lsx,
+    jmp .
+
+lsa, 0                          // the range's page to put next
+lsb, 0                          // and its last
+    endloc
+
+cnt, 0                          // the pages in pgl
+
+// Reads a number from the answer, up to the first character that is not a digit.
+// Spaces and case codes are passed over.
+// Called via jsp.
+// nmv is the number, 0 when there is none, and ZTDMXP+1 for any number past the most pages a text
+// can have.
+// dlm is the character after the number.
+// AC is not preserved, IO is preserved.
+    local nu1, nu2, nu3, nux, nud
+num,
+    dap nux
+    dzm nmv
+nu1,
+    jsp ztcod
+    sza i                       // skip unless a space
+    jmp nu1
+    sad [ZPUPS]                 // skip unless a case code
+    jmp nu1
+    sad [ZPLWS]                 // skip unless a case code
+    jmp nu1
+    dac dlm
+    sub [KZERO]
+    spa                         // skip from 0
+    jmp nux
+    dac nud
+    sub [012]
+    sma                         // skip through 9
+    jmp nux
+    lac nmv
+    ral 2s
+    add nmv
+    ral 1s
+    add nud                     // times 10, plus the digit
+    dac nmv
+    sub [ZTDMXP+1]
+    spa                         // skip when past the most
+    jmp nu1
+    law ZTDMXP+1
+    dac nmv
+    jmp nu1
+nux,
+    jmp .
+
+nud, 0                          // the digit
+    endloc
+
+nmv, 0
+dlm, 0
+
+// The messages.
+// Each is a stream that begins in the lower case, three codes to a word.
+mfrm,                           // a return, "MERGE FROM ___ TO ___", a return, 27 codes
+    0737036; 0264330; 0260027; 0434036; 0007264; 0646400
+    0704540; 0007264; 0646473
+mpag,                           // "Page numbers ", 15 codes
+    0704172; 0223026; 0003746; 0362326; 0434400
+mnsp,                           // "No such page", a return, 15 codes
+    0703772; 0400044; 0462431; 0004122; 0302673
+mmny,                           // "Too many pages", a return, 17 codes
+    0704572; 0404000; 0362237; 0520041; 0223026; 0447377
+mmrg,                           // "Merged", a return, 9 codes
+    0703672; 0264330; 0262573
+mend,                           // "Merge ends", a return, 13 codes
+    0703672; 0264330; 0260026; 0372544; 0737777
+mno3,                           // "File 3 is not open", a return, 21 codes
+    0702772; 0323526; 0001300; 0324400; 0374045; 0004041
+    0263773
+mnt3,                           // "File 3 is not a text", a return, 23 codes
+    0702772; 0323526; 0001300; 0324400; 0374045; 0002200
+    0452651; 0457377
+mno1,                           // "File 1 is not open", a return, 21 codes
+    0702772; 0323526; 0001100; 0324400; 0374045; 0004041
+    0263773
+mnw1,                           // "File 1 may not be written", a return, 28 codes
+    0702772; 0323526; 0001100; 0362252; 0003740; 0450023
+    0260050; 0433245; 0452637; 0737777
+mnt1,                           // "File 1 is not a text", a return, 23 codes
+    0702772; 0323526; 0001100; 0324400; 0374045; 0002200
+    0452651; 0457377
+mbad,                           // "Text cannot be read", a return, 22 codes
+    0704572; 0265145; 0002422; 0373740; 0450023; 0260043
+    0262225; 0737777
+mnot,                           // "Not merged", a return, 13 codes
+    0703772; 0404500; 0362643; 0302625; 0737777
+
+// The library without zuopn, and with a line that can also end at a semicolon.
+#define ZUSPLIT
+#define ZUSEMI
+#include "zeusulib.am1"
+
+    constants
+
+// The reader's record and the word after it, which stops the reader.
+// The writer's record, directory and line.
+// An answer's stream, and the fillers that end the longest one.
+// The pages asked for.
+ztbuf,
+    table ZDRWD
+    ZTGRD
+ztobf,
+    table ZDRWD
+ztodr,
+    table ZDRWD
+ztwln,
+    table ZTWLM+1
+abuf,
+    table ANSC/3
+    0777777
+pgl,
+    table ZTDMXP
+    assert . <= ZDBTOP+1
+
+start go

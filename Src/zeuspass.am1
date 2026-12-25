@@ -1,0 +1,4728 @@
+Zeus PASS assembler
+// PASS, the one-pass assembler of Zeus (THOR p8-9), an ordinary user program on memo 39's calls.
+// It is kept on the disk as file 34 pass, loaded by PASS and started at 0 (M39 p44-45).
+// It asks SOURCE? and opens that paged text as internal file 1.
+// Then it asks BINARY? and opens that file as internal file 2.
+// A file is named by memo 39's D1 S1, or by a name alone, which makes the file first.
+// PASS assembles the source in one pass into memo 39's block, as SAVE writes one, which LOAD takes.
+// When the user opened internal file 3 before PASS, the symbols go there for the debugger.
+// PASS ends by closing internal files 1 and 2, typing its last message, and giving thor.
+//
+// The language is memo 39's Appendix X (M39 p151-157b).
+// A statement ends at a return, a semicolon or a comma.
+// Spaces and tabs separate.
+// < makes the rest of the line a comment, and comment makes the text up to the next semicolon one.
+//   name:          a label, the location's value.
+//                  Several may lead a statement.
+//   ^name:         a label seen outside its block, ^ the up arrow
+//   name = expr    an assignment, its expression available.
+//                  It may define a name again.
+//   expr           a code statement, its word put at the location, which then moves on
+//   begin, end     a block.
+//                  A name defined in it is local to it.
+//                  A name it uses before defining, or does not define, is a forward reference
+//                  until the block ends, and then the enclosing block's.
+//                  The program is one block, and the END of its first BEGIN ends the source.
+//   global a, b    the names are the enclosing block's in this one
+//   org expr       sets the location
+//   settop expr    sets the storage pointer, 7717 at the start
+//   decimal, octal the radix of numbers, octal at the start
+//   expunge        the block's names are left out of the symbols file
+// A word of letters, digits and dots is a name when one of its first six is a letter, and only
+// those six count.
+// Digits alone are a number in the radix, and . alone is the location.
+// The letters are A to Z, in either case, and the Greek alpha, delta, epsilon, pi and lambda.
+// $O, $D and $B before a number give its radix, 8, 10 or 2.
+// i is the indirect bit.
+// The PDP-1's mnemonics are memo 39's table for rstv (M39 p112-113), which Zeus looks up.
+// PASS adds the other PDP-1D mnemonics am1 knows (mus, dis, lsw, iif, ifi, ida, sci, scf) and the
+// machine's IOTs (cks, lsm, esm, cbs, eem, lem).
+// In place of the device IOTs it has memo 39's name of every call the build serves that an ordinary
+// program may give.
+// None of these may be defined.
+//
+// The operators, lowest first, are these.
+//   and, or        left to right
+//   +, -           the sum, the difference
+//   *, /           the product's low 18 bits, the quotient
+//   unary -        the complement
+// Two terms with no operator between them are added.
+// ( and ) group.
+// [expr] is a literal.
+// It puts the expression's word at the storage pointer, which moves down, and its value is that
+// word's address.
+// There-exists before a name makes it a variable, the storage pointer's word, when the block has
+// not defined the name.
+// A name not yet defined in the block may be used, added or taken away, any number of times in a
+// code statement or a literal.
+// The word is fixed up when the name is defined.
+// An assignment, a pseudo-op's argument and the operands of *, /, and and or must be available.
+// A teletype types the characters it lacks as table C's names.
+// They are there-exists as @TEX, and as @AND, or as @OR, and the Greek letters @ALP, @DEL, @EPS,
+// @PI and @LAM.
+// zeusdisk put -t takes the same names.
+//
+// An error types memo 39's code, the page and the line, and for IUS and UDS the name.
+//   CFL            a word past the storage pointer or 7717
+//   DTB            a digit the radix has not
+//   EOF            the source's end inside the program
+//   ICH            a character out of place, or a division by 0, which gives 0
+//   IDF            a definition of what is not a name
+//   IPS            a pseudo-op's argument wrong or missing
+//   IUS            a forward reference where the value must be known
+//   MDS            a name defined twice or a permanent one defined
+//   MLB, MLP, MRP  a bracket or a parenthesis unmatched
+//   SFO            more forward references, values and joins than memo 39's first 50 records
+//                  of the binary file hold, 1,914
+//   SOV            the expression's stacks full
+//   STO            a bucket of the symbol table full, the literals meeting the name cache, or
+//                  the blocks full
+//   UDS            a name used and never defined
+// The assembly goes on, but for SFO, SOV and STO, which end it.
+// With any error the binary keeps a directory with no mark, which LOAD refuses.
+//
+// Core, the user bank's 4K, holds the code from 1, the tables, the source's record, the buffers the
+// opening does not use (ybuf to unk), and the room, ptab to the 4K's end.
+// The room holds the symbol table's bucket in core from ptab, the name cache after it, and the
+// literals' mirror.
+// The mirror grows down from the end, into the cache when it must.
+// The opening, run once at the start, lies over those buffers and on into the room.
+// It therefore takes neither's words, and its line is at PALN above the block meanwhile.
+// The error report's overlay lies at bbuf, which the opening passes over, and the end overlay at
+// POVL, in the room.
+// The opening saves both to the disk.
+// perr reads the first back to type an error, and the end reads the second to resolve the stream.
+// The end code, run once at the end, lies at PEND.
+// The opening saves it to the disk, and it is read back when the symbols and the stream are done
+// with.
+//
+// The symbol table is hashed on the name into PNBK buckets, a record each of PBKE entries, one in
+// core at ptab.
+// Every depth's entry of a name is in its bucket, so a name's entry in the enclosing block is in
+// the same record.
+// The stream, records PSR0 on, holds the forward references, the values given to entries used
+// before, and the joins at a block's end, each a pair.
+// At the end the end overlay makes the stream the fixups (rslv).
+// The symbols' and the stream's forms are given with the symbols' code, below.
+//
+// The binary is memo 39's block (zeusdisk.h, ZDB...).
+// Record 1 is the directory, with o1 the lowest location assembled, o2 the highest, at most 7717,
+// and the mark.
+// Records 2 on are the words o1 to o2.
+// During the assembly records 2 on hold the image from location 0, one record in core at a time.
+// After the image come the end code, the error report, the end overlay and the stream, PFXW words a
+// record ended by -0.
+// From PBK0, past memo 39's 50, come the buckets.
+// The original also kept its fixups on the disk (M39 p157a, SFO).
+// At the end each stream record is read, and each fixup is added to its word through the image's
+// record in core.
+// Then the image is moved down to start at o1, and the file is given back to the segments the
+// binary needs.
+// The directory is written with no mark first and with it last.
+//
+// The symbols file is three words a symbol, its two name words and its value.
+// Each block's names come as it ends, by bucket, followed by a mark, 0, the block's depth, 0.
+// The outermost names come last, then 0, 0, 0.
+// A record uses PYWD words, ten symbols.
+// ddsm writes the entire record, and the words past PYWD are those of the tables after ybuf, which
+// the DDT does not read.
+// 13-Dec-2026, Claude, created.
+// 14-Dec-2026, Claude, * is table C's times sign, 57.
+// 14-Dec-2026, Claude, memo 39's character calls in the table, tyi, tyo and the names of the codes
+// they made illegal gone.
+// 15-Dec-2026, Claude, memo 39's calls, started at 0, the files by zuopn, ddsm, finf and extn, memo
+// 39's block for the binary, memo 39's call names, the end by clos and thor.
+// 18-Dec-2026, Claude, memo 39's language.
+// 22-Dec-2026, Claude, faster, the name cache, bkw's depths, the pooled literals stored together,
+// needless clears gone, a record's stream read more shortly, an assembly stopped short ends its
+// symbols file.
+// 24-Dec-2026, Claude, the comments cleaned for release.
+#include "zeus.ah"
+
+#define EMRK 0200               // a page mark, as a character
+#define EEND 0400               // the end of a stream, or of the source
+#define PTXW 040                // a stream's words, for a line typed out or a line read
+#define PTXM (PTXW*3)           // and its codes
+#define ELIN PTXM               // the codes asked of each line read (zurdb)
+#define PELN 0d24               // an error line's characters at most
+#define PIMR 0d24               // the image's records
+#define PERC (ZDHIR+PIMR)       // the end code's record, after the image's
+#define PEND (ZDBTOP+1-ZDRWD)   // and its place, a record's words ending at 7717
+#define POVR (PERC+1)           // the error report's record, after the end code's
+#define PER2 (POVR+1)           // the end overlay's record, after the error report's
+#define PSR0 (PER2+1)           // the stream's first record, after the end overlay's
+#define POVL 07227              // the end overlay's place, above the opening's end
+#define PYWD 0d30               // the words of a symbols record, 10 symbols
+#define PFXW 0d174              // the words of a stream record, 87 pairs, then the end mark
+#define PFXN (((0d51-PSR0)*PFXW)+1) // the words 50 records hold, and one more, SFO
+#define PNBK 0d16               // the table's buckets, a power of two
+#define PBK0 0d51               // the first bucket's record, past memo 39's 50
+#define PBKE 0d44               // the entries a bucket holds, four words each
+#define PMAP 010                // the buckets whose keys the stream's resolution maps in one pass
+#define PMPW (PMAP*0100)        // and the map's words, one a key
+#define PCMK 0174               // the name cache's lines but its first, 31, four words each
+#define PDMX 017                // the blocks' depth at most
+#define PSTK 0d16               // the expression stacks' depth
+#define PUNK 0d16               // the forward references an expression holds at most
+#define PTOP 010000             // the 4K's end
+#define PALN 07720              // the opening's line, typed and read, above the block (ZDBTOP),
+                                // where LOAD writes nothing, while its code lies over lsc
+// The source's record serves twice.
+// It holds the directory read and the directory written, before and after the source is read, and a
+// block's record while the image is moved.
+#define xbuf sbuf
+
+// Tokens.
+#define TNAM 1
+#define TNUM 2
+#define TOPR 3
+#define TTRM 4                  // a return, a semicolon, a comma or a page mark
+#define TEOF 5
+
+// A symbol's words and flags.
+#define SNM2 1
+#define SVAL 2
+#define SFLG 3
+#define SSZ 4
+#define SDEF 0400000            // defined
+#define SGLB 0200000            // seen outside its block
+#define SDCL 0100000            // the enclosing block's, by global
+#define SLEV 077                // its block's depth
+
+// A stream pair's first word.
+// A reference's is its location with RUNR, and with RNEG when the value is taken away.
+// RDEF and RLNK go with a key.
+// A fixup's is its location alone.
+#define RNEG 0400000            // the value is taken away
+#define RDEF 0200000            // a key's value, the second word
+#define RLNK 0100000            // a key joining the key in the second word
+#define RUNR 040000             // a reference, its key the second word
+#define RUSD 0400000            // with a key in unk, its entry has a reference already
+
+// Operators, numbered as prc indexes them.
+#define OOR 1
+#define OAND 2
+#define OADD 3
+#define OSUB 4
+#define OMUL 5
+#define ODIV 6
+#define ONEG 7
+#define OPAR 010
+#define OSEN 011
+#define OLIT 012
+
+// Characters of the system's code, with their case bits.
+#define KLT 066                 // <
+#define KLTU 0105               // the upper case's <
+#define KSEM 056                // the semicolon
+#define KCOM 067                // the comma
+#define KCOL 06                 // the colon
+#define KEQ 060                 // =
+#define KSL 03                  // /
+#define KDOT 075                // .
+#define KPLS 065                // +
+#define KMIN 062                // -
+#define KAST 057                // *, table C's times sign
+#define KLP 061                 // (
+#define KRP 055                 // )
+#define KLB 05                  // [
+#define KRB 02                  // ]
+#define KDOL 0115               // $, a number's radix
+#define KTEX 0162               // there exists, @TEX
+#define KAND 0166               // logical and, @AND
+#define KOR 0163                // logical or, @OR
+#define KUPA 0107               // the up arrow
+
+// Memo 39's error codes (M39 p157a-157b), three letters' codes.
+#define ECFL 0242735
+#define EDTB 0254523
+#define EEOF 0264027
+#define EICH 0322431
+#define EIDF 0322527
+#define EIPS 0324144
+#define EIUS 0324644
+#define EMDS 0362544
+#define EMLB 0363523
+#define EMLP 0363541
+#define EMRP 0364341
+#define ESFO 0442740
+#define ESOV 0444047
+#define ESTO 0444540
+#define EUDS 0462544
+
+0/
+    jmp go                      // started at 0 (M39 p45), with the code from 1
+
+// The opening is at bbuf, near the end of this file.
+
+// Begins the source at its first text record, the lookahead its first character.
+pasm,
+    law 1
+    dac zuif
+    law ZTFTR
+    dac dkr
+    law sbuf
+    dac dka
+    law EEND
+    dac cc
+    jsp drd
+    sza                         // skip when read
+    jmp stm
+    lio [sbuf]
+    jsp sbeg
+    dzm cc
+    jsp nxc
+
+// Statements
+
+// Assembles a statement at a time.
+// ers1 is set once the statement has had an error.
+// spg and sln are its page and line, the lookahead's before its first token.
+stm,
+    dzm ers1
+    lac pag
+    dac spg
+    lac lin
+    dac sln
+    jsp tok
+stl,
+    lac tt
+    sad [TTRM]                  // skip unless the statement's end
+    jmp stm
+    sad [TEOF]                  // skip unless the source's end
+    jmp seof
+    sas [TNAM]                  // skip for a name
+    jmp sex
+    lac tgl
+    sza                         // skip unless a ^ name, which is no keyword
+    jmp st2
+    jsp lnam
+    lio [kwt]
+    jsp tbl
+    sza i                       // skip for a keyword
+    jmp st2
+    dap st1
+st1,
+    jmp .
+st2,
+    jsp pspc
+    lac cc
+    sad [KCOL]                  // skip unless a label
+    jmp slab
+    sad [KEQ]                   // skip unless an assignment
+    jmp sdef
+
+// A code statement puts its word at the location, which moves on.
+sex,
+    dzm need
+    jsp expr
+    lac ers1
+    sza                         // skip unless it had an error
+    jmp ssk
+    lac dot
+    dac swa
+    jsp stw
+    idx dot
+
+// The statement's end.
+// Anything else there is an error ICH and is passed over.
+send,
+    lac tt
+    sad [TTRM]                  // skip unless the statement's end
+    jmp stm
+    sad [TEOF]                  // skip unless the source's end
+    jmp stl
+    lio [EICH]
+    jsp perr
+ssk,
+    lac tt
+    sad [TTRM]                  // skip unless the statement's end
+    jmp stm
+    sad [TEOF]                  // skip unless the source's end
+    jmp stl
+    jsp tok
+    jmp ssk
+
+// A label and an assignment.
+slab,
+    jsp nxc
+    jsp dnam
+    lac dot
+    dac dv
+    dzm dre
+    jsp dfn
+    jsp tok
+    jmp stl
+sdef,
+    jsp nxc
+    jsp dnam
+    jsp tok
+    idx need
+    jsp expr
+    lac rv
+    dac dv
+    idx dre
+    jsp dfn
+    jmp send
+
+// The source ended before the END of the program's first BEGIN.
+seof,
+    lio [EEOF]
+    jsp perr
+    jmp fin
+
+// The keywords, kwt's routines.
+    local kbp, kc1, kc2, kc3, ke2, kr1, ktk, kg1, kg3, kg4, kg5, kg9, kgq
+kbeg,
+    lac lev
+    sad [PDMX]                  // skip below the deepest
+    jmp tsto
+    idx bsn
+    idx lev
+    add [bkx]
+    dac kbp
+    dzm i kbp
+ktk,
+    jsp tok
+    jmp send
+kend,
+    lac lev
+    sza                         // skip in the outermost block
+    jmp ke2
+    lio [EIPS]
+    jsp perr
+    jsp tok
+    jmp ssk
+ke2,
+    jsp bend
+    lac lev
+    sza i                       // skip unless the program's END
+    jmp fin
+    jmp ktk
+kdec,
+    law 0d10
+    jmp kr1
+koct,
+    law 010
+kr1,
+    dac rdx
+    jmp ktk
+kexp,
+    lac lev
+    add [bkx]
+    dac kbp
+    idx i kbp
+    jmp ktk
+kcom,
+kc1,
+    lac cc
+    sad [KSEM]                  // skip unless the comment's end
+    jmp kc2
+    sad [EEND]                  // skip unless the source's end
+    jmp kc3
+    jsp nxc
+    jmp kc1
+kc2,
+    jsp nxc
+    jmp stm
+kc3,
+    law TEOF
+    dac tt
+    jmp stl
+korg,
+    jsp tok
+    jsp karg
+    sza                         // skip when read
+    jmp send
+    lac rv
+    and [07777]
+    dac dot
+    jmp send
+ktop,
+    jsp tok
+    jsp karg
+    sza                         // skip when read
+    jmp send
+    lac rv
+    and [0770000]
+    sza                         // skip for an address
+    jmp kg9
+    lac rv
+    sub [ZDBTOP+1]
+    sma                         // skip at or below 7717
+    jmp kg9
+    lac rv
+    dac kgq
+    jsp flit
+    lac kgq
+    dac spt
+    dac ltp
+    cma
+    add [PTOP-1]
+    dac moff
+    jmp send
+
+// global makes each name this block has not defined the enclosing block's, taking that block's
+// value when it has one.
+// A permanent symbol, which the table never holds, is an error IPS.
+kglb,
+    jsp tok
+kg1,
+    lac tt
+    sas [TNAM]                  // skip for a name
+    jmp kg9
+    jsp lnam
+    jsp perm
+    sza                         // skip unless a permanent symbol
+    jmp kg9
+    jsp look
+    lac lcur
+    sza i                       // skip when this block has the name
+    jmp kg3
+    add [SFLG]
+    dac kgq
+    lac i kgq
+    and [SDEF]
+    sza                         // skip unless defined in this block
+    jmp kg5
+    lac i kgq
+    ior [SDCL]
+    dac i kgq
+    idx cdt
+    jmp kg5
+kg3,
+    lac lout
+    sza i                       // skip when an enclosing block has it defined
+    jmp kg4
+    add [SVAL]
+    dac kgq
+    lac i kgq
+    dac ev
+    lac lev
+    ior [SDEF+SDCL]
+    dac ef
+    jsp ent
+    lac ev
+    lio bsn
+    jda cfil
+    jmp kg5
+kg4,
+    dzm ev
+    lac lev
+    ior [SDCL]
+    dac ef
+    jsp ent
+kg5,
+    jsp tok
+    lac tt
+    sas [TTRM]                  // skip at a terminator
+    jmp send
+    lac tc
+    sas [KCOM]                  // skip for a comma, another name after it
+    jmp stm
+    jsp tok
+    jmp kg1
+kg9,
+    lio [EIPS]
+    jsp perr
+    jmp ssk
+kbp,
+    0
+kgq,
+    0
+    endloc
+
+// Reads a pseudo-op's argument from the token in hand, an expression that must be known, into rv.
+// Called via jsp.
+// AC is 0 when read, else not 0 after the error IPS, IO is not preserved.
+    local ka9, kax
+karg,
+    dap kax
+    lac tt
+    sad [TTRM]                  // skip unless no argument
+    jmp ka9
+    sad [TEOF]                  // skip unless no argument
+    jmp ka9
+    idx need
+    jsp expr
+    cla
+    jmp kax
+ka9,
+    lio [EIPS]
+    jsp perr
+    law 1
+kax,
+    jmp .
+    endloc
+
+// The end
+
+// Closes the blocks left open, and the outermost block.
+// With no error and a word assembled, the end overlay is read back from the disk into the room,
+// done with now, and resolves the stream (rslv).
+// Then the end code is read back and run (fend).
+// The binary file is given back to one segment, the most a block takes.
+// Last, the files are closed, the last message is typed, and thor is given (zuend).
+// With PENDNOREAD defined, the end code is not read back.
+    local fn1, fn2, fna, fnb, fnc, fms
+fin,
+    lac lev
+    sza i                       // skip with blocks open
+    jmp fn2
+fn1,
+    jsp bend
+    lac lev
+    sza                         // skip at the outermost block
+    jmp fn1
+fn2,
+    jsp bend
+    jsp flit
+    jsp bfl
+    lac nerr
+    sza                         // skip with no error
+    jmp fn8
+    lac hiw
+    sza i                       // skip when a word was assembled
+    jmp fn8
+    law PER2
+    lio [POVL]
+    jda b2r
+    jsp rslv
+#ifndef PENDNOREAD
+    law PERC
+    lio [PEND]
+    jda b2r
+#endif
+    jmp fend
+fn8,
+    law mnob
+fdon,                           // the end code's return, AC the last message
+    dac fms
+fn9,
+    lac zurct+1
+    sub [1]
+    lia
+    cla
+    scl 1s
+    div [ZDSGR]
+    cla                         // always skipped, since the divisor is not 0
+    sza i                       // skip with segments past the first
+    jmp fnb
+    dac zueb+2
+    law 2
+    dac zueb
+    lac zumgt+1
+    dac zueb+1
+    lio [zueb]
+    ZCREDC
+fnb,
+    lac sym
+    sza i                       // skip when symbols are written
+    jmp fnc
+    cli                         // an assembly stopped short has not ended them with 0, 0
+    jsp ywd
+    jsp yfl
+fnc,
+    lio [lsc]
+    jsp tbeg
+    lio fms
+    jsp txs
+    lac ysf
+    sza i                       // skip when the symbols failed
+    jmp fna
+    lio [mnsy]
+    jsp txs
+fna,
+    jsp tfin
+    law lsc
+    lio ttn
+    jda zuend
+fms,
+    0
+    endloc
+
+// The disk failed.
+// PASS types ? and gives no binary.
+pdsk,
+    lio [mq]
+    jsp tys
+    idx nerr
+    jmp fn8
+
+// A table or a stack is full.
+// It types the error whose code is in IO, and the assembly ends with no binary.
+// tsto gives STO, the symbol table full.
+// Reached by jmp.
+tsto,
+    lio [ESTO]
+pful,
+    dzm ers1
+    jsp perr
+    jmp fn8
+
+// The source
+
+// Moves the lookahead cc to the source's next character, following the records' forward links.
+// It counts the line or the page it leaves.
+// At the source's end cc is EEND.
+// Called via jsp.
+// AC and IO are not preserved.
+    local nx1, nx2, nx3, nx4, nxx
+nxc,
+    dap nxx
+    lac cc
+    sad [EEND]                  // skip unless at the end
+    jmp nxx
+    sad [EMRK]                  // skip unless a page mark
+    jmp nx1
+    sad [ZPCR]                  // skip unless a return
+    idx lin
+    jmp nx2
+nx1,
+    idx pag
+    law 1
+    dac lin
+nx2,
+    jsp gch
+    sas [EEND]                  // skip at the record's end
+    jmp nx3
+    lac sbuf+ZTRFW
+    sza i                       // skip unless the last record
+    jmp nx4
+    dac dkr
+    law 1
+    dac zuif
+    law sbuf
+    dac dka
+    jsp drd
+    sza                         // skip when read
+    jmp pdsk
+    lio [sbuf]
+    jsp sbeg
+    jmp nx2
+nx4,
+    law EEND
+nx3,
+    dac cc
+nxx,
+    jmp .
+    endloc
+
+// Classifies cc, a letter by the shortest way.
+// Called via jsp.
+// AC is 1 for a letter, 2 for a digit, 3 for ., 4 for a Greek letter, else 0.
+// IO is preserved.
+    local cc0, cc1, cc2, cc3, ccx
+ccl,
+    dap ccx
+    lac cc
+    and [077]
+    sub [022]
+    spa                         // skip from a, in either case
+    jmp cc1
+    sub [032]
+    sma                         // skip to z
+    jmp cc2
+    law 1
+    jmp ccx
+cc1,
+    lac cc
+    sub [010]
+    spa                         // skip from the digit 0
+    jmp cc0
+    sub [012]
+    spa                         // skip past the digit 9
+    jmp cc3
+    sub [0110-022]
+    spa                         // skip from alpha
+    jmp cc0
+    sub [5]
+    sma                         // skip to lambda, a page mark and the source's end being past it
+    jmp cc0
+    law 4
+    jmp ccx
+cc2,
+    lac cc
+    sas [KDOT]                  // skip for .
+    jmp cc0
+    law 3
+    jmp ccx
+cc3,
+    law 2
+    jmp ccx
+cc0,
+    cla
+ccx,
+    jmp .
+    endloc
+
+// Passes the spaces and tabs at cc.
+// Called via jsp.
+// AC and IO are not preserved.
+    local ps1, ps2, psx
+pspc,
+    dap psx
+ps1,
+    lac cc
+    sza i                       // skip unless a space
+    jmp ps2
+    sas [ZPTAB]                 // skip for a tab
+    jmp psx
+ps2,
+    jsp nxc
+    jmp ps1
+psx,
+    jmp .
+    endloc
+
+// Reads the next token.
+// tt is its type.
+// A name is in tn1 and tn2, with tgl set after ^.
+// A number is in tv, and an operator or a terminator in tc.
+// Called via jsp.
+// AC and IO are not preserved.
+    local tk1, tk2, tk3, tk4, tk5, tk6, tkx
+    addlocal tw0, tw1, tw2, tw3, tw4, tw5, tw6, tw7, tw8, tw9, twg, twx
+    addlocal tq1, tq2, tq3, tq4, tq8, tq9, tqa, tnx
+    addlocal tnp, twl, twd, twb, twn, twk, twc
+    addlocal ndig, nd2, ndt, ndx
+tok,
+    dap tkx
+    dzm tgl
+tk1,
+    lac cc
+    sza i                       // skip unless a space
+    jmp tk2
+    sad [ZPTAB]                 // skip unless a tab
+    jmp tk2
+    sad [KLT]                   // skip unless a comment
+    jmp tk3
+    sad [KLTU]                  // skip unless a comment
+    jmp tk3
+    sad [KUPA]                  // skip unless a global's mark
+    jmp tk4
+    sad [ZPCR]                  // skip unless a return
+    jmp tk5
+    sad [KSEM]                  // skip unless a semicolon
+    jmp tk5
+    sad [KCOM]                  // skip unless a comma
+    jmp tk5
+    sad [EMRK]                  // skip unless a page mark
+    jmp tk5
+    sad [EEND]                  // skip unless the source's end
+    jmp tk6
+    sad [KDOL]                  // skip unless a radix
+    jmp tqa
+    jsp ccl
+    sza                         // skip unless a word begins
+    jmp tw0
+    law TOPR
+    dac tt
+    lac cc
+    dac tc
+    jsp nxc
+    jmp tkx
+tk2,
+    jsp nxc
+    jmp tk1
+tk3,
+    jsp nxc
+    lac cc
+    sad [ZPCR]                  // skip unless the line's end
+    jmp tk1
+    sad [EMRK]                  // skip unless a page mark
+    jmp tk1
+    sad [EEND]                  // skip unless the source's end
+    jmp tk1
+    jmp tk3
+tk4,
+    idx tgl
+    jsp nxc
+    jsp ccl
+    sza                         // skip unless a word follows
+    jmp tw0
+    lio [EIDF]
+    jsp perr
+    jmp tk1
+tk5,
+    law TTRM
+    dac tt
+    lac cc
+    dac tc
+    jsp nxc
+    jmp tkx
+tk6,
+    law TEOF
+    dac tt
+    jmp tkx
+
+// A word.
+// Its first six codes go into nm, a letter's in the lower case, a Greek letter's 1-5.
+// twl is set when one of those six is a letter, and twd while the word is digits alone.
+// tv is the digits' value in the radix, and twb is set for a digit the radix has not.
+tw0,
+    law nm
+    dac tnp
+    law i 6
+    dac twn
+tw1,
+    dzm i tnp
+    idx tnp
+    isp twn
+    jmp tw1
+    law nm
+    dac tnp
+    dzm twl
+    law 1
+    dac twd
+    dzm tv
+    dzm twb
+    dzm twn
+    lac rdx
+    dac nrx
+tw2,
+    jsp ccl
+    sza i                       // skip while the word goes on
+    jmp tw5
+    dac twk
+    sas [2]                     // skip for a digit
+    jmp tw3
+    lac twd
+    sza i                       // skip while digits alone
+    jmp twx
+    jsp ndig
+    jmp twx
+tw3,
+    dzm twd
+    lac twk
+    sas [4]                     // skip for a Greek letter
+    jmp twx
+    lac cc
+    sub [0107]
+    jmp tw4
+twx,
+    lac cc
+    and [077]
+tw4,
+    dac twc
+    lac tnp
+    sad [nm+6]                  // skip unless six are held
+    jmp tw8
+    lac twc
+    dac i tnp
+    idx tnp
+    lac twk
+    sad [1]                     // skip unless a letter
+    dac twl
+    sad [4]                     // skip unless a Greek letter
+    dac twl
+tw8,
+    idx twn
+    jsp nxc
+    jmp tw2
+tw5,
+    lac twn
+    sas [1]                     // skip for one character
+    jmp tw6
+    lac nm
+    sas [KDOT]                  // skip for . alone
+    jmp tw6
+    law TOPR
+    dac tt
+    law KDOT
+    dac tc
+    jmp tkx
+tw6,
+    lac twd
+    sza i                       // skip for digits alone
+    jmp tw7
+    lac tgl
+    sza                         // skip unless a ^ number
+    jmp twg
+tw9,
+    lac twb
+    sza i                       // skip for a digit too big
+    jmp tnx
+    lio [EDTB]
+    jsp perr
+    jmp tnx
+tw7,
+    lac twl
+    sza i                       // skip when a letter is among the first six
+    jmp tq9
+    lac nm
+    ral 6s
+    ior nm+1
+    ral 6s
+    ior nm+2
+    dac tn1
+    lac nm+3
+    ral 6s
+    ior nm+4
+    ral 6s
+    ior nm+5
+    dac tn2
+    law TNAM
+    dac tt
+    jmp tkx
+twg,
+    lio [EIDF]
+    jsp perr
+    jmp tnx
+
+// $ and O, D or B, and the number after it in that radix.
+tqa,
+    jsp nxc
+    lac cc
+    and [077]
+    sad [040]                   // skip unless O
+    jmp tq8
+    sad [025]                   // skip unless D
+    jmp tq1
+    sad [023]                   // skip unless B
+    jmp tq2
+    jmp tq9
+tq8,
+    law 010
+    jmp tq3
+tq1,
+    law 0d10
+    jmp tq3
+tq2,
+    law 2
+tq3,
+    dac nrx
+    jsp nxc
+    jsp pspc
+    jsp ccl
+    sas [2]                     // skip for a digit
+    jmp tq9
+    dzm tv
+    dzm twb
+tq4,
+    jsp ccl
+    sas [2]                     // skip for a digit
+    jmp tw9
+    jsp ndig
+    jsp nxc
+    jmp tq4
+
+// Neither a name nor a number is an error ICH, and gives 0.
+tq9,
+    lio [EICH]
+    jsp perr
+    dzm tv
+tnx,
+    law TNUM
+    dac tt
+tkx,
+    jmp .
+tnp,
+    0
+twl,
+    0
+twd,
+    0
+twb,
+    0
+twn,
+    0
+twk,
+    0
+twc,
+    0
+
+// Puts tv times the radix nrx, 2, 8 or 10, plus the digit at cc, into tv.
+// twb is set when the digit is not below the radix.
+// Called via jsp.
+// AC and IO are not preserved.
+ndig,
+    dap ndx
+    lac cc
+    sub [010]
+    dac ndg
+    sub nrx
+    sma                         // skip below the radix
+    idx twb
+    lac nrx
+    sad [2]                     // skip unless binary
+    jmp nd2
+    sad [010]                   // skip unless octal
+    jmp ndt
+    lac tv
+    ral 2s
+    and [0777774]
+    add tv
+    ral 1s
+    and [0777776]
+    add ndg
+    dac tv
+    jmp ndx
+ndt,
+    lac tv
+    ral 3s
+    and [0777770]
+    ior ndg
+    dac tv
+    jmp ndx
+nd2,
+    lac tv
+    ral 1s
+    and [0777776]
+    ior ndg
+    dac tv
+ndx,
+    jmp .
+    endloc
+
+// Expressions
+
+// Evaluates the expression from the token in hand, leaving the token after it.
+// rv is its value, and ru counts the forward references it holds, the last ru of unk's.
+// With need set, forward references are an error IUS.
+// Two stacks hold the operands, two words each, and the operators.
+// Called via jsp.
+// AC and IO are not preserved.
+    local ep0, ep1, ep2, ep3, ep4, ep5, ep6, ep7, ep8, ep9, epl, epu, epv
+    addlocal eo0, eo1, eo2, eo3, eot, eoa, ec, ecr, erp, erp2, erp9, erpe, erb, erb2, erb8, erb9
+    addlocal ee0, ee1, eep, eeb, eeq, ee2, eop, ecq, etk, exx
+expr,
+    dap exx
+    law oss
+    dac osp
+    law ops
+    dac opp
+    law unk
+    dac unp
+    lio [OSEN]
+    jsp opu
+
+// An operand expected.
+ep0,
+    lac tt
+    sas [TOPR]                  // skip for an operator
+    jmp ep6
+    lac tc
+    sad [KMIN]                  // skip unless a minus
+    jmp ep1
+    sad [KPLS]                  // skip unless a plus
+    jmp ep2
+    sad [KLP]                   // skip unless a parenthesis
+    jmp ep3
+    sad [KDOT]                  // skip unless the location
+    jmp ep4
+    sad [KLB]                   // skip unless a literal
+    jmp epl
+    sad [KTEX]                  // skip unless a variable
+    jmp epv
+    jmp ep9
+ep1,
+    lio [ONEG]
+    jmp epu
+ep3,
+    lio [OPAR]
+    jmp epu
+epl,
+    lio [OLIT]
+epu,
+    jsp opu
+ep2,
+    jsp tok
+    jmp ep0
+ep4,
+    lac dot
+    dac xv
+    dzm xu
+    jmp ep8
+epv,
+    jsp tok
+    jsp vrbl
+    jmp ep8
+ep6,
+    sad [TNUM]                  // skip unless a number
+    jmp ep7
+    sad [TNAM]                  // skip unless a name
+    jmp ep5
+    jmp ep9
+ep7,
+    lac tv
+    dac xv
+    dzm xu
+    jmp ep8
+ep5,
+    jsp ref
+ep8,
+    jsp opn
+    jsp tok
+    jmp eo0
+ep9,
+    lio [EICH]
+    jsp perr
+    dzm xv
+    dzm xu
+    jsp opn
+    jmp ee0
+
+// An operator expected.
+// A unary minus waiting is carried out first.
+// A term with no operator before it is added.
+eo0,
+    jsp otop
+    sas [ONEG]                  // skip for a unary minus
+    jmp eo1
+    jsp red
+    jmp eo0
+eo1,
+    lac tt
+    sad [TNAM]                  // skip unless a name
+    jmp eoa
+    sad [TNUM]                  // skip unless a number
+    jmp eoa
+    sas [TOPR]                  // skip for an operator
+    jmp ee0
+    lac tc
+    sad [KRP]                   // skip unless )
+    jmp erp
+    sad [KRB]                   // skip unless ]
+    jmp erb
+    sad [KLP]                   // skip unless (
+    jmp eoa
+    sad [KDOT]                  // skip unless .
+    jmp eoa
+    sad [KLB]                   // skip unless [
+    jmp eoa
+    sad [KTEX]                  // skip unless there-exists
+    jmp eoa
+    law eot
+    dac ecq
+eo2,
+    lac i ecq
+    sza i                       // skip unless the table's end, where there is no operator
+    jmp ee0
+    sad tc                      // skip unless this one
+    jmp eo3
+    idx ecq
+    idx ecq
+    jmp eo2
+eo3,
+    idx ecq
+    lac i ecq
+    dac eop
+    jsp tok
+    jmp ec
+eoa,
+    law OADD
+    dac eop
+
+// Carries out the operators on the stack whose precedence is not below eop's, then stacks it.
+ec,
+    jsp otop
+    add [prc]
+    dap .+1
+    lac .
+    dac ecq
+    lac eop
+    add [prc]
+    dap .+1
+    lac .
+    cma
+    add ecq
+    sma                         // skip when the stack's is below
+    jmp ecr
+    lio eop
+    jsp opu
+    jmp ep0
+ecr,
+    jsp red
+    jmp ec
+
+// A closing parenthesis carries the operators out to its opening.
+// One with no opening is an error MLP, and is passed.
+erp,
+    jsp otop
+    sad [OPAR]                  // skip unless the opening
+    jmp erp2
+    sad [OSEN]                  // skip unless no opening
+    jmp erp9
+    sad [OLIT]                  // skip unless a literal's
+    jmp erp9
+    jsp red
+    jmp erp
+erp2,
+    jsp opop
+etk,
+    jsp tok
+    jmp eo0
+erp9,
+    lio [EMLP]
+erpe,
+    jsp perr
+    jmp etk
+
+// A closing bracket carries the operators out to its opening, and the operand is made a literal.
+// One with no opening is an error MLB, and is passed.
+// An opening parenthesis left inside it is an error MRP.
+erb,
+    jsp otop
+    sad [OLIT]                  // skip unless the opening
+    jmp erb2
+    sad [OSEN]                  // skip unless no opening
+    jmp erb9
+    sad [OPAR]                  // skip unless a parenthesis left open
+    jmp erb8
+    jsp red
+    jmp erb
+erb8,
+    lio [EMRP]
+    jsp perr
+    jsp opop
+    jmp erb
+erb9,
+    lio [EMLB]
+    jmp erpe
+erb2,
+    jsp opop
+    jsp lit
+    jmp etk
+
+// At the end everything is carried out.
+// A parenthesis left open is an error MRP, and a bracket left open an error MLB.
+ee0,
+    jsp otop
+    sad [OSEN]                  // skip unless all done
+    jmp ee2
+    sad [OPAR]                  // skip unless a parenthesis
+    jmp eep
+    sad [OLIT]                  // skip unless a bracket
+    jmp eeb
+ee1,
+    jsp red
+    jmp ee0
+eep,
+    lio [EMRP]
+    jmp eeq
+eeb,
+    lio [EMLB]
+eeq,
+    jsp perr
+    jsp opop
+    jmp ee0
+ee2,
+    jsp opo
+    lac xv
+    dac rv
+    lac xu
+    dac ru
+    lac need
+    sza i                       // skip when it must be known
+    jmp exx
+    lac ru
+    sza i                       // skip when it holds forward references
+    jmp exx
+    dac udn
+    jsp uius
+    dzm ru
+exx,
+    jmp .
+eop,
+    0
+ecq,
+    0
+eot,                            // each operator's character, then its number
+    KPLS; OADD
+    KMIN; OSUB
+    KAST; OMUL
+    KSL; ODIV
+    KAND; OAND
+    KOR; OOR
+    0
+    endloc
+
+// Stacks the operator in IO.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local oux
+opu,
+    dap oux
+    lac opp
+    sad [ops+PSTK]              // skip unless the stack is full
+    jmp osov
+    dio i opp
+    idx opp
+oux,
+    jmp .
+    endloc
+
+// An expression's stack is full.
+// The error is SOV, and the assembly ends.
+// Reached by jmp.
+osov,
+    lio [ESOV]
+    jmp pful
+
+// Returns the operator on top of the stack, kept there.
+// Called via jsp.
+// AC is the operator, IO is preserved.
+    local otp, otx
+otop,
+    dap otx
+    lac opp
+    sub [1]
+    dac otp
+    lac i otp
+otx,
+    jmp .
+otp,
+    0
+    endloc
+
+// Takes the operator off the top of the stack.
+// Called via jsp.
+// AC is the operator, IO is preserved.
+    local opx
+opop,
+    dap opx
+    lac opp
+    sub [1]
+    dac opp
+    lac i opp
+opx,
+    jmp .
+    endloc
+
+// Stacks the operand xv, xu.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local onx
+opn,
+    dap onx
+    lac osp
+    sad [oss+(2*PSTK)]          // skip unless the stack is full
+    jmp osov
+    lac xv
+    dac i osp
+    idx osp
+    lac xu
+    dac i osp
+    idx osp
+onx,
+    jmp .
+    endloc
+
+// Takes the operand off the top of the stack into xv, xu.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local oox
+opo,
+    dap oox
+    lac osp
+    sub [1]
+    dac osp
+    lac i osp
+    dac xu
+    lac osp
+    sub [1]
+    dac osp
+    lac i osp
+    dac xv
+oox,
+    jmp .
+    endloc
+
+// Carries out the operator on top of the stack on its operands and stacks the result.
+// A unary minus and - change the signs of their operand's forward references.
+// + and - add the two operands' forward references together.
+// The other operators take known operands, and an operand that is not known is an error IUS.
+// Called via jsp.
+// AC and IO are not preserved.
+    local rd2, rd3, rd9, rda, rdd, rde, rdm, rdn, rdo, rds, rdu, rop, rdx
+red,
+    dap rdx
+    jsp opop
+    dac rop
+    jsp opo
+    lac rop
+    sas [ONEG]                  // skip for a unary minus
+    jmp rd2
+    lac xu
+    dac udn
+    jsp uneg
+    lac xv
+    cma
+    dac xv
+    jmp rd9
+rd2,
+    lac xv
+    dac bv
+    lac xu
+    dac bu
+    jsp opo
+    lac rop
+    sad [OADD]                  // skip unless +
+    jmp rda
+    sad [OSUB]                  // skip unless -
+    jmp rds
+    lac bu
+    add xu
+    sza i                       // skip when an operand is not known
+    jmp rd3
+    dac udn
+    jsp uius
+    dzm xu
+rd3,
+    lac rop
+    sad [OAND]                  // skip unless and
+    jmp rdn
+    sad [OOR]                   // skip unless or
+    jmp rdo
+    sad [OMUL]                  // skip unless *
+    jmp rdm
+    jmp rdd
+rds,
+    lac bu
+    dac udn
+    jsp uneg
+    lac xv
+    sub bv
+    dac xv
+    jmp rdu
+rda,
+    lac xv
+    add bv
+    dac xv
+rdu,
+    lac xu
+    add bu
+    dac xu
+    jmp rd9
+rdn,
+    lac xv
+    and bv
+    dac xv
+    jmp rd9
+rdo,
+    lac xv
+    ior bv
+    dac xv
+    jmp rd9
+
+// xv times bv, the product's low 18 bits.
+rdm,
+    lac xv
+    mul bv
+    scr 1s
+    dio xv
+    jmp rd9
+
+// xv divided by bv, on their magnitudes, with the sign their signs give.
+// Dividing by 0 is an error ICH, and gives 0.
+rdd,
+    lac xv
+    xor bv
+    dac msg
+    lac bv
+    spa                         // skip unless negative
+    cma
+    dac mmb
+    lac xv
+    spa                         // skip unless negative
+    cma
+    lia
+    cla
+    scl 1s
+    div mmb
+    jmp rde                     // not skipped when dividing by 0
+    dac xv
+    lac msg
+    sma                         // skip for a negative quotient
+    jmp rd9
+    lac xv
+    cma
+    dac xv
+    jmp rd9
+rde,
+    lio [EICH]
+    jsp perr
+    dzm xv
+rd9,
+    jsp opn
+rdx,
+    jmp .
+rop,
+    0
+    endloc
+
+// Returns the address of the first of the last udn forward references.
+// Called via jsp.
+// AC is the address, IO is preserved.
+    local ubx
+ubas,
+    dap ubx
+    lac unp
+    sub udn
+    sub udn
+ubx,
+    jmp .
+    endloc
+
+// Gives the error IUS, naming the symbol of the first of the last udn forward references.
+// Those references are dropped.
+// Called via jsp.
+// AC and IO are not preserved.
+    local uie, uix
+uius,
+    dap uix
+    jsp ubas
+    dac unp
+    dac uie
+    lac i uie
+    jda kadr
+    dac uie
+    lac i uie
+    dac en1
+    idx uie
+    lac i uie
+    dac en2
+    idx enm
+    lio [EIUS]
+    jsp perr
+uix,
+    jmp .
+uie,
+    0
+    endloc
+
+// Changes the signs of the last udn forward references.
+// Called via jsp.
+// AC and IO are not preserved.
+    local un1, unc, unq, unx
+uneg,
+    dap unx
+    lac udn
+    sza i                       // skip when there are any
+    jmp unx
+    cma
+    dac unc
+    jsp ubas
+    dac unq
+un1,
+    idx unq
+    lac i unq
+    xor [RNEG]
+    dac i unq
+    idx unq
+    isp unc
+    jmp un1
+unx,
+    jmp .
+unc,
+    0
+unq,
+    0
+    endloc
+
+// Reads the variable after there-exists into the operand xv, xu.
+// When this block has not defined the name in hand, it is defined as the storage pointer's word,
+// and the pointer moves down.
+// A token that is not a name is an error IDF, and a pointer below the location is an error CFL.
+// Called via jsp.
+// AC and IO are not preserved.
+    local va2, va8, va9, vae, vaq, vax
+vrbl,
+    dap vax
+    dzm xv
+    dzm xu
+    lac tt
+    sas [TNAM]                  // skip for a name
+    jmp va9
+    jsp lnam
+    jsp look
+    lac lcur
+    sza i                       // skip when this block has the name
+    jmp va2
+    add [SFLG]
+    dac vaq
+    lac i vaq
+    and [SDEF]
+    sza i                       // skip when defined, with nothing more to do
+    jmp va2
+    jsp ref
+    jmp vax
+va2,
+    lac spt
+    sub dot
+    spa                         // skip when the pointer is at the location or above
+    jmp va8
+    jsp dnam
+    lac spt
+    dac dv
+    dzm dre
+    jsp dfn
+    law i 0
+    jda lmir
+    lac spt
+    dac xv
+    sub [1]
+    dac spt
+    jmp vax
+va8,
+    lio [ECFL]
+    jmp vae
+va9,
+    lio [EIDF]
+vae,
+    jsp perr
+vax,
+    jmp .
+vaq,
+    0
+    endloc
+
+// Makes the operand on top a literal.
+// Its word, with its forward references, goes at the storage pointer, whose address takes the
+// operand's place, and the pointer moves down.
+// A known value other than -0 is pooled.
+// When the storage since the last SETTOP holds the value, the address of that word is used.
+// The word is found through the mirror (lmir), which alone holds it until flit.
+// A pointer below the location is an error CFL, and gives 0.
+// Called via jsp.
+// AC and IO are not preserved.
+    local lt1, lt3, lt4, lt5, lt9, ltq, ltx
+lit,
+    dap ltx
+    jsp opo
+    lac spt
+    sub dot
+    spa                         // skip when the pointer is at the location or above
+    jmp lt9
+    lac xu
+    sza                         // skip for a known value
+    jmp lt3
+    lac xv
+    sad [0777777]               // skip unless -0
+    jmp lt3
+    lac spt
+    add moff
+    dac ltq
+lt1,
+    idx ltq
+    sad [PTOP]                  // skip unless the storage is passed
+    jmp lt4
+    lac i ltq
+    sas xv                      // skip when equal
+    jmp lt1
+    lac ltq
+    sub moff
+    dac xv
+    jsp opn
+    jmp ltx
+lt4,
+    lac xv
+    jda lmir
+    jmp lt5
+lt3,
+    law i 0
+    jda lmir
+    lac xv
+    dac rv
+    lac xu
+    dac ru
+    lac spt
+    dac swa
+    jsp stw
+lt5,
+    lac spt
+    dac xv
+    sub [1]
+    dac spt
+    dzm xu
+    jsp opn
+    jmp ltx
+lt9,
+    lio [ECFL]
+    jsp perr
+    lac xu
+    dac udn
+    jsp ubas
+    dac unp
+    dzm xv
+    dzm xu
+    jsp opn
+ltx,
+    jmp .
+ltq,
+    0
+    endloc
+
+// Stores the pooled words of the storage since the last SETTOP from the mirror, together, so that
+// each costs no transfer when it is made.
+// The storage pointer moves over the words as it did when they were made, and is left where it was.
+// Called via jsp.
+// AC and IO are not preserved.
+    local fl1, fl2, flp, flq, flx
+flit,
+    dap flx
+    lac spt
+    dac flq
+    lac ltp
+    dac spt
+    dzm ru
+fl1,
+    lac spt
+    sad flq                     // skip unless the storage is passed
+    jmp flx
+    dac swa
+    add moff
+    dac flp
+    lac i flp
+    sad [0777777]               // skip unless a word not pooled, stored already
+    jmp fl2
+    dac rv
+    jsp stw
+fl2,
+    lac spt
+    sub [1]
+    dac spt
+    jmp fl1
+flx,
+    jmp .
+flp,
+    0
+flq,
+    0
+    endloc
+
+// Puts AC in the mirror's word of the storage pointer's.
+// The words from the last SETTOP's pointer, ltp, down to the storage pointer are each mirrored at
+// moff above, from 7777 down toward the name cache.
+// A word not pooled has -0 there.
+// When the mirror meets the cache, the cache is halved, and meeting the cache's first line is STO.
+// Called via jda, with the word kept at lmir.
+// AC and IO are not preserved.
+    local lm1, lm2, lmq, lmx
+lmir,
+    0
+    dap lmx
+    lac spt
+    add moff
+    dac lmq
+lm1,
+    lac lmq
+    sub cmsk
+    sub [cbuf+4]
+    sma                         // skip when it meets the cache
+    jmp lm2
+    lac cmsk
+    sza i                       // skip with lines past the first
+    jmp tsto
+    rar 1s
+    and [PCMK]
+    dac cmsk
+    jmp lm1
+lm2,
+    lac lmir
+    dac i lmq
+lmx,
+    jmp .
+lmq,
+    0
+    endloc
+
+// Symbols
+
+// The table.
+// Every block's entries are hashed on the name into PNBK buckets.
+// Each bucket is a record of the binary from PBK0 on, of PBKE entries, one at a time in the room at
+// ptab (bget).
+// A name's entries at every depth share its bucket, so a block's END finds the enclosing block's
+// entry of each of its names in the same record.
+// An entry is four words, its name, its value, and its flags with its block's depth.
+// A free place has a name of 0.
+// An undefined entry's value is 0 until it is used, then its first reference's page and line.
+// An entry's key is its bucket in bits 6-11 and its place in bits 12-17.
+//
+// A forward reference is put in the stream (fxw), a pair.
+// The pair is its location, with RUNR, and RNEG when the value is taken away, and its entry's key.
+// An entry with references puts a pair there when it gets a value, RDEF with its key and the value.
+// It puts another when it joins the enclosing block's undefined entry at its block's end, RLNK with
+// its key and the key it joins.
+// An entry's place is therefore free again at its block's end.
+// At the end the stream is read from its last pair back, each reference taking the value of its
+// key's next RDEF after it (rslv).
+
+// Gives the name just read as an operand in xv, xu.
+// For a permanent symbol, or a name this block has defined, xv is its value.
+// Any other name is a forward reference to this block's entry, made when there is none.
+// The entry's key is added at the end of unk's, with RUSD when the entry was used before, and xu is
+// 1.
+// The cache is asked first (cfnd).
+// Called via jsp.
+// AC and IO are not preserved.
+    local rf0, rf1, rf3, rf5, rf6, rfa, rfe, rfk, rfq, rfv, rfw, rfx
+ref,
+    dap rfx
+    dzm xv
+    dzm xu
+    jsp lnam
+    jsp cfnd
+    sza i                       // skip when the cache has the name
+    jmp rf0
+    dac rfq
+    lac i rfq
+    sza i                       // skip unless a permanent symbol
+    jmp rfv
+    sad bsn                     // skip unless defined in this block
+    jmp rfv
+    cma
+    sas bsn                     // skip when used in this block
+    jmp rf1
+    idx rfq
+    lac i rfq
+    jmp rfa
+rfv,
+    idx rfq
+    lac i rfq
+    dac xv
+    jmp rfx
+rf0,
+    jsp perm
+    sza i                       // skip for a permanent symbol
+    jmp rf1
+    cli
+    jmp rfw
+rf1,
+    jsp look
+    lac lcur
+    sza i                       // skip when this block has it
+    jmp rf3
+    dac rfe
+    add [SFLG]
+    dac rfq
+    lac i rfq
+    and [SDEF]
+    sza i                       // skip when defined
+    jmp rf5
+    lac rfe
+    add [SVAL]
+    dac rfq
+    lac i rfq
+    lio bsn
+rfw,
+    dac xv
+    jda cfil
+    jmp rfx
+rf3,
+    dzm ev
+    lac lev
+    dac ef
+    jsp ent
+    dac rfe
+rf5,
+    lac rfe
+    jda ekey
+    dac rfk
+    lac rfe
+    add [SVAL]
+    dac rfq
+    lac i rfq
+    sza i                       // skip when used before
+    jmp rf6
+    lac bsn
+    cma
+    lia
+    lac rfk
+    ior [RUSD]
+    dac rfk
+    jda cfil
+    lac rfk
+rfa,
+    dac rfk
+rf6,
+    lac unp
+    sad [unk+(2*PUNK)]          // skip unless the list is full
+    jmp osov
+    dac rfq
+    lac rfk
+    dac i rfq
+    idx rfq
+    dzm i rfq
+    idx rfq
+    dac unp
+    idx xu
+rfx,
+    jmp .
+rfe,
+    0
+rfk,
+    0
+rfq,
+    0
+    endloc
+
+// The name cache.
+// It holds the last names looked up, by their hash, in PCMK/4+1 lines at cbuf above the bucket in
+// core, so that a name used again costs no transfer and no rstv.
+// A line is four words, the name, its kind and its value.
+// The kind is 0 for a permanent symbol, and bsn for a name this block has defined.
+// It is bsn's complement for a name this block has used and not defined, whose value is its entry's
+// key with RUSD.
+// bsn numbers the blocks as they begin and end, so the lines of a block not in hand say only that
+// the name is no permanent symbol.
+// cmsk halves the cache when the literals' mirror reaches it (lmir).
+
+// Finds ln1, ln2 in the cache.
+// Called via jsp.
+// AC is the address of its line's kind, or 0 when it is not there.
+// IO is preserved.
+    local cf1, cfp, cfx
+cfnd,
+    dap cfx
+    jsp cadr
+    dac cfp
+    lac i cfp
+    sas ln1                     // skip when the first word matches
+    jmp cf1
+    idx cfp
+    lac i cfp
+    sas ln2                     // skip when the second word matches
+    jmp cf1
+    idx cfp
+    jmp cfx
+cf1,
+    cla
+cfx,
+    jmp .
+cfp,
+    0
+    endloc
+
+// Keeps ln1, ln2 in the cache, with kind IO and value AC.
+// Called via jda, with the value kept at cfil.
+// AC is not preserved, IO is preserved.
+    local clq, clx
+cfil,
+    0
+    dap clx
+    jsp cadr
+    dac clq
+    lac ln1
+    dac i clq
+    idx clq
+    lac ln2
+    dac i clq
+    idx clq
+    dio i clq
+    idx clq
+    lac cfil
+    dac i clq
+clx,
+    jmp .
+clq,
+    0
+    endloc
+
+// Returns the cache's line of the name ln1, ln2, by the bits of its hash above the bucket's.
+// Those bits keep the commonest instructions apart.
+// Called via jsp.
+// AC is the line's address, IO is preserved.
+    local cax
+cadr,
+    dap cax
+    jsp hsh
+    lac hst
+    rar 3s
+    and cmsk
+    add [cbuf]
+cax,
+    jmp .
+    endloc
+
+// Looks up the permanent symbol ln1, ln2.
+// A name of three codes at most comes from ptb, else from memo 39's table through rstv
+// (M39 p111-113), whose 0 is none.
+// A longer one comes from ptd or ptc.
+// Called via jsp.
+// AC is its value, or 0 when there is none, IO is not preserved.
+    local pm2, pmx
+perm,
+    dap pmx
+    lac ln2
+    sza                         // skip for a name of three codes at most
+    jmp pm2
+    lio [ptb]
+    jsp tsh
+    sza                         // skip unless ptb has it
+    jmp pmx
+    lio ln1
+    ZCRSTV
+    lai
+    jmp pmx
+pm2,
+    lio [ptd]
+    jsp tbc
+    sza                         // skip unless ptd has it
+    jmp pmx
+    lio [ptc]
+    jsp tbl
+pmx,
+    jmp .
+    endloc
+
+// Finds ln1, ln2 in the table at IO, three words an entry, ending in 0.
+// Called via jsp.
+// AC is the entry's third word, or 0 when not found, IO is not preserved.
+    local tb1, tb2, tb3, tbp, tbx
+tbl,
+    dap tbx
+    dio tbp
+tb1,
+    lac i tbp
+    sza i                       // skip unless the table's end
+    jmp tbx
+    sas ln1                     // skip when the first word matches
+    jmp tb2
+    idx tbp
+    lac i tbp
+    sas ln2                     // skip when the second word matches
+    jmp tb3
+    idx tbp
+    lac i tbp
+    jmp tbx
+tb2,
+    idx tbp
+tb3,
+    idx tbp
+    idx tbp
+    jmp tb1
+tbx,
+    jmp .
+tbp,
+    0
+    endloc
+
+// Finds ln1, a name of three codes at most, in the table at IO, two words an entry, ending in 0.
+// Called via jsp.
+// AC is the entry's second word, or 0 when not found, IO is not preserved.
+    local th1, th2, thp, thx
+tsh,
+    dap thx
+    dio thp
+th1,
+    lac i thp
+    sza i                       // skip unless the table's end
+    jmp thx
+    sad ln1                     // skip unless this one
+    jmp th2
+    idx thp
+    idx thp
+    jmp th1
+th2,
+    idx thp
+    lac i thp
+thx,
+    jmp .
+thp,
+    0
+    endloc
+
+// Finds ln1, ln2, a name of four codes, in a table of ptd's form at IO.
+// The table has two words an entry and ends in 0.
+// An entry is the name's first word, then its fourth code in bits 0-5 and the low 12 bits of a call
+// of 72xxxx.
+// A longer name has bits in ln2's low 12 and is never found.
+// Called via jsp.
+// AC is the call, or 0 when not found, IO is not preserved.
+    local tc1, tc2, tc3, tcp, tcx
+tbc,
+    dap tcx
+    dio tcp
+tc1,
+    lac i tcp
+    sza i                       // skip unless the table's end
+    jmp tcx
+    sas ln1                     // skip when the first word matches
+    jmp tc2
+    idx tcp
+    lac i tcp
+    and [0770000]
+    sas ln2                     // skip when the fourth code matches and is the last
+    jmp tc3
+    lac i tcp
+    and [07777]
+    ior [0720000]
+    jmp tcx
+tc2,
+    idx tcp
+tc3,
+    idx tcp
+    jmp tc1
+tcx,
+    jmp .
+tcp,
+    0
+    endloc
+
+// Looks up ln1, ln2 in its bucket, brought in.
+// lcur is its entry of this block's depth.
+// lout is the deepest enclosing block's entry that is defined.
+// lfre is the bucket's first free place.
+// Each is 0 when there is none.
+// Called via jsp.
+// AC and IO are not preserved.
+    local lk1, lk2, lk3, lk8, lkc, lkd, lkf, lkp, lkq, lkx
+look,
+    dap lkx
+    dzm lcur
+    dzm lout
+    dzm lfre
+    law i 1
+    dac lkd
+    jsp hsh
+    jda bget
+    law ptab
+    dac lkp
+    law i PBKE
+    dac lkc
+lk1,
+    lac i lkp
+    sza                         // skip for a free place
+    jmp lk2
+    lac lfre
+    sza                         // skip for the first
+    jmp lk8
+    lac lkp
+    dac lfre
+    jmp lk8
+lk2,
+    sas ln1                     // skip when the first word matches
+    jmp lk8
+    lac lkp
+    add [SNM2]
+    dac lkq
+    lac i lkq
+    sas ln2                     // skip when the second word matches
+    jmp lk8
+    idx lkq
+    idx lkq
+    lac i lkq
+    dac lkf
+    and [SLEV]
+    sas lev                     // skip for this block's
+    jmp lk3
+    lac lkp
+    dac lcur
+    jmp lk8
+lk3,
+    sub lkd
+    spa                         // skip when deeper than the one found
+    jmp lk8
+    lac lkf
+    and [SDEF]
+    sza i                       // skip when defined
+    jmp lk8
+    lac lkf
+    and [SLEV]
+    dac lkd
+    lac lkp
+    dac lout
+lk8,
+    lac lkp
+    add [SSZ]
+    dac lkp
+    isp lkc
+    jmp lk1
+lkx,
+    jmp .
+lkc,
+    0
+lkd,
+    0
+lkf,
+    0
+lkp,
+    0
+lkq,
+    0
+    endloc
+
+// Returns the bucket of the name ln1, ln2.
+// With s the sum of its words, the bucket is the low bits of s xor s rotated 6 xor s rotated 12.
+// hst keeps the entire result.
+// Called via jsp.
+// AC is the bucket, IO is preserved.
+    local hsx
+hsh,
+    dap hsx
+    lac ln1
+    add ln2
+    dac hst
+    rar 6s
+    xor hst
+    rar 6s
+    xor hst
+    dac hst
+    and [PNBK-1]
+hsx,
+    jmp .
+    endloc
+
+// Brings bucket AC into the room at ptab, unless it is there.
+// The bucket there is first written back when changed (cwb).
+// The new one is read, or cleared when never written (bkw).
+// Called via jda, with the bucket kept at bget.
+// AC and IO are not preserved.
+    local bg1, bgq, bgx
+bget,
+    0
+    dap bgx
+    lac bget
+    sad cbk                     // skip unless in core
+    jmp bgx
+    jsp cwb
+    lac bget
+    dac cbk
+    add [bkw]
+    dac bgq
+    lac i bgq
+    sza                         // skip when never written
+    jmp bg1
+    lio [ptab]
+    jsp clr
+    jmp bgx
+bg1,
+    lac cbk
+    add [PBK0]
+    lio [ptab]
+    jda b2r
+bgx,
+    jmp .
+bgq,
+    0
+    endloc
+
+// Writes the bucket in core back when it was changed.
+// Called via jsp.
+// AC and IO are not preserved.
+    local cwx
+cwb,
+    dap cwx
+    lac cdt
+    sza i                       // skip when changed
+    jmp cwx
+    dzm cdt
+    lac cbk
+    add [PBK0]
+    lio [ptab]
+    jda b2w
+cwx,
+    jmp .
+    endloc
+
+// Returns the key of the entry at AC in the bucket in core.
+// Called via jda, with the entry's address kept at ekey, which then holds its place.
+// AC is the key, IO is preserved.
+    local ekx
+ekey,
+    0
+    dap ekx
+    lac ekey
+    sub [ptab]
+    sar 2s
+    dac ekey
+    lac cbk
+    ral 6s
+    add ekey
+ekx,
+    jmp .
+    endloc
+
+// Returns the address of the entry whose key is AC, with its bucket brought in.
+// Called via jda.
+// AC is the address, IO is not preserved.
+    local kax
+kadr,
+    0
+    dap kax
+    lac kadr
+    rar 6s
+    and [077]
+    jda bget
+    lac kadr
+    and [077]
+    ral 2s
+    add [ptab]
+kax,
+    jmp .
+    endloc
+
+// Makes an entry ln1, ln2, with value ev and flags ef, at lfre, the free place look found.
+// It marks its bucket's word of bkw with this block's depth.
+// A full bucket is an error STO.
+// Called via jsp.
+// AC is the entry, IO is not preserved.
+    local enp, enx
+ent,
+    dap enx
+    lac lfre
+    sza i                       // skip when there is a free place
+    jmp tsto
+    dac enp
+    lac ln1
+    dac i enp
+    idx enp
+    lac ln2
+    dac i enp
+    idx enp
+    lac ev
+    dac i enp
+    idx enp
+    lac ef
+    dac i enp
+    idx cdt
+    lac cbk
+    add [bkw]
+    dac enp
+    law i 1
+    sub lev
+    dac i enp
+    lac lfre
+enx,
+    jmp .
+enp,
+    0
+    endloc
+
+// Takes the name just read as the one to look up, ln1 and ln2.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local lnx
+lnam,
+    dap lnx
+    lac tn1
+    dac ln1
+    lac tn2
+    dac ln2
+lnx,
+    jmp .
+    endloc
+
+// Takes the name just read as the one to define, dn1, dn2 and dg.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local dnx
+dnam,
+    dap dnx
+    lac tn1
+    dac dn1
+    lac tn2
+    dac dn2
+    lac tgl
+    dac dg
+dnx,
+    jmp .
+    endloc
+
+// Defines dn1, dn2 in this block with the value dv, global when dg is set or global declared it.
+// When the name was used before, an RDEF goes in the stream.
+// A name already defined in this block is defined again, with an error MDS unless dre is set for an
+// assignment.
+// A permanent symbol is not defined, and is an error MDS.
+// Called via jsp.
+// AC and IO are not preserved.
+    local df0, df1, df2, df3, df4, df5, df6, df7, df8, dff, dfq, dfv, dfx
+dfn,
+    dap dfx
+    lac dn1
+    dac ln1
+    lac dn2
+    dac ln2
+    jsp cfnd
+    sza i                       // skip when the cache has the name
+    jmp df0
+    dac dfq
+    lac i dfq
+    sza                         // skip for a permanent symbol
+    jmp df1
+df0,
+    jsp perm
+    sza i                       // skip for a permanent symbol
+    jmp df1
+    lio [EMDS]
+    jsp perr
+    jmp dfx
+df1,
+    jsp look
+    lac lev
+    ior [SDEF]
+    dac dff
+    lac dg
+    sza i                       // skip for a global
+    jmp df4
+    lac dff
+    ior [SGLB]
+    dac dff
+df4,
+    lac lcur
+    sza i                       // skip when this block has the name
+    jmp df3
+    add [SVAL]
+    dac dfv
+    add [1]
+    dac dfq
+    idx cdt
+    lac i dfq
+    and [SDEF]
+    sza i                       // skip when defined already
+    jmp df2
+    lac dre
+    sza                         // skip unless an assignment, which may define it again
+    jmp df5
+    lio [EMDS]
+    jsp perr
+df5,
+    lac dv
+    dac i dfv
+    jmp df8
+df2,
+    lac i dfq
+    and [SDCL]
+    sza i                       // skip when global declared it
+    jmp df6
+    ior dff
+    ior [SGLB]
+    dac dff
+df6,
+    lac i dfv
+    sza i                       // skip when it was used
+    jmp df7
+    lac lcur
+    jda ekey
+    ior [RDEF]
+    lio dv
+    jda fxp
+df7,
+    lac dv
+    dac i dfv
+    lac dff
+    dac i dfq
+    jmp df8
+df3,
+    lac dv
+    dac ev
+    lac dff
+    dac ef
+    jsp ent
+df8,
+    lac dv
+    lio bsn
+    jda cfil
+dfx,
+    jmp .
+dff,
+    0
+dfq,
+    0
+dfv,
+    0
+    endloc
+
+// Ends the block at depth lev, visiting each bucket that may hold an entry of its (bkw), whose
+// deepest is then the enclosing block's.
+// A local is written to the symbols file, unless expunged, and freed.
+// A value global took from the enclosing block is also freed, unwritten.
+//
+// A global, and a name used and not defined, join the enclosing block's entry of the name when it
+// has one (efnd), and are then freed.
+// A global gives an undefined entry its value, with an RDEF when that entry was used, and meets a
+// defined one as an error MDS.
+// A used name takes a defined entry's value by an RDEF, or joins an undefined one by an RLNK.
+// It gives an undefined entry its first reference's page and line when that entry has none.
+// With no such entry the name stays, the enclosing block's.
+// A name used and not defined with no references is dropped.
+//
+// The outermost block, depth 0, ends after the program's.
+// Each name defined there is written as a local, and one used and never defined is an error UDS at
+// its first reference.
+// Called via jsp.
+// AC and IO are not preserved.
+    local bn0, bn1, bn3, bn4, bn5, bn6, bn7, bn8, bn9, bnb, bnc, bnl, bnu
+    addlocal bne, bnf, bnk, bnn, bnq, bnv, bnz, bnx, bn4a, bn5a, bnc9
+bend,
+    dap bnx
+    lac lev
+    add [bkx]
+    dac bnq
+    lac i bnq
+    dac bnz
+    dzm bnb
+bn0,
+    lac bnb
+    sad [PNBK]                  // skip unless every bucket is done
+    jmp bn9
+    add [bkw]
+    dac bnq
+    lac i bnq
+    add lev
+    sas [0777776]               // skip when the bucket may hold an entry of this block's
+    jmp bnn
+    lac bnb
+    jda bget
+    idx i bnq                   // after bget, since it makes the outermost block's 0
+    law ptab
+    dac bnr
+    law i PBKE
+    dac bnc
+bn1,
+    lac i bnr
+    sza i                       // skip for an entry
+    jmp bn8
+    lac bnr
+    add [SFLG]
+    dac bnf
+    lac i bnf
+    and [SLEV]
+    sas lev                     // skip for this block's
+    jmp bn8
+    lac bnr
+    add [SVAL]
+    dac bnv
+    lac i bnf
+    and [SDEF]
+    sza i                       // skip when defined
+    jmp bn4
+    lac lev
+    sza i                       // skip below the outermost block
+    jmp bnl
+    lac i bnf
+    and [SGLB]
+    sza                         // skip for a local
+    jmp bn3
+    lac i bnf
+    and [SDCL]
+    sza                         // skip unless the enclosing block's value, taken by global
+    jmp bn7
+bnl,
+    lac sym
+    sza i                       // skip when symbols are written
+    jmp bn7
+    lac bnz
+    sza                         // skip unless expunged
+    jmp bn7
+    lac bnr
+    jda ysym
+    jmp bn7
+
+// A global.
+bn3,
+    jsp efnd
+    sza i                       // skip when the enclosing block has the name
+    jmp bn6
+    dac bne
+    add [SFLG]
+    dac bnq
+    lac i bnq
+    and [SDEF]
+    sza i                       // skip when defined there
+    jmp bn5
+    dzm ers1
+    lio [EMDS]
+    jsp perr
+    jmp bn7
+bn5,
+    lac i bnq
+    ior [SDEF+SGLB]
+    dac i bnq
+    lac bne
+    add [SVAL]
+    dac bnq
+    lac i bnq
+    sza i                       // skip when that entry was used
+    jmp bn5a
+    lac bne
+    jda ekey
+    ior [RDEF]
+    lio i bnv
+    jda fxp
+bn5a,
+    lac i bnv
+    dac i bnq
+    jmp bn7
+
+// A name used and not defined is dropped when it has no references.
+bn4,
+    lac i bnv
+    sza i                       // skip when it has references
+    jmp bn7
+    lac lev
+    sza i                       // skip below the outermost block
+    jmp bnu
+    jsp efnd
+    sza i                       // skip when the enclosing block has the name
+    jmp bn6
+    dac bne
+    add [SVAL]
+    dac bnq
+    lac bne
+    add [SFLG]
+    dac bnk
+    lac i bnk
+    and [SDEF]
+    sza i                       // skip when defined there
+    jmp bn4a
+    lac bnr
+    jda ekey
+    ior [RDEF]
+    lio i bnq
+    jda fxp
+    jmp bn7
+bn4a,
+    lac bne
+    jda ekey
+    dac bnk
+    lac bnr
+    jda ekey
+    ior [RLNK]
+    lio bnk
+    jda fxp
+    lac i bnq
+    sza                         // skip when that entry has no references
+    jmp bn7
+    lac i bnv
+    dac i bnq
+    jmp bn7
+
+// A name used and never defined is an error UDS.
+bnu,
+    lac i bnv
+    dac bnk
+    rar 9s
+    rar 2s
+    and [0177]
+    dac epg
+    lac bnk
+    and [03777]
+    dac eln
+    lac i bnr
+    dac en1
+    lac bnr
+    add [SNM2]
+    dac bnk
+    lac i bnk
+    dac en2
+    idx enm
+    dzm ers1
+    lio [EUDS]
+    jsp perl
+    jmp bn7
+
+// The entry is kept, as the enclosing block's.
+bn6,
+    lac i bnf
+    sub [1]
+    dac i bnf
+    idx cdt
+    jmp bn8
+
+// The entry is freed.
+bn7,
+    dzm i bnr
+    idx cdt
+bn8,
+    lac bnr
+    add [SSZ]
+    dac bnr
+    isp bnc
+    jmp bn1
+bnn,
+    idx bnb
+    jmp bn0
+bn9,
+    lac sym
+    sza i                       // skip when symbols are written
+    jmp bnc9
+    lac bnz
+    sza                         // skip unless expunged
+    jmp bnc9
+    cli
+    jsp ywd
+    lio lev
+    jsp ywd
+    cli
+    jsp ywd
+bnc9,
+    idx bsn
+    lac lev
+    sub [1]
+    dac lev
+bnx,
+    jmp .
+bnb,
+    0
+bnc,
+    0
+bne,
+    0
+bnf,
+    0
+bnk,
+    0
+bnq,
+    0
+bnv,
+    0
+bnz,
+    0
+    endloc
+
+// Finds the enclosing block's entry, depth lev-1, of the name of the entry at bnr.
+// The bucket in core is that name's.
+// Called via jsp.
+// AC is the entry, or 0, IO is not preserved.
+    local efq, efx
+efnd,
+    dap efx
+    lac i bnr
+    dac ln1
+    lac bnr
+    add [SNM2]
+    dac efq
+    lac i efq
+    dac ln2
+    lac lev
+    sub [1]
+    dac lev
+    jsp look
+    idx lev
+    lac lcur
+efx,
+    jmp .
+efq,
+    0
+    endloc
+
+// Writes the name and value of the entry at AC to the symbols file.
+// Called via jda, with the entry's address kept at ysym and moved along it.
+// AC and IO are not preserved.
+    local ysx
+ysym,
+    0
+    dap ysx
+    lio i ysym
+    jsp ywd
+    idx ysym
+    lio i ysym
+    jsp ywd
+    idx ysym
+    lio i ysym
+    jsp ywd
+ysx,
+    jmp .
+    endloc
+
+// Puts the word in IO next in the symbols file, writing the record when it is full.
+// Called via jsp.
+// AC and IO are not preserved.
+    local ywp, ywx
+ywd,
+    dap ywx
+    lac yk
+    add [ybuf]
+    dac ywp
+    dio i ywp
+    idx yk
+    sad [PYWD]                  // skip unless the record is full
+    jsp yfl
+ywx,
+    jmp .
+ywp,
+    0
+    endloc
+
+// Writes the symbols record when it holds a word, as internal file 3's record yrn, extending the
+// file as needed.
+// Then it clears the record for the next.
+// A write that fails ends the symbols and sets ysf.
+// Called via jsp.
+// AC and IO are not preserved.
+    local yf2, yfx
+yfl,
+    dap yfx
+    lac yk
+    sza i                       // skip when the record holds a word
+    jmp yfx
+    law 3
+    dac zuif
+    lac yrn
+    dac dkr
+    law ybuf
+    dac dka
+    jsp dwx
+    sza i                       // skip unless written
+    jmp yf2
+    dzm sym
+    idx ysf
+yf2,
+    idx yrn
+    dzm yk
+    jsp clry
+yfx,
+    jmp .
+    endloc
+
+// Puts the pair AC, IO next in the stream.
+// Called via jda, with the first word kept at fxp.
+// AC and IO are not preserved.
+    local fpv, fpx
+fxp,
+    0
+    dap fpx
+    dio fpv
+    lio fxp
+    jsp fxw
+    lio fpv
+    jsp fxw
+fpx,
+    jmp .
+fpv,
+    0
+    endloc
+
+// Puts the word in IO next in the stream, writing its record when it is full.
+// A word past memo 39's 50 records of the binary file is an error SFO, and the assembly ends
+// (M39 p157b).
+// Called via jsp.
+// AC and IO are not preserved.
+    local fw0, fwp, fwx
+fxw,
+    dap fwx
+    isp fxn                     // skip past memo 39's 50 records
+    jmp fw0
+    lio [ESFO]
+    jmp pful
+fw0,
+    lac fxk
+    add [fbuf]
+    dac fwp
+    dio i fwp
+    idx fxk
+    sad [PFXW]                  // skip unless the record is full
+    jsp fxfl
+fwx,
+    jmp .
+fwp,
+    0
+    endloc
+
+// Writes the stream's record when it holds a word, as internal file 2's record fxr past the end
+// overlay's.
+// A location of -0 goes after its last pair.
+// Then it begins the next record.
+// Called via jsp.
+// AC and IO are not preserved.
+    local ffp, ffx
+fxfl,
+    dap ffx
+    lac fxk
+    sza i                       // skip when the record holds a word
+    jmp ffx
+    add [fbuf]
+    dac ffp
+    law i 0
+    dac i ffp
+    lac fxr
+    add [PSR0]
+    lio [fbuf]
+    jda b2w
+    idx fxr
+    dzm fxk
+ffx,
+    jmp .
+ffp,
+    0
+    endloc
+
+// The binary
+
+// Stores the word rv at the location swa.
+// A reference goes in the stream for each of its ru forward references, the last of unk's, which
+// are then dropped.
+// An entry's first reference gives it the statement's page and line.
+// low keeps the lowest location stored, and hiw the one past the highest.
+// A location above the storage pointer, or past 7717, memo 39's cap (M39 p38), is an error CFL, and
+// nothing is stored.
+// Called via jsp.
+// AC and IO are not preserved.
+    local sw0, sw1, sw2, sw3, sw4, sw5, swc, swe, swl, swpg, sws, swu, swv, swx
+stw,
+    dap swx
+    lac spt
+    sub swa
+    spa                         // skip at the storage pointer or below
+    jmp sw0
+    lac swa
+    sub [ZDBTOP+1]
+    spa                         // skip past 7717
+    jmp sw1
+sw0,
+    lio [ECFL]
+    jsp perr
+    lac ru
+    dac udn
+    jsp ubas
+    dac unp
+    jmp swx
+sw1,
+    lac swa
+    sub low
+    sma                         // skip below the lowest yet
+    jmp sw3
+    lac swa
+    dac low
+sw3,
+    jsp bsel
+    dac swpg
+    lac rv
+    dac i swpg
+    idx bdt
+    lac sln
+    and [03777]
+    dac swl
+    lac spg
+    and [0177]
+    ral 9s
+    ral 2s
+    ior swl
+    dac swl
+    lac ru
+    dac udn
+    jsp ubas
+    dac unp
+    dac swu
+    lac ru
+    sza i                       // skip with forward references
+    jmp sw2
+    cma
+    dac swc
+sw4,
+    lac i swu
+    dac swe
+    idx swu
+    lac i swu
+    ior swa
+    ior [RUNR]
+    dac sws
+    idx swu
+    lac swe
+    and [07777]
+    lia
+    lac sws
+    jda fxp
+    lac swe
+    spa                         // skip unless its entry has a reference already
+    jmp sw5
+    jda kadr
+    add [SVAL]
+    dac swv
+    lac i swv
+    sza                         // skip on its first reference
+    jmp sw5
+    lac swl
+    dac i swv
+    idx cdt
+sw5,
+    isp swc
+    jmp sw4
+sw2,
+    lac swa
+    add [1]
+    dac sws
+    lac hiw
+    sub sws
+    sma                         // skip when the location is past the words used
+    jmp swx
+    lac sws
+    dac hiw
+swx,
+    jmp .
+swc,
+    0
+swe,
+    0
+swl,
+    0
+swpg,
+    0
+sws,
+    0
+swu,
+    0
+swv,
+    0
+    endloc
+
+// Returns the address in bbuf of the location swa, with its image record brought into core.
+// The record in core is first written back when changed.
+// The new one is read when it was written before, else cleared.
+// Called via jsp.
+// AC is the address, IO is not preserved.
+    local bs2, bs3, bs4, bs8, bsp, bsx
+bsel,
+    dap bsx
+    lio swa
+    jsp bcor
+    sza                         // skip unless in core
+    jmp bsx
+    jsp bfl
+    dzm brn
+    dzm brs
+bs2,
+    lac swa
+    sub brs
+    sub [ZDRWD]
+    spa                         // skip past this record
+    jmp bs3
+    idx brn
+    lac brs
+    add [ZDRWD]
+    dac brs
+    jmp bs2
+bs3,
+    lac brn
+    add [bwf]
+    dac bsp
+    lac i bsp
+    sza                         // skip when never written
+    jmp bs4
+    lio [bbuf]
+    jsp clr
+    jmp bs8
+bs4,
+    lac brn
+    add [ZDHIR]
+    lio [bbuf]
+    jda b2r
+bs8,
+    lio swa
+    jsp bcor
+bsx,
+    jmp .
+bsp,
+    0
+    endloc
+
+// Returns the address in bbuf of the location in IO when its record is in core, else 0.
+// Called via jsp.
+// AC is the address or 0, IO is preserved.
+    local bc9, bcl, bcx
+bcor,
+    dap bcx
+    dio bcl
+    lac brn
+    spa                         // skip when a record is in core
+    jmp bc9
+    lac bcl
+    sub brs
+    spa                         // skip from its start
+    jmp bc9
+    sub [ZDRWD]
+    sma                         // skip within it
+    jmp bc9
+    add [ZDRWD+bbuf]
+    jmp bcx
+bc9,
+    cla
+bcx,
+    jmp .
+bcl,
+    0
+    endloc
+
+// Writes the record in core back when it was changed.
+// Called via jsp.
+// AC and IO are not preserved.
+    local bfp, bfx
+bfl,
+    dap bfx
+    lac bdt
+    sza i                       // skip when changed
+    jmp bfx
+    dzm bdt
+    lac brn
+    add [ZDHIR]
+    lio [bbuf]
+    jda b2w
+    lac brn
+    add [bwf]
+    dac bfp
+    idx i bfp
+bfx,
+    jmp .
+bfp,
+    0
+    endloc
+
+// Clears a record's words at IO (clr), or the symbols record's (clry).
+// Called via jsp.
+// AC and IO are not preserved.
+    local cl0, cl1, clc, clp, clx
+clr,
+    dap clx
+    law i ZDRWD
+    jmp cl0
+clry,
+    dap clx
+    lio [ybuf]
+    law i PYWD
+cl0,
+    dac clc
+    dio clp
+cl1,
+    dzm i clp
+    idx clp
+    isp clc
+    jmp cl1
+clx,
+    jmp .
+clc,
+    0
+clp,
+    0
+    endloc
+
+// Errors
+
+// Counts an error, and types the line for a statement's first.
+// The line is memo 39's code, three letters' codes in IO, the page and the line, and the name en1,
+// en2 when enm is set.
+// perr gives the statement's page and line, perl epg and eln.
+// The error report's overlay makes and types the line, read into bbuf from record POVR.
+// The image's record there is written back first when changed, and none is left in core, so that
+// the next bsel reads it again.
+// Called via jsp.
+// AC and IO are not preserved.
+    local pr0, pr2, pel, prx
+perr,
+    dap prx
+    lac spg
+    dac epg
+    lac sln
+    dac eln
+    jmp pr0
+perl,
+    dap prx
+pr0,
+    dio pel
+    idx nerr
+    lac ers1
+    sza                         // skip for the statement's first
+    jmp pr2
+    idx ers1
+    jsp bfl
+    law i 1
+    dac brn
+    law POVR
+    lio [bbuf]
+    jda b2r
+    lio pel
+    jsp etyp
+pr2,
+    dzm enm
+prx,
+    jmp .
+pel,
+    0
+    endloc
+
+// Files and the console
+
+// Reads (drd) or writes (dwr) record dkr of internal file zuif at dka, an entire record, through
+// ddsm (zudrd, zudwr).
+// Called via jsp.
+// AC is 0 when done, else ZDEREC or ZDEPRO, IO is not preserved.
+    local drx, dwy
+drd,
+    dap drx
+    lio dkr
+    lac dka
+    jda zudrd
+drx,
+    jmp .
+dwr,
+    dap dwy
+    lio dkr
+    lac dka
+    jda zudwr
+dwy,
+    jmp .
+    endloc
+
+// Writes as dwr does, lengthening the file by a segment (zuext) when the record is past its end.
+// Called via jsp.
+// AC is 0 when written, else not 0, IO is not preserved.
+    local dx1, dx9, dxt, dxx
+dwx,
+    dap dxx
+    law i 3
+    dac dxt
+dx1,
+    jsp dwr
+    sza i                       // skip unless written
+    jmp dxx
+    sas [ZDEREC]                // skip when past the file's end
+    jmp dx9
+    jsp zuext
+    sza                         // skip when lengthened
+    jmp dx9
+    isp dxt
+    jmp dx1
+dx9,
+    law 1
+dxx,
+    jmp .
+dxt,
+    0
+    endloc
+
+// Reads (b2r) or writes (b2w) record AC of the binary, internal file 2, at IO, an entire record.
+// A write past the file's end lengthens the file (dwx).
+// A failure ends the assembly with no binary (pdsk).
+// Called via jda.
+// AC and IO are not preserved.
+    local b2e, b2x
+b2r,
+    0
+    dap b2x
+    lac b2r
+    dac dkr
+    dio dka
+    law 2
+    dac zuif
+    jsp drd
+    jmp b2e
+b2w,
+    0
+    dap b2x
+    lac b2w
+    dac dkr
+    dio dka
+    law 2
+    dac zuif
+    jsp dwx
+b2e,
+    sza                         // skip when done
+    jmp pdsk
+b2x,
+    jmp .
+    endloc
+
+// Types the characters at IO, to EEND, built in the line at tyl.
+// tyl is PALN during the opening, whose code lies over lsc, and lsc after it (pini).
+// Called via jsp.
+// AC and IO are not preserved.
+    local tyb, tyx
+tys,
+    dap tyx
+    dio tyb
+    lio tyl
+    jsp tbeg
+    lio tyb
+    jsp txs
+    jsp tfin
+    lac tyl
+    lio ttn
+    jda zutyb
+tyx,
+    jmp .
+tyb,
+    0
+    endloc
+tyl,
+    PALN
+
+// Streams
+
+// Begins reading the record's stream at IO, in the lower case and with no code of a word left.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local sbx
+sbeg,
+    dap sbx
+    dio ssw
+    law i 1
+    dac sscl
+    dzm scs
+sbx,
+    jmp .
+    endloc
+
+// Returns the stream's next code.
+// Called via jsp.
+// AC is the code, IO is preserved.
+    local gc1, gcx
+gcd,
+    dap gcx
+    isp sscl                    // skip when the word is used up
+    jmp gc1
+    lac i ssw
+    dac ssv
+    idx ssw
+    law i 3
+    dac sscl
+gc1,
+    lac ssv
+    ral 6s
+    dac ssv
+    and [077]
+gcx,
+    jmp .
+    endloc
+
+// Returns the stream's next character, with case codes followed and fillers passed.
+// The code after the escape tells a call, a page mark, or the record's end, EEND, which every text
+// record has (zeusdisk.h).
+// Called via jsp.
+// AC is the character, IO is preserved.
+    local gh1, gh2, gh3, gh5, gh7, ghx
+gch,
+    dap ghx
+gh1,
+    jsp gcd
+    sad [ZPNOP]                 // skip unless a filler
+    jmp gh1
+    sad [ZPUPS]                 // skip unless the upper case
+    jmp gh2
+    sad [ZPLWS]                 // skip unless the lower case
+    jmp gh3
+    sad [ZTESC]                 // skip unless the escape
+    jmp gh5
+    sza i                       // skip unless a space
+    jmp ghx
+    sad [ZPTAB]                 // skip unless a tab
+    jmp ghx
+    sas [ZPCR]                  // skip for a return
+    ior scs
+    jmp ghx
+gh2,
+    law ZCUPR
+    dac scs
+    jmp gh1
+gh3,
+    dzm scs
+    jmp gh1
+gh5,
+    jsp gcd
+    sad [ZTESC]                 // skip unless a call
+    jmp ghx
+    sad [ZTEPG]                 // skip unless a page mark
+    jmp gh7
+    law EEND
+    jmp ghx
+gh7,
+    law EMRK
+ghx,
+    jmp .
+    endloc
+
+// Begins writing a stream at IO, in the lower case, with room for PTXM codes.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local tbx
+tbeg,
+    dap tbx
+    dio ttw
+    dzm ttk
+    dzm ttn
+    dzm tcs
+tbx,
+    jmp .
+    endloc
+
+// Puts code IO next in the stream.
+// A code past PTXM is dropped.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local pct, pcx
+pcd,
+    dap pcx
+    lac ttn
+    sad [PTXM]                  // skip unless full
+    jmp pcx
+    add [1]
+    dac ttn
+    dio pct
+    lac ttv
+    ral 6s
+    and [0777700]
+    ior pct
+    dac ttv
+    idx ttk
+    sas [3]                     // skip when the word holds three
+    jmp pcx
+    lac ttv
+    dac i ttw
+    idx ttw
+    dzm ttk
+pcx,
+    jmp .
+pct,
+    0
+    endloc
+
+// Puts character IO in the stream, with the case code its case needs.
+// Called via jsp.
+// AC and IO are not preserved.
+    local ph4, phc, phd, phx
+pch,
+    dap phx
+    dio phc
+    lac phc
+    and [077]
+    dac phd
+    sza i                       // skip unless a space
+    jmp ph4
+    sad [ZPTAB]                 // skip unless a tab
+    jmp ph4
+    sad [ZPCR]                  // skip unless a return
+    jmp ph4
+    lac phc
+    and [ZCUPR]
+    sad tcs                     // skip when the case changes
+    jmp ph4
+    dac tcs
+    lio [ZPLWS]
+    sza                         // skip for the lower case
+    lio [ZPUPS]
+    jsp pcd
+ph4,
+    lio phd
+    jsp pcd
+phx,
+    jmp .
+phc,
+    0
+phd,
+    0
+    endloc
+
+// Fills the stream's last word with fillers, not counted.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local tf1, tfx
+tfin,
+    dap tfx
+tf1,
+    lac ttk
+    sza i                       // skip while the word is part full
+    jmp tfx
+    lac ttv
+    ral 6s
+    and [0777700]
+    ior [ZPNOP]
+    dac ttv
+    idx ttk
+    sas [3]                     // skip when the word holds three
+    jmp tf1
+    lac ttv
+    dac i ttw
+    idx ttw
+    dzm ttk
+tfx,
+    jmp .
+    endloc
+
+// Adds the characters at IO, to EEND, to the stream.
+// Called via jsp.
+// AC and IO are not preserved.
+    local ts1, tsp, tsx
+txs,
+    dap tsx
+    dio tsp
+ts1,
+    lac i tsp
+    sad [EEND]                  // skip unless the end
+    jmp tsx
+    lia
+    jsp pch
+    idx tsp
+    jmp ts1
+tsx,
+    jmp .
+tsp,
+    0
+    endloc
+
+// Messages and texts, as characters ended by EEND.
+// A character is its code plus ZCUPR for the upper case.
+mq,                             // ? and a return
+    0167; ZPCR; EEND
+mdon,                           // DONE and a return
+    0125; 0140; 0137; 0126; ZPCR; EEND
+mnob,                           // NO BINARY and a return
+    0137; 0140; 0; 0123; 0132; 0137; 0122; 0143; 0152; ZPCR; EEND
+mnsy,                           // NO SYMBOLS and a return
+    0137; 0140; 0; 0144; 0152; 0136; 0123; 0140; 0135; 0144; ZPCR; EEND
+
+// The keywords, each name's two words, then its routine.
+kwt,
+    0232630; 0323700; kbeg      // begin
+    0263725; 0000000; kend      // end
+    0252624; 0323622; kdec      // decimal
+    0402445; 0223500; koct      // octal
+    0244036; 0362637; kcom      // comment
+    0265141; 0463730; kexp      // expunge
+    0404330; 0000000; korg      // org
+    0442645; 0454041; ktop      // settop
+    0303540; 0232235; kglb      // global
+    0
+
+// The permanent symbols of three codes at most that memo 39's table for rstv has not.
+// An entry is the name's word, then its value, which is never 0.
+ptb,
+    0320000; 0010000  // i
+    0364644; 0540000  // mus
+    0253244; 0560000  // dis
+    0354450; 0760060  // lsw
+    0323227; 0744000  // iif
+    0322732; 0742000  // ifi
+    0322522; 0740400  // ida
+    0442432; 0740100  // sci
+    0442427; 0740040  // scf
+    0243444; ZCCKS    // cks
+    0354436; 0720054  // lsm
+    0264436; 0720055  // esm
+    0242344; 0720056  // cbs
+    0262636; ZCEEM    // eem
+    0352636; ZCLEM    // lem
+    0443236; ZCSIM    // sim
+    0445036; ZCSWM    // swm
+    0
+// The longer ones, memo 39's calls of four codes that the build serves and an ordinary program may
+// give.
+// Those of 72xxxx are in ptd, two words each, the name's first word, then its fourth code in bits
+// 0-5 and the call's low 12 bits (tbc).
+// The others are in ptc, three words each, the name's two words, then the call.
+#define PCAL(w, c, z) w; c+(z&07777); assert (z&0770000)==0720000, "ptd's calls are 72xxxx"
+ptd,
+    PCAL(0424452, 0370000, ZCQSYN)    // qsyn
+    PCAL(0453140, 0430000, ZCTHOR)    // thor
+    PCAL(0443432, 0410000, ZCSKIP)    // skip
+    PCAL(0402532, 0370000, ZCODIN)    // odin
+    PCAL(0453236, 0260000, ZCTIME)    // time
+    PCAL(0252245, 0260000, ZCDATE)    // date
+    PCAL(0442522, 0450000, ZCSDAT)    // sdat
+    PCAL(0444545, 0360000, ZCSTTM)    // sttm
+    PCAL(0432545, 0360000, ZCRDTM)    // rdtm
+    PCAL(0232243, 0260000, ZCBARE)    // bare
+    PCAL(0443547, 0260000, ZCSLVE)    // slve
+    PCAL(0463744, 0350000, ZCUNSL)    // unsl
+    PCAL(0442241, 0450000, ZCSAPT)    // sapt
+    PCAL(0434445, 0470000, ZCRSTV)    // rstv
+    PCAL(0434745, 0440000, ZCRVTS)    // rvts
+    PCAL(0464426, 0430000, ZCUSER)    // user
+    PCAL(0254346, 0360000, ZCDRUM)    // drum
+    PCAL(0244326, 0420000, ZCCREQ)    // creq
+    PCAL(0244326, 0350000, ZCCREL)    // crel
+    PCAL(0245031, 0400000, ZCCWHO)    // cwho
+    PCAL(0364326, 0420000, ZCMREQ)    // mreq
+    PCAL(0364326, 0350000, ZCMREL)    // mrel
+    PCAL(0444522, 0450000, ZCSTAT)    // stat
+    PCAL(0502232, 0450000, ZCWAIT)    // wait
+    PCAL(0443725, 0450000, ZCSNDT)    // sndt
+    PCAL(0444425, 0450000, ZCSSDT)    // ssdt
+    PCAL(0444536, 0430000, ZCSTMR)    // stmr
+    PCAL(0444423, 0360000, ZCSSBM)    // ssbm
+    PCAL(0252343, 0340000, ZCDBRK)    // dbrk
+    PCAL(0432622, 0250000, ZCREAD)    // read
+    PCAL(0304532, 0360000, ZCGTIM)    // gtim
+    PCAL(0444532, 0360000, ZCSTIM)    // stim
+    PCAL(0455241, 0260000, ZCTYPE)    // type
+    PCAL(0442637, 0250000, ZCSEND)    // send
+    PCAL(0504545, 0520000, ZCWTTY)    // wtty
+    PCAL(0454324, 0340000, ZCTRCK)    // trck
+    PCAL(0434523, 0440000, ZCRTBS)    // rtbs
+    PCAL(0234545, 0240000, ZCBTTC)    // bttc
+    PCAL(0264345, 0360000, ZCERTM)    // ertm
+    PCAL(0354345, 0360000, ZCLRTM)    // lrtm
+    PCAL(0253244, 0340000, ZCDISK)    // disk
+    PCAL(0432637, 0360000, ZCRENM)    // renm
+    PCAL(0404126, 0370000, ZCOPEN)    // open
+    PCAL(0243540, 0440000, ZCCLOS)    // clos
+    PCAL(0414340, 0450000, ZCPROT)    // prot
+    PCAL(0412643, 0360000, ZCPERM)    // perm
+    PCAL(0273237, 0270000, ZCFINF)    // finf
+    PCAL(0362234, 0260000, ZCMAKE)    // make
+    PCAL(0265145, 0370000, ZCEXTN)    // extn
+    PCAL(0432625, 0240000, ZCREDC)    // redc
+    PCAL(0444144, 0240000, ZCSPSC)    // spsc
+    PCAL(0274326, 0260000, ZCFREE)    // free
+    PCAL(0412230, 0260000, ZCPAGE)    // page
+    PCAL(0443441, 0410000, ZCSKPP)    // skpp
+    PCAL(0233445, 0430000, ZCBKTR)    // bktr
+    PCAL(0443543, 0370000, ZCSLRN)    // slrn
+    PCAL(0443540, 0410000, ZCSLOP)    // slop
+    PCAL(0443524, 0350000, ZCSLCL)    // slcl
+    PCAL(0443541, 0430000, ZCSLPR)    // slpr
+    PCAL(0443541, 0260000, ZCSLPE)    // slpe
+    PCAL(0443525, 0400000, ZCSLDO)    // sldo
+    PCAL(0354126, 0370000, ZCLPEN)    // lpen
+    PCAL(0324427, 0400000, ZCISFO)    // isfo
+    0
+ptc,
+    0434434; 0410000; ZCRSKP   // rskp
+    0252544; 0360000; ZCDDSM   // ddsm
+    0443427; 0430000; ZCSKFR   // skfr
+    0234543; 0320000; ZCBTRI   // btri
+    0443525; 0250000; ZCSLDD   // sldd
+    0
+
+// Each operator's precedence, by its number.
+// and and or are alike, as ALGOL's (M39 p155).
+// The openings and the bottom are 0.
+prc,
+    0; 1; 1; 3; 3; 4; 4; 5; 0; 0; 0
+
+// The state.
+// Each word is assembled as the assembly's start needs it, and PASS is loaded afresh for each
+// assembly.
+// The opening changes only dkr, dka, sym, which pini sets for the assembly, and the words of the
+// stream being written, which tbeg sets.
+
+// The lookahead, with its line and page, and the statement's line and page.
+// The token's type, operator, value, name and ^.
+cc,
+    0
+lin,
+    1
+pag,
+    1
+sln,
+    0
+spg,
+    0
+tt,
+    0
+tc,
+    0
+tv,
+    0
+tn1,
+    0
+tn2,
+    0
+tgl,
+    0
+// Whether the statement has had an error, and whether its expression must be known.
+// The errors, the block's depth, the location, the words used, and the storage pointer.
+// The lowest location stored, the location stw stores at, the radix, and a number's radix and
+// digit.
+ers1,
+    0
+need,
+    0
+nerr,
+    0
+lev,
+    0
+dot,
+    0
+hiw,
+    0
+low,
+    PTOP                        // the lowest location stored, PTOP for none
+spt,
+    ZDBTOP
+swa,
+    0
+rdx,
+    010
+nrx,
+    0
+ndg,
+    0
+// A name's hash.
+// The block's number, from 1.
+// The name cache's mask, its lines but the first.
+hst,
+    0
+bsn,
+    1
+cmsk,
+    PCMK
+// The bucket in core, -1 for none, and whether it is changed.
+// The stream's words in fbuf, its records written, and its words counted up from -PFXN, SFO at +0.
+// The literals' last SETTOP and the mirror's offset.
+cbk,
+    0777777
+cdt,
+    0
+fxk,
+    0
+fxr,
+    0
+fxn,
+    0777777-PFXN
+ltp,
+    ZDBTOP
+moff,
+    PTOP-1-ZDBTOP
+// The image record in core, from 0 or -1 for none, its first location, and whether it is changed.
+brn,
+    0777777
+brs,
+    0
+bdt,
+    0
+// The symbols file, whether it is written, the words in its record, the record, and whether it
+// failed.
+sym,
+    0
+yk,
+    0
+yrn,
+    1
+ysf,
+    0
+// The disk calls' record and address.
+// Their internal file is zeusulib.am1's zuif.
+dkr,
+    0
+dka,
+    0
+// The expression stacks' tops.
+// The operands x and b, and the result, each a value and its forward references.
+// The next free place in unk, and a count of its forward references.
+osp,
+    0
+opp,
+    0
+xv,
+    0
+xu,
+    0
+bv,
+    0
+bu,
+    0
+rv,
+    0
+ru,
+    0
+unp,
+    0
+udn,
+    0
+// A division's sign and divisor.
+msg,
+    0
+mmb,
+    0
+// look's name and answers.
+// ent's value and flags.
+// dfn's name, value, global and whether it may define a name again.
+ln1,
+    0
+ln2,
+    0
+lcur,
+    0
+lout,
+    0
+lfre,
+    0
+ev,
+    0
+ef,
+    0
+dn1,
+    0
+dn2,
+    0
+dv,
+    0
+dg,
+    0
+dre,
+    0
+// The entry bend has in hand.
+bnr,
+    0
+// The error line's page and line, whether it has a name and the name, and its characters.
+epg,
+    0
+eln,
+    0
+enm,
+    0
+en1,
+    0
+en2,
+    0
+ecn,
+    0
+// The source's stream, the next word's address, the word, its codes left as a negative count, and
+// the case.
+ssw,
+    0
+ssv,
+    0
+sscl,
+    0
+scs,
+    0
+// The stream being written, the word's address, the word, its codes, the stream's codes and the
+// case.
+ttw,
+    0
+ttv,
+    0
+ttk,
+    0
+ttn,
+    0
+tcs,
+    0
+
+#define ZUSPLIT                 // zuopn in the opening (zeusulib.am1)
+#define ZUSTARTSPLIT            // and zuini, zudtb and zurdb
+#include "zeusulib.am1"
+
+    constants
+
+// The source's record is a table, since the opening reads both files' directories into it before
+// the binary file may take anything, and nothing may lie over it.
+
+sbuf,                           // the source's record, a directory read, the header written
+    table ZDRWD
+
+// The opening overlays these, so they are places, not tables, which am1 would let nothing overlay.
+// Its code lies from ybuf on, and its line is at PALN meanwhile.
+// pini, run last from beyond bwf, sets what the assembly reads in them.
+ybuf,                           // the symbols' record
+ybuf+PYWD/
+lsc,                            // a line read, a line typed out
+lsc+PTXW/
+bkx,                            // whether each block is expunged
+bkx+PDMX+1/
+bwf,                            // whether each image record was written
+bwf+PIMR/
+bkw,                            // each bucket's word, 0 when it has had no entry, else -1 less the
+                                // depth of the deepest block that may have one in it
+bkw+PNBK/
+bbuf,                           // the image's record, and at the end the stream's map, on into fbuf
+bbuf+ZDRWD/
+fbuf,                           // the stream's record, written whole
+fbuf+ZDRWD/
+ech,                            // the error line's characters
+ech+PELN+1/
+nm,                             // a name's codes
+nm+6/
+oss,                            // the operands
+oss+(2*PSTK)/
+ops,                            // the operators
+ops+PSTK/
+unk,                            // the forward references, each its entry's key and its sign
+unk+(2*PUNK)/
+ptab,                           // the bucket in core
+ptab+ZDRWD/
+cbuf,                           // the name cache, with the literals' mirror from 7777 down
+
+// The end overlay.
+// It runs, with no error, once the blocks are ended and before the end code.
+// It is a record's words at POVL in the room.
+// The opening writes it to the binary's record PER2, and fin reads it back.
+// It comes before the end code, the error report and the opening in the source.
+// Its constants are therefore its own or those of the code kept in core, since am1 shares a
+// constant with any earlier pool.
+POVL/
+
+// Resolves the stream.
+// Its records are read from the last back into sbuf, each from its last pair back.
+// The keys of PMAP buckets at a time are mapped from bbuf, a word a key, cleared at a pass's start.
+//
+// An RDEF of a key mapped sets the key's word to the value, and an RLNK sets it to the word of the
+// key it joins.
+// Either then becomes a fixup adding 0 at the location of the pair after it.
+// The record of that location is in core in fxap, so the fixup costs no transfer.
+// A reference to a key mapped becomes a fixup, its location and that word, complemented when the
+// value is taken away.
+//
+// Each record is written back.
+// bbuf is free, since fin has written the image's record back and fxap reads one in again.
+// Called via jsp.
+// AC and IO are not preserved.
+    local rs1, rs2, rs3, rs4, rs5, rs6, rs7, rs9, rsd, rsx
+    addlocal rsc, rsg, rsl, rsm, rsp, rsq, rsr, rst, rsw, rsd2, rm9, rmx
+rslv,
+    dap rsx
+    jsp fxfl
+    lac low
+    dac rsl
+    dzm rsg
+rs1,
+    law bbuf
+    dac rsp
+    law i PMPW
+    dac rsc
+rs2,
+    dzm i rsp
+    idx rsp
+    isp rsc
+    jmp rs2
+    lac fxr
+    dac rsr
+rs3,
+    lac rsr
+    sza i                       // skip while records remain
+    jmp rs9
+    sub [1]
+    dac rsr
+    add [PSR0]
+    lio [sbuf]
+    jda b2r
+    law sbuf
+    dac rsp
+rs4,
+    lac i rsp
+    sad [0777777]               // skip unless the end mark
+    jmp rs5
+    idx rsp
+    idx rsp
+    jmp rs4
+rs5,
+    lac rsp
+    sad [sbuf]                  // skip unless the record's first pair is done
+    jmp rs7
+    sub [2]
+    dac rsp
+    add [1]
+    dac rsq
+    lac i rsp
+    dac rsw
+    and [RDEF+RLNK]
+    sza                         // skip for a reference or a fixup
+    jmp rsd
+    lac rsw
+    and [07777]
+    dac rsl
+    lac rsw
+    and [RUNR]
+    sza i                       // skip for a reference
+    jmp rs5
+    lac i rsq
+    jda rmap
+    sza i                       // skip when mapped in this pass
+    jmp rs5
+    dac rst
+    lac i rst
+    dac rst
+    lac rsw
+    sma                         // skip when the value is taken away
+    jmp rs6
+    lac rst
+    cma
+    dac rst
+rs6,
+    lac rst
+    dac i rsq
+    lac rsl
+    dac i rsp
+    jmp rs5
+
+// An RDEF or an RLNK.
+rsd,
+    lac rsw
+    and [07777]
+    jda rmap
+    sza i                       // skip when mapped in this pass
+    jmp rs5
+    dac rsm
+    lac i rsq
+    dac rst
+    lac rsw
+    and [RDEF]
+    sza                         // skip for an RLNK
+    jmp rsd2
+    lac rst
+    jda rmap
+    dac rst
+    lac i rst
+    dac rst
+rsd2,
+    lac rst
+    dac i rsm
+    lac rsl
+    dac i rsp
+    dzm i rsq
+    jmp rs5
+rs7,
+    lac rsr
+    add [PSR0]
+    lio [sbuf]
+    jda b2w
+    jmp rs3
+rs9,
+    lac rsg
+    add [PMPW]
+    dac rsg
+    sas [PNBK*0100]             // skip after the last pass
+    jmp rs1
+rsx,
+    jmp .
+rsc,
+    0
+rsg,
+    0
+rsl,
+    0
+rsm,
+    0
+rsp,
+    0
+rsq,
+    0
+rsr,
+    0
+rst,
+    0
+rsw,
+    0
+
+// Returns the map's word of the key in AC, when its bucket is mapped in this pass.
+// Called via jda, with the key kept at rmap.
+// AC is the word's address, or 0, IO is preserved.
+rmap,
+    0
+    dap rmx
+    lac rmap
+    sub rsg
+    spa                         // skip from this pass's first key
+    jmp rm9
+    sub [PMPW]
+    sma                         // skip below this pass's last
+    jmp rm9
+    add [bbuf+PMPW]
+    jmp rmx
+rm9,
+    cla
+rmx,
+    jmp .
+    endloc
+
+    constants
+    assert . <= POVL+ZDRWD, "the end overlay runs past its record"
+    assert . <= PEND, "the end overlay runs into the end code"
+    assert bbuf+PMPW <= POVL, "the stream's map reaches the end overlay"
+
+// The end code.
+// It runs only once the last statement is assembled, and is a record's words at the top of the 4K.
+// The opening writes it to the binary's record PERC, and fin reads it back over the symbol table's
+// room when that is done with.
+// It comes before the opening in the source, with its constants, since am1 shares a constant with
+// any earlier pool and the opening's is overwritten.
+PEND/
+
+// Finishes a binary with no error and a word assembled.
+// It clears the image's gaps, makes the fixups, moves the image to o1 and writes the directory with
+// its mark.
+// Then fin goes on at fdon with DONE.
+// Reached by jmp fend.
+fend,
+    jsp bfill
+    jsp fxap
+    jsp bmov
+    lio [xbuf]
+    jsp clr
+    lac low
+    dac xbuf+ZDBO1
+    lac hiw
+    sub [1]
+    dac xbuf+ZDBO2
+    lac [ZDBMV]
+    dac xbuf+ZDBMK
+    law 1
+    lio [xbuf]
+    jda b2w
+    law mdon
+    jmp fdon
+
+// Writes a cleared record for each image record below the words used that was never written.
+// Called via jsp.
+// AC and IO are not preserved.
+    local bf1, bf2, bfr, bfs, bfq, bfz
+bfill,
+    dap bfz
+    dzm bfr
+    dzm bfs
+bf1,
+    lac bfs
+    sub hiw
+    sma                         // skip below the words used
+    jmp bfz
+    lac bfr
+    add [bwf]
+    dac bfq
+    lac i bfq
+    sza                         // skip unless written
+    jmp bf2
+    lio [bbuf]
+    jsp clr
+    lac bfr
+    add [ZDHIR]
+    lio [bbuf]
+    jda b2w
+    law 1
+    dac i bfq
+bf2,
+    idx bfr
+    lac bfs
+    add [ZDRWD]
+    dac bfs
+    jmp bf1
+bfz,
+    jmp .
+bfr,
+    0
+bfs,
+    0
+bfq,
+    0
+    endloc
+
+// Makes the fixups.
+// Each record of them is read into xbuf in turn, and each fixup is added to its word through the
+// image's record in core (bsel).
+// bfill has used bbuf, so no record is in core at the start.
+// Called via jsp.
+// AC and IO are not preserved.
+    local fa1, fa2, fa3, fa4, fap, faw, faj, fax
+fxap,
+    dap fax
+    jsp fxfl
+    law i 1
+    dac brn
+    dzm faj
+fa1,
+    lac faj
+    sad fxr                     // skip unless every record is done
+    jmp fa3
+    lac faj
+    add [PSR0]
+    lio [xbuf]
+    jda b2r
+    law xbuf
+    dac fap
+fa2,
+    lac i fap
+    spa                         // skip unless the record's end
+    jmp fa4
+    dac swa
+    jsp bsel
+    dac faw
+    idx fap
+    lac i faw
+    add i fap
+    dac i faw
+    law 1
+    dac bdt
+    idx fap
+    jmp fa2
+fa4,
+    idx faj
+    jmp fa1
+fa3,
+    jsp bfl
+fax,
+    jmp .
+fap,
+    0
+faw,
+    0
+faj,
+    0
+    endloc
+
+// Moves the image down to start at o1, low (M39 p38).
+// Record ZDHIR+n of the image holds the locations from 176n, and record ZDHIR+j of the block those
+// from low+176j.
+// Each block record is made in sbuf from the end of one image record and the start of the next, and
+// is written below the records still to be read.
+// Nothing moves when low is 0.
+// Called via jsp.
+// AC and IO are not preserved.
+    local bm1, bm2, bm3, bm4, bm5, bm6, bmr, bma, bmo, bmw, bms, bmp, bmq, bmc, bmx, bmrd, bmr1, bmrx
+bmov,
+    dap bmx
+    lac low
+    sza i                       // skip unless the block starts at 0
+    jmp bmx
+    dac bmo
+    dzm bmr
+    dzm bma
+bm1,
+    lac bmo
+    sub [ZDRWD]
+    spa                         // skip past this record
+    jmp bm2
+    dac bmo
+    idx bmr
+    lac bma
+    add [ZDRWD]
+    dac bma
+    jmp bm1
+bm2,
+    jsp bmrd
+    dzm bmw
+    lac low
+    dac bms
+bm3,
+    lac bmo
+    add [bbuf]
+    dac bmp
+    law sbuf
+    dac bmq
+    lac bmo
+    sub [ZDRWD]
+    dac bmc
+bm4,
+    lac i bmp
+    dac i bmq
+    idx bmp
+    idx bmq
+    isp bmc
+    jmp bm4
+    idx bmr
+    lac bma
+    add [ZDRWD]
+    dac bma
+    jsp bmrd
+    lac bmo
+    sza i                       // skip when the record has a part in the next
+    jmp bm6
+    cma
+    dac bmc
+    law bbuf
+    dac bmp
+bm5,
+    lac i bmp
+    dac i bmq
+    idx bmp
+    idx bmq
+    isp bmc
+    jmp bm5
+bm6,
+    lac bmw
+    add [ZDHIR]
+    lio [sbuf]
+    jda b2w
+    idx bmw
+    lac bms
+    add [ZDRWD]
+    dac bms
+    sub hiw
+    spa                         // skip past o2
+    jmp bm3
+bmx,
+    jmp .
+
+// Reads image record bmr, which starts at location bma, into bbuf, or clears bbuf when that is past
+// the words used.
+// Called via jsp.
+// AC and IO are not preserved.
+bmrd,
+    dap bmrx
+    lac bma
+    sub hiw
+    spa                         // skip past the words used
+    jmp bmr1
+    lio [bbuf]
+    jsp clr
+    jmp bmrx
+bmr1,
+    lac bmr
+    add [ZDHIR]
+    lio [bbuf]
+    jda b2r
+bmrx,
+    jmp .
+bmr,
+    0
+bma,
+    0
+bmo,
+    0
+bmw,
+    0
+bms,
+    0
+bmp,
+    0
+bmq,
+    0
+bmc,
+    0
+    endloc
+
+    constants
+    assert . <= ZDBTOP+1, "the end code runs past 7717"
+
+bbuf/
+
+// The error report's overlay, run in bbuf.
+// The opening writes it to record POVR, and perr reads it back to type a statement's first error.
+// Its constants must be its own or those of the code kept in core, never the end code's, which the
+// table overwrites.
+// The listing shows each one's place.
+
+// Makes and types the error line for the code in IO, three letters' codes, with epg, eln, and the
+// name when enm is set.
+// Called via jsp.
+// AC and IO are not preserved.
+    local et1, et2, etc, etk, etl, etx
+etyp,
+    dap etx
+    dio etl
+    dzm ecn
+    law i 3
+    dac etc
+et1,
+    lac etl
+    rar 9s
+    rar 3s
+    and [077]
+    ior [ZCUPR]
+    dac etk
+    lio etk
+    jsp eac
+    lac etl
+    ral 6s
+    dac etl
+    isp etc
+    jmp et1
+    cli
+    jsp eac
+    lio epg
+    jsp edc
+    cli
+    jsp eac
+    lio eln
+    jsp edc
+    lac enm
+    sza i                       // skip with a name
+    jmp et2
+    cli
+    jsp eac
+    jsp enam
+et2,
+    lio [ZPCR]
+    jsp eac
+    lio [EEND]
+    jsp eac
+    dzm ecn
+    lio [ech]
+    jsp tys
+etx,
+    jmp .
+etc,
+    0
+etk,
+    0
+etl,
+    0
+    endloc
+
+// Adds the character in IO to the error line.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local eap, eax
+eac,
+    dap eax
+    lac ecn
+    sad [PELN]                  // skip unless full
+    jmp eax
+    add [ech]
+    dac eap
+    dio i eap
+    idx ecn
+eax,
+    jmp .
+eap,
+    0
+    endloc
+
+// Adds IO in decimal to the error line.
+// Called via jsp.
+// AC and IO are not preserved.
+    local ed1, ed2, ed3, ed4, ed5, edd, edk, edp, edt, edv, edz, edx
+edc,
+    dap edx
+    dio edv
+    dzm edz
+    law edp
+    dac edt
+ed1,
+    lac i edt
+    sza i                       // skip while powers remain
+    jmp ed5
+    dzm edd
+ed2,
+    lac edv
+    sub i edt
+    spa                         // skip while the power goes in
+    jmp ed3
+    dac edv
+    idx edd
+    jmp ed2
+ed3,
+    lac edd
+    ior edz
+    sza i                       // skip unless a leading zero
+    jmp ed4
+    law 1
+    dac edz
+    lac edd
+    add [010]
+    dac edk
+    lio edk
+    jsp eac
+ed4,
+    idx edt
+    jmp ed1
+ed5,
+    lac edv
+    add [010]
+    dac edk
+    lio edk
+    jsp eac
+edx,
+    jmp .
+edd,
+    0
+edk,
+    0
+edt,
+    0
+edv,
+    0
+edz,
+    0
+edp,
+    0d10000
+    0d1000
+    0d100
+    0d10
+    0
+    endloc
+
+// Adds the name en1, en2 to the error line, its letters in the upper case and its Greek letters,
+// 1-5 in a name, as themselves.
+// Called via jsp.
+// AC and IO are not preserved.
+    local en1l, en2l, eng, enc, enk, ent1, ent2, enx
+enam,
+    dap enx
+    lac en1
+    dac ent1
+    lac en2
+    dac ent2
+    law i 6
+    dac enc
+en1l,
+    lac ent1
+    rar 9s
+    rar 3s
+    and [077]
+    sza i                       // skip unless the name's end
+    jmp enx
+    dac enk
+    sub [6]
+    spa                         // skip past the Greek letters
+    jmp eng
+    lac enk
+    sub [022]
+    spa                         // skip from a
+    jmp en2l
+    sub [032]
+    sma                         // skip to z
+    jmp en2l
+    lac enk
+    ior [ZCUPR]
+    dac enk
+    jmp en2l
+eng,
+    lac enk
+    add [0107]
+    dac enk
+en2l,
+    lio enk
+    jsp eac
+    lac ent1
+    ral 6s
+    and [0777700]
+    dac ent1
+    lac ent2
+    rar 9s
+    rar 3s
+    and [077]
+    ior ent1
+    dac ent1
+    lac ent2
+    ral 6s
+    and [0777700]
+    dac ent2
+    isp enc
+    jmp en1l
+enx,
+    jmp .
+enc,
+    0
+enk,
+    0
+ent1,
+    0
+ent2,
+    0
+    endloc
+
+    constants
+    assert . <= bbuf+ZDRWD, "the error report's overlay runs past its record"
+
+ybuf/
+
+// The opening, run once at the start, over the buffers from ybuf on and into the symbol table's
+// room.
+// It is the questions, zuopn with its words, and pini.
+// pini is last, beyond bwf, since it sets the buffers the opening's code lies over.
+// The opening's line is PALN until pini.
+//
+// Asks for the source until a paged text opens as internal file 1, named as zuopn reads a name.
+go,
+    jsp zuini
+psq,
+    lio [msrc]
+    jsp tys
+    law PALN
+    lio [ELIN]
+    jda zurdb
+    law 1
+    dac zuif
+    law PALN
+    jda zuopn
+    sza                         // skip when opened
+    jmp psqq
+    law 1
+    dac dkr
+    law xbuf
+    dac dka
+    jsp drd
+    sza                         // skip when read
+    jmp psqc
+    lac xbuf+ZTDMK
+    sas [ZTDMV]                 // skip for a paged text
+    jmp psqc
+    jmp pbq
+psqc,
+    lio [1]
+    ZCCLOS
+psqq,
+    lio [mq]
+    jsp tys
+    jmp psq
+
+// Asks for the binary in the same way until it opens as internal file 2.
+// A paged text is refused, and so is a file that may not be written.
+// The directory is written with no mark first, so an assembly that fails leaves nothing LOAD takes.
+// Then the end code is written as record PERC, the error report as POVR and the end overlay as
+// PER2.
+pbq,
+    lio [mbin]
+    jsp tys
+    law PALN
+    lio [ELIN]
+    jda zurdb
+    law 2
+    dac zuif
+    law PALN
+    jda zuopn
+    sza                         // skip when opened
+    jmp pbqq
+    law 1
+    dac dkr
+    law xbuf
+    dac dka
+    jsp drd
+    sza                         // skip when read
+    jmp pbq4
+    lac xbuf+ZTDMK
+    sad [ZTDMV]                 // skip unless a paged text
+    jmp pbqc
+    jmp pbq5
+pbq4,
+    sas [ZDEREC]                // skip when the file has no records
+    jmp pbqc
+pbq5,
+    lio [xbuf]
+    jsp clr
+    jsp dwx
+    sza                         // skip when written
+    jmp pbqc
+    law PERC
+    lio [PEND]
+    jda b2w
+    law POVR
+    lio [bbuf]
+    jda b2w
+    law PER2
+    lio [POVL]
+    jda b2w
+    jmp pini
+pbqc,
+    lio [2]
+    ZCCLOS
+pbqq,
+    lio [mq]
+    jsp tys
+    jmp pbq
+
+// The questions, as the messages are.
+msrc,                           // SOURCE?
+    0144; 0140; 0146; 0143; 0124; 0126; 0167; EEND
+mbin,                           // BINARY?
+    0123; 0132; 0137; 0122; 0143; 0152; 0167; EEND
+
+#include "zeusuini.am1"
+#define ZUINIDONE
+
+    constants
+    assert . <= bbuf, "the opening's first part runs into the error report's overlay"
+
+// The opening goes on past the overlay's record.
+bbuf+ZDRWD/
+
+#define ZUOPENER
+#include "zeusulib.am1"
+
+// Clears the buffers the assembly reads, a record's words from ybuf, and the name cache.
+// It sets sym when internal file 3 is open to take the symbols, which finf tells by a magic number
+// not 0.
+// Then it begins the assembly.
+// It lies beyond the words of ybuf it clears, since the opening's code before it lies in them.
+// Reached by jmp pini.
+    assert bbuf-ybuf <= ZDRWD, "pini leaves some of the buffers uncleared"
+    assert . >= ybuf+ZDRWD, "pini lies over the buffers it clears"
+pini,
+    law lsc
+    dac tyl
+    lio [ybuf]
+    jsp clr
+    lio [cbuf]
+    jsp clr
+    law 3
+    dac zuif
+    jsp zuinf
+    dac sym
+    jmp pasm
+
+    constants
+    assert . <= POVL, "the opening runs into the end overlay"
+
+start go

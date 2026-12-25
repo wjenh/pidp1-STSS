@@ -1,0 +1,1879 @@
+Zeus stack desk calculator
+// WISE, the stack desk calculator of memo 39's Appendix VII (M39 p155-157), a user program on memo
+// 39's calls.
+// It is kept on the disk as file 703 wise, which the command WISE loads and starts at 0.
+// It has a stack of six registers, the bottom one the working register, twelve storage registers,
+// A to L, and R, the last division's remainder.
+// A pop leaves the top register as it was.
+// Each character acts as it is typed.
+// A letter is taken in either case.
+//   a number       pushed when a character that cannot be part of it is typed
+//   + - *          the bottom two registers added, subtracted or multiplied
+//   the divide sign or :   the one above the bottom divided by the bottom
+//   /              the same, the quotient an integer
+//   V and X        the two divisions with the bottom two registers interchanged first
+//   =              the bottom register pushed again
+//   >              the stack popped
+//   the not equal sign or !   the bottom register's sign changed
+//   Z              the stack zeroed
+//   tab or the left arrow, and a letter A to L   the bottom register stored
+//   A to L, and R  that register pushed
+//   3 with either control button   pi pushed
+// : and ! are for a teletype, which lacks the two signs.
+// The bottom register is typed after each command.
+// Space and return do nothing but end a number, and any other character is answered ?.
+//
+// A number is digits with a point, then E and an exponent, each part's minus sign typed <.
+// Spaces may stand before E and after it.
+// The backspace takes back a number's last character.
+// A 15th digit, or an exponent past 99, is answered by a message.
+// Then the backspace accepts the number without that digit, E begins the exponent of a mantissa,
+// and any other character drops the number.
+// After Overflow any character goes on, with 0 in the bottom register.
+//
+// A number's value is m times 10 to the q, where m is 0 or an integer of 14 digits, 10000000000000
+// to 99999999999999.
+// It is kept in NWD words.
+// They are m's limbs of four decimal digits from the lowest, the last of two digits, then q, then
+// the sign, 1 for a number below 0.
+// A 0 is all words 0.
+// Sums and products are rounded half up to 14 digits.
+// A quotient is cut off, not rounded, so that the quotient and the remainder in R give back the
+// dividend exactly.
+// 23-Dec-2026, Claude, created.
+// 24-Dec-2026, Claude, the comments cleaned for release.
+#include "zeus.ah"
+
+#define NWD 6                   // a number's words
+#define NTOP 3                  // of them, the top limb, 0 only in a 0
+#define NQ 4                    // q
+#define NSG 5                   // the sign
+#define NSTK 6                  // the stack's registers
+#define NLET 0d12               // the storage registers
+#define NBMX 0d48               // the characters of a number being typed
+#define NDIG 0d14               // a number's digits
+#define QHIGH 0d86              // q at most, 9.9999999999999E99
+#define QLOW 0d99               // q is at least minus this, 10000000000000E-99
+#define LB 0d10000              // a limb's base
+#define LHALF 0d5000            // half of it
+
+// Characters of the system's code.
+// CBTN marks one typed with a control button.
+#define CBTI 0300               // the two buttons as read gives them, IO bits 10 and 11
+#define CBTN 0200
+#define KSP 0
+#define KGT 01                  // >
+#define KSL 03                  // /
+#define KCOL 06                 // :
+#define KDIV 07                 // the divide sign
+#define K0 010                  // 0, the digits following it to 021
+#define KLA 022                 // a, the letters following it to 053
+#define KLE 026                 // e
+#define KLR 043                 // r
+#define KLV 047                 // v
+#define KLX 051                 // x
+#define KLZ 053                 // z
+#define KNE 054                 // the not equal sign
+#define KTIM 057                // *, the times sign
+#define KEQ 060                 // =
+#define KMIN 062                // -
+#define KARR 064                // the left arrow
+#define KPLS 065                // +
+#define KLT 066                 // <
+#define KDOT 075                // .
+#define KEXC 076                // !
+#define KUE 0126                // E
+#define KQM 0167                // ?
+
+0/
+    jmp go
+
+0100/
+
+// Starts the calculator with every register 0.
+// Every character typed wakes it.
+go,
+    cli
+    ZCSSDT
+    law zbeg
+    dac gop
+go1,
+    dzm i gop
+    idx gop
+    sas [zend]                  // skip when all is cleared
+    jmp go1
+
+// Types the bottom register, then takes the next character.
+mty,
+    jsp tyb
+
+// The main loop.
+// Each character is offered first to the number being typed.
+ml,
+    jsp gtc
+    dac ch
+    lac ovf
+    sza i                       // skip after an overflow
+    jmp ml1
+    dzm ovf
+    jmp mty
+ml1,
+    lac tmd
+    sza                         // skip unless a number had too many digits
+    jmp mtm
+    lac nbn
+    sza i                       // skip within a number
+    jmp mc
+    lac ch
+    sad [ZPNOP]                 // skip unless the backspace
+    jmp mbk
+ml2,
+    jsp fdb
+    sza i                       // skip when it was not taken
+    jmp ml
+    sad [2]                     // skip unless a digit too many
+    jmp mto
+    jsp nfn
+    sza                         // skip when the number was pushed
+    jmp ml
+    jmp mc
+
+// The backspace takes the number's last character back.
+mbk,
+    lac nbn
+    sub [1]
+    dac nbn
+    jsp rpl
+    jmp ml
+
+mto,
+    law 1
+    dac tmd
+    lio [mstm]
+    jsp msg
+    jmp ml
+
+// The character after too many digits.
+mtm,
+    dzm tmd
+    lac ch
+    sad [ZPNOP]                 // skip unless the backspace
+    jmp mt1
+    sas [KLE]                   // skip for E
+    jmp mt2
+    lac nes
+    sza i                       // skip when the digits were the exponent's
+    jmp ml2
+mt2,
+    dzm nbn
+    jmp ml
+mt1,
+    jsp nfn
+    sza                         // skip when the number was pushed
+    jmp ml
+    jmp mty
+
+// A character outside a number.
+mc,
+    lac stp
+    sza                         // skip unless a store waits for its letter
+    jmp mst
+    lac ch
+    sza i                       // skip unless a space
+    jmp ml
+    sad [ZPCR]                  // skip unless the return
+    jmp ml
+    sad [ZPNOP]                 // skip unless the backspace
+    jmp ml
+    jsp let
+    spa                         // skip for a storage register's letter
+    jmp mc1
+    dac rcp
+crc,
+    jsp psh
+    law stk
+    dac cpt
+    lio rcp
+    jsp cpy
+    jmp mty
+mc1,
+    jsp nrs
+    jsp fdb
+    sza i                       // skip unless it begins a number
+    jmp ml
+    law ctb
+    dac gop
+mc2,
+    lac i gop
+    spa                         // skip until the table's end
+    jmp mq
+    sas ch                      // skip at the character
+    jmp mc3
+    idx gop
+    lac i gop
+    dac gop
+    jmp i gop
+mc3,
+    idx gop
+    idx gop
+    jmp mc2
+
+// Answers what is no command.
+mq,
+    lio [msqm]
+    jsp msg
+    jmp ml
+
+// The letter of a store.
+// Spaces before the letter are passed over, and the backspace takes the store back.
+mst,
+    lac ch
+    sza i                       // skip unless a space
+    jmp ml
+    dzm stp
+    sad [ZPNOP]                 // skip unless the backspace
+    jmp ml
+    jsp let
+    spa                         // skip for a storage register's letter
+    jmp mq
+    dac cpt
+    lio [stk]
+    jsp cpy
+    jmp mty
+
+// The commands.
+cad,
+    jsp gab
+    jsp fad
+    jmp cbn
+csb,
+    jsp gab
+    lac ys
+    xor [1]
+    dac ys
+    jsp fad
+    jmp cbn
+cml,
+    jsp gab
+    jsp fml
+    jmp cbn
+cdv,
+    jsp gab
+    dzm dvi
+    jmp cd1
+cid,
+    jsp gab
+    law 1
+    dac dvi
+    jmp cd1
+civ,
+    jsp gba
+    dzm dvi
+    jmp cd1
+cix,
+    jsp gba
+    law 1
+    dac dvi
+cd1,
+    jsp fdv
+// The end of a command on two registers.
+// The result takes their place.
+cbn,
+    dac gop
+    jsp pop
+    lac gop
+    sza                         // skip unless it overflowed
+    jmp cov
+    law stk
+    dac cpt
+    lio [v]
+    jsp cpy
+    jmp mty
+cov,
+    jsp ovm
+    jmp ml
+ceq,
+    jsp psh
+    jmp mty
+cpp,
+    jsp pop
+    jmp mty
+cng,
+    lac stk+NTOP
+    sza i                       // skip unless 0, which has no sign
+    jmp mty
+    lac stk+NSG
+    xor [1]
+    dac stk+NSG
+    jmp mty
+czr,
+    law stk
+    dac gop
+cz1,
+    dzm i gop
+    idx gop
+    sas [stk+NSTK*NWD]          // skip when the stack is cleared
+    jmp cz1
+    jmp mty
+cst,
+    law 1
+    dac stp
+    jmp ml
+crr,
+    law rr
+    dac rcp
+    jmp crc
+cpi,
+    law pic
+    dac rcp
+    jmp crc
+
+// Puts 0 in the bottom register, types the overflow message, and has the next character clear it.
+// Called via jsp.
+// AC and IO are not preserved.
+    local ovx
+ovm,
+    dap ovx
+    law stk
+    jda zer
+    law 1
+    dac ovf
+    lio [msov]
+    jsp msg
+ovx,
+    jmp .
+    endloc
+
+// Returns the address of the storage register whose letter is ch.
+// Called via jsp.
+// AC is the address, negative when ch is not A to L.
+// IO is preserved.
+    local le1, lex, let1
+let,
+    dap lex
+    lac ch
+    sub [KLA]
+    spa                         // skip from A
+    jmp lex
+    dac let1
+    sub [NLET]
+    sma                         // skip to L
+    jmp le1
+    lac let1
+    sal 1s
+    add let1
+    sal 1s                      // times NWD
+    add [lett]
+    jmp lex
+le1,
+    law i 1
+lex,
+    jmp .
+let1,
+    0
+    endloc
+
+// The stack.
+
+// Pushes the stack, leaving the bottom register as it was.
+// The top one is lost.
+// Called via jsp.
+// AC and IO are not preserved.
+    local ps1, psx, psp, psq
+psh,
+    dap psx
+    law stk+NSTK*NWD-1
+    dac psp
+    law stk+NSTK*NWD-NWD-1
+    dac psq
+ps1,
+    lac i psq
+    dac i psp
+    lac psp
+    sub [1]
+    dac psp
+    lac psq
+    sub [1]
+    dac psq
+    sas [stk-1]                 // skip when the bottom one is copied
+    jmp ps1
+psx,
+    jmp .
+psp,
+    0
+psq,
+    0
+    endloc
+
+// Pops the stack.
+// The top register stays, copied into the one below it.
+// Called via jsp.
+// AC and IO are not preserved.
+    local pp1, ppx, ppp, ppq
+pop,
+    dap ppx
+    law stk
+    dac ppp
+    law stk+NWD
+    dac ppq
+pp1,
+    lac i ppq
+    dac i ppp
+    idx ppp
+    idx ppq
+    sas [stk+NSTK*NWD]          // skip when the top one is copied
+    jmp pp1
+ppx,
+    jmp .
+ppp,
+    0
+ppq,
+    0
+    endloc
+
+// Takes the bottom register into Y and the one above it into X (gab), or the other way round (gba).
+// Called via jsp.
+// AC and IO are not preserved.
+    local ga1, gax, gaa
+gba,
+    dap gax
+    law stk
+    lio [stk+NWD]
+    jmp ga1
+gab,
+    dap gax
+    law stk+NWD
+    lio [stk]
+ga1,
+    dac gaa
+    law ym
+    dac cpt
+    jsp cpy
+    law xm
+    dac cpt
+    lio gaa
+    jsp cpy
+gax,
+    jmp .
+gaa,                            // X's register
+    0
+    endloc
+
+// Copies the number (cpy), or the four limbs (cp4), at the address in IO to the address in cpt.
+// Called via jsp.
+// AC and IO are not preserved.
+    local cp1, cp2, cpx, cpf, cpk
+cp4,
+    dap cpx
+    law i 4
+    jmp cp1
+cpy,
+    dap cpx
+    law i NWD
+cp1,
+    dac cpk
+    dio cpf
+cp2,
+    lac i cpf
+    dac i cpt
+    idx cpf
+    idx cpt
+    isp cpk
+    jmp cp2
+cpx,
+    jmp .
+cpf,
+    0
+cpk,
+    0
+    endloc
+
+// Makes the number at the address in AC 0.
+// Called via jda.
+// AC is not preserved, IO is preserved.
+    local ze1, zex, zek
+zer,
+    0
+    dap zex
+    law i NWD
+    dac zek
+ze1,
+    dzm i zer
+    idx zer
+    isp zek
+    jmp ze1
+zex,
+    jmp .
+zek,
+    0
+    endloc
+
+// A number typed.
+
+// Clears W and the words after it that describe the number, to begin one (nrs), or clears W alone
+// (wcl).
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local wc1, wc2, wcx, wcp, wck
+nrs,
+    dap wcx
+    law i nend-w
+    jmp wc1
+wcl,
+    dap wcx
+    law i 010
+wc1,
+    dac wck
+    law w
+    dac wcp
+wc2,
+    dzm i wcp
+    idx wcp
+    isp wck
+    jmp wc2
+wcx,
+    jmp .
+wcp,
+    0
+wck,
+    0
+    endloc
+
+// Offers ch to the number being typed, and keeps it in nbf when it is taken.
+// Called via jsp.
+// AC is 0 when it was taken, 1 when it cannot be part of the number, 2 when it is a digit too many
+// or nbf is full.
+// IO is not preserved.
+    local fb1, fbx, fbp
+fdb,
+    dap fbx
+    lac ch
+    dac fc
+    jsp fed
+    sza                         // skip when taken
+    jmp fbx
+    lac nbn
+    sad [NBMX]                  // skip while nbf has room
+    jmp fb1
+    add [nbf]
+    dac fbp
+    lac ch
+    dac i fbp
+    idx nbn
+    cla
+    jmp fbx
+fb1,
+    jsp rpl
+    law 2
+fbx,
+    jmp .
+fbp,
+    0
+    endloc
+
+// Reads the nbn characters in nbf again from the start, each of which was taken before.
+// Called via jsp.
+// AC and IO are not preserved.
+    local rp1, rpx, rpn, rpp
+rpl,
+    dap rpx
+    lac nbn
+    dac rpn
+    jsp nrs
+    law nbf
+    dac rpp
+rp1,
+    lac rpn
+    sza i                       // skip while characters are left
+    jmp rpx
+    sub [1]
+    dac rpn
+    lac i rpp
+    dac fc
+    idx rpp
+    jsp fed
+    jmp rp1
+rpx,
+    jmp .
+rpn,
+    0
+rpp,
+    0
+    endloc
+
+// Takes the character fc into the number being typed.
+// A mantissa's zeros before its first other digit are not counted among its digits.
+// Called via jsp.
+// AC is 0 when it is taken, 1 when it cannot be part of the number and 2 when it is a digit too
+// many.
+// The number is unchanged unless it is taken.
+// IO is not preserved.
+    local fe1, fe2, fe3, fe4, fe5, fe6, feb, fee, fey, fen, fet, fex, fed1
+fed,
+    dap fex
+    lac fc
+    sad [KLE]                   // skip unless E
+    jmp fee
+    sub [K0]
+    dac fed1
+    lac nes
+    sza                         // skip in the mantissa
+    jmp fe4
+    lac nsp
+    sza                         // skip unless a space ended the mantissa
+    jmp feb
+    lac fc
+    sza i                       // skip unless a space
+    jmp fe1
+    sad [KDOT]                  // skip unless the point
+    jmp fe2
+    sad [KLT]                   // skip unless <
+    jmp fe3
+    lac fed1
+    spa                         // skip from 0
+    jmp fen
+    sub [012]
+    sma                         // skip to 9
+    jmp fen
+    lac nsd
+    sad [NDIG]                  // skip while a digit has room
+    jmp fet
+    ior fed1
+    sza i                       // skip unless a leading 0
+    jmp fe6
+    lac fed1
+    dac scy
+    lio [w]
+    jsp shl
+    idx nsd
+fe6,
+    law 1
+    dac nny
+    lac npt
+    sza i                       // skip after the point
+    jmp fey
+    lac nq
+    sub [1]
+    dac nq
+    jmp fey
+// A space ends the mantissa, but E may follow.
+fe1,
+    lac nny
+    sza i                       // skip when digits came before
+    jmp fen
+    law 1
+    dac nsp
+    jmp fey
+feb,
+    lac fc
+    sza                         // skip for another space
+    jmp fen
+    jmp fey
+fe2,
+    lac npt
+    sza                         // skip unless a point came already
+    jmp fen
+    law 1
+    dac npt
+    jmp fey
+fe3,
+    lac nsg
+    ior nny
+    ior npt
+    sza                         // skip at the number's start
+    jmp fen
+    law 1
+    dac nsg
+    jmp fey
+fee,
+    lac nes
+    sza                         // skip unless an E came already
+    jmp fen
+    lac nny
+    sza i                       // skip when digits came before
+    jmp fen
+    law 1
+    dac nes
+    jmp fey
+// The exponent.
+fe4,
+    lac fc
+    sza i                       // skip unless a space
+    jmp fe5
+    sad [KLT]                   // skip unless <
+    jmp fe5
+    lac fed1
+    spa                         // skip from 0
+    jmp fen
+    sub [012]
+    sma                         // skip to 9
+    jmp fen
+    lac nev
+    sub [012]
+    sma                         // skip while a digit has room
+    jmp fet
+    lac nev
+    sal 2s
+    add nev
+    sal 1s
+    add fed1
+    dac nev
+    law 1
+    dac ney
+    jmp fey
+// Spaces and < come only before the exponent's digits, and nothing between < and them.
+fe5,
+    lac neg
+    ior ney
+    sza                         // skip at the exponent's start
+    jmp fen
+    lac fc
+    sza                         // skip for a space
+    law 1
+    dac neg
+fey,
+    cla
+    jmp fex
+fen,
+    law 1
+    jmp fex
+fet,
+    law 2
+fex,
+    jmp .
+fed1,                           // the digit's value
+    0
+    endloc
+
+// Ends the number being typed and pushes it.
+// A number without digits is answered ?, one past the range is an overflow, and one below the range
+// is 0.
+// Called via jsp.
+// AC is 0 when it was pushed, else 1, and the character that ended it is then to be dropped.
+// IO is not preserved.
+    local nf1, nf2, nf3, nfq, nfy, nfx
+nfn,
+    dap nfx
+    dzm nbn
+    lac nny
+    sza i                       // skip when it has digits
+    jmp nfq
+    lac nes
+    sza i                       // skip when it has an exponent
+    jmp nf1
+    lac ney
+    sza i                       // skip when that has digits
+    jmp nfq
+nf1,
+    lac neg
+    sza i                       // skip for a negative exponent
+    jmp nf2
+    lac nev
+    cma
+    jmp nf3
+nf2,
+    lac nev
+nf3,
+    add nq
+    dac wq
+    lac nsg
+    dac ws
+    jsp psh
+    jsp nrm
+    sza i                       // skip on an overflow
+    jmp nfy
+    jsp ovm
+    law 1
+    jmp nfx
+nfq,
+    lio [msqm]
+    jsp msg
+    law 1
+    jmp nfx
+nfy,
+    law stk
+    dac cpt
+    lio [v]
+    jsp cpy
+    cla
+nfx,
+    jmp .
+    endloc
+
+// The arithmetic.
+// Each operation is on X and Y, its result left in V.
+// W is a result being worked, eight limbs from the lowest, with its sign in ws.
+// Its value is those 32 digits times 10 to the wq.
+
+// Makes V the number W is, rounded half up to 14 digits, or 0 when it is below the range.
+// Called via jsp.
+// AC is 1 on an overflow, else 0.
+// IO is not preserved.
+    local nr1, nr2, nr3, nr4, nr5, nr6, nrz, nro, nrx, nrk
+nrm,
+    dap nrx
+    law i 010
+    dac nrk
+// The top limb is given two digits, by whole limbs and then by single digits.
+// No digit but 0 is shifted out at the right.
+nr1,
+    lac w+7
+    sza                         // skip while it is empty
+    jmp nr3
+    isp nrk                     // skip when W is 0
+    jmp nr2
+    jmp nrz
+nr2,
+    lac w+6
+    dac w+7
+    lac w+5
+    dac w+6
+    lac w+4
+    dac w+5
+    lac w+3
+    dac w+4
+    lac w+2
+    dac w+3
+    lac w+1
+    dac w+2
+    lac w
+    dac w+1
+    dzm w
+    lac wq
+    sub [4]
+    dac wq
+    jmp nr1
+nr3,
+    lac w+7
+    sub [0d100]
+    spa                         // skip for three digits or more
+    jmp nr4
+    dzm scy
+    lio [w+7]
+    jsp shr
+    lio [w+3]
+    jsp shr
+    idx wq
+    jmp nr3
+nr4,
+    lac w+7
+    sub [012]
+    sma                         // skip for one digit
+    jmp nr5
+    dzm scy
+    lio [w]
+    jsp shl
+    lio [w+4]
+    jsp shl
+    lac wq
+    sub [1]
+    dac wq
+    jmp nr4
+nr5,
+    lac w+3
+    sub [LHALF]
+    spa                         // skip when it rounds up
+    jmp nr6
+    idx w+4
+    sas [LB]                    // skip on a carry, here and below
+    jmp nr6
+    dzm w+4
+    idx w+5
+    sas [LB]
+    jmp nr6
+    dzm w+5
+    idx w+6
+    sas [LB]
+    jmp nr6
+    dzm w+6
+    idx w+7
+    sas [0d100]                 // skip when rounding made 15 digits
+    jmp nr6
+    law 012
+    dac w+7
+    idx wq
+nr6,
+    lac wq
+    add [020]                   // for the four limbs below m
+    dac wq
+    sub [QHIGH+1]
+    sma                         // skip unless past the range
+    jmp nro
+    add [QHIGH+1+QLOW]
+    spa                         // skip unless below the range
+    jmp nrz
+    law v
+    dac cpt
+    lio [w+4]
+    jsp cp4
+    lac wq
+    dac v+NQ
+    lac ws
+    dac v+NSG
+    cla
+    jmp nrx
+nrz,
+    law v
+    jda zer
+    cla
+    jmp nrx
+nro,
+    law 1
+nrx,
+    jmp .
+nrk,
+    0
+    endloc
+
+// Shifts four limbs left a digit, the lowest at the address in IO.
+// The digit in scy comes in, and the one going out is left there.
+// Called via jsp.
+// AC and IO are not preserved.
+    local sl1, slx, slp, sln, slt
+shl,
+    dap slx
+    dio slp
+    law i 4
+    dac sln
+sl1,
+    lac i slp
+    mul [012]
+    div [LB]
+    jmp mq                      // never taken
+    dac slt
+    lai
+    add scy
+    dac i slp
+    lac slt
+    dac scy
+    idx slp
+    isp sln
+    jmp sl1
+slx,
+    jmp .
+slp,
+    0
+sln,
+    0
+slt,
+    0
+    endloc
+
+// Shifts four limbs right a digit, the highest at the address in IO.
+// The digit in scy comes in, and the one going out is left there.
+// Called via jsp.
+// AC and IO are not preserved.
+    local sr1, srx, srp, srn
+shr,
+    dap srx
+    dio srp
+    law i 4
+    dac srn
+sr1,
+    lac scy
+    mul [LB]
+    rcl 9s
+    rcl 8s                      // the product, below 2^17, to AC
+    add i srp
+    scr 9s
+    scr 8s                      // and as div's dividend
+    div [012]
+    jmp mq                      // never taken
+    dac i srp
+    dio scy
+    lac srp
+    sub [1]
+    dac srp
+    isp srn
+    jmp sr1
+srx,
+    jmp .
+srp,
+    0
+srn,
+    0
+    endloc
+
+// Compares the limbs of X and Y.
+// Called via jsp.
+// AC is below 0 when X's are the less, 0 when they are equal, else above 0.
+// IO is preserved.
+    local cmx
+cmp,
+    dap cmx
+    lac xm+3
+    sub ym+3
+    sza                         // skip while they are equal, here and below
+    jmp cmx
+    lac xm+2
+    sub ym+2
+    sza
+    jmp cmx
+    lac xm+1
+    sub ym+1
+    sza
+    jmp cmx
+    lac xm
+    sub ym
+cmx,
+    jmp .
+    endloc
+
+// Adds the limbs from lpq to those from lpp, from the lowest, the result going to those from lpr.
+// With lpm 777777 it subtracts the limbs from lpq instead.
+// lpn is the count of limbs, negative.
+// A carry out of the last limb must not arise, since it is dropped.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+// lpp, lpq, lpr and lpn are not preserved.
+    local ls1, ls2, ls3, ls4, lsx, lcy
+las,
+    dap lsx
+    dzm lcy
+ls1,
+    lac i lpq
+    xor lpm
+    add i lpp
+    add lcy
+    dzm lcy
+    spa                         // skip unless it borrows
+    jmp ls2
+    sub [LB]
+    spa                         // skip when it carries
+    jmp ls3
+    dac i lpr
+    idx lcy
+    jmp ls4
+ls2,
+    add [LB]
+    dac i lpr
+    law i 1
+    dac lcy
+    jmp ls4
+ls3,
+    add [LB]
+    dac i lpr
+ls4,
+    idx lpp
+    idx lpq
+    idx lpr
+    isp lpn
+    jmp ls1
+lsx,
+    jmp .
+lcy,
+    0
+    endloc
+
+// Makes V = X + Y.
+// X is made the one of larger magnitude, and Y is lined up with it 16 digits down in W.
+// All of Y fits there unless its q is 16 or more below X's, when Y is below X's rounding.
+// Called via jsp.
+// AC is 1 on an overflow, else 0.
+// IO is not preserved.
+    local fa1, fa2, fa3, fa4, fa8, fa9, fax, fac
+fad,
+    dap fax
+    lac ym+NTOP
+    sza i                       // skip unless Y is 0
+    jmp fa9
+    lac xm+NTOP
+    sza i                       // skip unless X is 0
+    jmp fa8
+    lac xq
+    sub yq
+    sza                         // skip when the q's are equal
+    jmp fa1
+    jsp cmp
+fa1,
+    spa                         // skip when X's magnitude is Y's or more
+    jsp xsw
+    lac xq
+    sub yq
+    dac fac
+    sub [020]
+    sma                         // skip unless Y is too small to count
+    jmp fa9
+    jsp wcl
+// Y's place in W, a limb down for each four digits of the difference.
+    lac fac
+    sar 2s
+    cma
+    add [w+4]
+    dac cpt
+    lio [ym]
+    jsp cp4
+fa2,
+    lac fac
+    and [3]
+    sza i                       // skip while digits remain
+    jmp fa3
+    lac fac
+    sub [1]
+    dac fac
+    dzm scy
+    lio [w+7]
+    jsp shr
+    lio [w+3]
+    jsp shr
+    jmp fa2
+fa3,
+    law xz
+    dac lpp
+    law w
+    dac lpq
+    dac lpr
+    law i 010
+    dac lpn
+    lac xs
+    dac ws
+    xor ys
+    sza                         // skip when the signs agree
+    law i 0
+    dac lpm
+    jsp las
+    lac xq
+    sub [020]
+    dac wq
+    jsp nrm
+    jmp fax
+fa8,
+    jsp xsw
+fa9,
+    law v
+    dac cpt
+    lio [xm]
+    jsp cpy
+    cla
+fax,
+    jmp .
+fac,                            // the digits Y is to be shifted
+    0
+    endloc
+
+// Swaps X and Y.
+// Called via jsp.
+// AC and IO are not preserved.
+    local xs1, xsx, xsp, xsq, xsn
+xsw,
+    dap xsx
+    law xm
+    dac xsp
+    law ym
+    dac xsq
+    law i NWD
+    dac xsn
+xs1,
+    lac i xsp
+    lio i xsq
+    dac i xsq
+    dio i xsp
+    idx xsp
+    idx xsq
+    isp xsn
+    jmp xs1
+xsx,
+    jmp .
+xsp,
+    0
+xsq,
+    0
+xsn,
+    0
+    endloc
+
+// Makes V = X * Y from the sixteen products of their limbs.
+// Called via jsp.
+// AC is 1 on an overflow, else 0.
+// IO is not preserved.
+    local fm1, fm2, fm3, fm4, fmx, fmp, fmq, fmw, fmo, fmi, fmj, fmh, fmt, fmc
+fml,
+    dap fmx
+    jsp wcl
+    lac xs
+    xor ys
+    dac ws
+    lac xq
+    add yq
+    dac wq
+    law xm
+    dac fmp
+    law w
+    dac fmo
+    law i 4
+    dac fmi
+// Adds a limb of X times all of Y into W, from the place of X's limb.
+fm1,
+    law ym
+    dac fmq
+    lac fmo
+    dac fmw
+    dzm fmc
+    law i 4
+    dac fmj
+fm2,
+    lac i fmp
+    mul i fmq
+    div [LB]
+    jmp mq                      // never taken
+    dac fmh
+    lai
+    add i fmw
+    add fmc
+fm3,
+    dac fmt
+    sub [LB]
+    spa                         // skip while it carries
+    jmp fm4
+    idx fmh
+    lac fmt
+    sub [LB]
+    jmp fm3
+fm4,
+    lac fmt
+    dac i fmw
+    lac fmh
+    dac fmc
+    idx fmq
+    idx fmw
+    isp fmj
+    jmp fm2
+    lac fmc
+    dac i fmw
+    idx fmp
+    idx fmo
+    isp fmi
+    jmp fm1
+    jsp nrm
+fmx,
+    jmp .
+fmp,                            // X's limb
+    0
+fmq,                            // Y's
+    0
+fmw,                            // the place in W
+    0
+fmo,                            // and where the row began
+    0
+fmi,
+    0
+fmj,
+    0
+fmh,                            // the product's high part
+    0
+fmt,
+    0
+fmc,                            // the carry
+    0
+    endloc
+
+// Makes V = X / Y and rr the remainder, of X's sign, by long division a digit at a time.
+// The quotient has 14 digits, or is an integer when dvi is set.
+// Called via jsp.
+// AC is 1 on an overflow, a division by 0 or an integer past 14 digits, else 0.
+// When AC is 1, rr is left as it was.
+// IO and X are not preserved.
+    local fv1, fv2, fv3, fv4, fv5, fv6, fv7, fv8, fvs, fvo, fvx, fvl, fvk, fvd, fvr
+fdv,
+    dap fvx
+    lac ym+NTOP
+    sza i                       // skip unless Y is 0
+    jmp fvo
+    lac xm+NTOP
+    sza i                       // skip unless X is 0
+    jmp fvs
+    jsp cmp
+    dzm fvl
+    spa                         // skip when the first digit is not 0
+    idx fvl
+    lac dvi
+    sza                         // skip unless an integer is wanted
+    jmp fv1
+    law NDIG-1
+    add fvl
+    dac fvk
+    jmp fv2
+fv1,
+    lac xq
+    sub yq
+    dac fvk
+    spa                         // skip unless X is below Y
+    jmp fvs
+    sub fvl
+    sub [NDIG]
+    sma                         // skip through 14 digits
+    jmp fvo
+// fvk is the digits after the first, the powers of ten X is taken up by.
+fv2,
+    jsp wcl
+    lac xs
+    xor ys
+    dac ws
+    lac xq
+    sub fvk
+    dac fvr
+    sub yq
+    dac wq
+    lac fvk
+    add [1]
+    cma
+    dac fvk
+fv3,
+    dzm fvd
+fv4,
+    jsp cmp
+    spa                         // skip while Y goes
+    jmp fv5
+    law xm
+    dac lpp
+    dac lpr
+    law ym
+    dac lpq
+    law i 4
+    dac lpn
+    law i 0
+    dac lpm
+    jsp las
+    idx fvd
+    jmp fv4
+fv5,
+    lac fvd
+    dac scy
+    lio [w]
+    jsp shl
+    isp fvk                     // skip after the last digit
+    jmp fv6
+    jmp fv7
+fv6,
+    dzm scy
+    lio [xm]
+    jsp shl
+    jmp fv3
+// The quotient is kept while the remainder, left in X, is made a number.
+fv7,
+    jsp nrm
+    sza                         // skip unless it overflowed
+    jmp fvo
+    law fvq
+    dac cpt
+    lio [v]
+    jsp cpy
+    jsp wcl
+    law w
+    dac cpt
+    lio [xm]
+    jsp cp4
+    lac fvr
+    dac wq
+    lac xs
+    dac ws
+    jsp nrm
+    law rr
+    dac cpt
+    lio [v]
+    jsp cpy
+    law v
+    dac cpt
+    lio [fvq]
+    jsp cpy
+    jmp fv8
+// The quotient is 0, and X is all remainder.
+fvs,
+    law rr
+    dac cpt
+    lio [xm]
+    jsp cpy
+    law v
+    jda zer
+fv8,
+    cla
+    jmp fvx
+fvo,
+    law 1
+fvx,
+    jmp .
+fvl,                            // 1 when the first digit is 0
+    0
+fvk,
+    0
+fvd,                            // the quotient's digit
+    0
+fvr,                            // the remainder's q
+    0
+    endloc
+
+// Typing.
+
+// Types a space, the bottom register and a return.
+// The number is its sign and its digits with the point placed, while the point falls within 3
+// places before the first digit and 14 after it.
+// The last zeros after the point are left off.
+// Otherwise it is the first digit, the point and the rest, E and the power of ten.
+// Called via jsp.
+// AC and IO are not preserved.
+    local tv1, tv2, tv3, tv4, tv5, tv6, tv7, tf1, tf2, tz1, tve, te0, te1, te2, te3, tvc, tvx, \
+        tvp, tvq, tvd, tvk, tvj, tvl, tvn, tvi
+tyb,
+    dap tvx
+    lio [KSP]
+    jsp och
+    lac stk+NTOP
+    sza                         // skip for 0
+    jmp tv1
+    lio [K0]
+    jsp och
+    jmp tvc
+tv1,
+    lac stk+NSG
+    sza i                       // skip when negative
+    jmp tv2
+    lio [KMIN]
+    jsp och
+// Puts the digits into dg from the last, four from each limb, so that dg's first two are 0.
+tv2,
+    law dg+017
+    dac tvp
+    law stk
+    dac tvq
+    law i 4
+    dac tvk
+tv3,
+    lac i tvq
+    dac tvd
+    law i 4
+    dac tvj
+tv4,
+    lac tvd
+    scr 9s
+    scr 8s                      // the limb as div's dividend
+    div [012]
+    jmp mq                      // never taken
+    dac tvd
+    dio i tvp
+    lac tvp
+    sub [1]
+    dac tvp
+    isp tvj
+    jmp tv4
+    idx tvq
+    isp tvk
+    jmp tv3
+// tvl is the last digit not 0, and tvn is the count of digits before the point.
+    law NDIG-1
+    dac tvl
+tv5,
+    lac tvl
+    add [dg+2]
+    dac tvp
+    lac i tvp
+    sza                         // skip for a 0
+    jmp tv6
+    lac tvl
+    sub [1]
+    dac tvl
+    jmp tv5
+tv6,
+    dzm tvi
+    lac stk+NQ
+    add [NDIG]
+    dac tvn
+    sub [1]
+    spa                         // skip when a digit comes before the point
+    jmp tv7
+    sub [NDIG]
+    sma                         // skip unless more than 14 digits come before it
+    jmp tve
+tf1,
+    lac tvi
+    sub tvn
+    sma                         // skip while before the point
+    jmp tf2
+    jsp tdg
+    jmp tf1
+tf2,
+    lac tvl
+    sub tvn
+    spa                         // skip when digits not 0 come after the point
+    jmp tvc
+    lio [KDOT]
+    jsp och
+    jsp tdr
+    jmp tvc
+// The point before the first digit, within 3 places, with zeros between them.
+tv7,
+    lac tvn
+    add [3]
+    spa                         // skip within 3 places
+    jmp tve
+    lio [KDOT]
+    jsp och
+tz1,
+    lac tvn
+    sza i                       // skip while zeros remain
+    jmp te0
+    lio [K0]
+    jsp och
+    idx tvn
+    jmp tz1
+te0,
+    jsp tdr
+    jmp tvc
+// The exponent form.
+tve,
+    jsp tdg
+    lac tvl
+    sza i                       // skip when more digits follow
+    jmp te1
+    lio [KDOT]
+    jsp och
+    jsp tdr
+te1,
+    lio [KUE]
+    jsp och
+    lac tvn
+    sub [1]
+    dac tvn
+    sma                         // skip for a negative power
+    jmp te2
+    cma
+    dac tvn
+    lio [KMIN]
+    jsp och
+te2,
+    lac tvn
+    scr 9s
+    scr 8s
+    div [012]
+    jmp mq                      // never taken
+    dio tvn
+    sza i                       // skip when there are tens
+    jmp te3
+    add [K0]
+    lia
+    jsp och
+te3,
+    lac tvn
+    add [K0]
+    lia
+    jsp och
+tvc,
+    lio [ZPCR]
+    jsp och
+tvx,
+    jmp .
+tvp,                            // the digit's place in dg
+    0
+tvq,                            // the limb
+    0
+tvd,                            // and what is left of it
+    0
+tvk,
+    0
+tvj,
+    0
+
+// Types digit tvi and steps tvi (tdg), or the digits from tvi through tvl (tdr).
+// Called via jsp.
+// AC and IO are not preserved.
+    addlocal td1, tdx, tdy
+tdg,
+    dap tdx
+    lac tvi
+    add [dg+2]
+    dac tvp
+    lac i tvp
+    add [K0]
+    lia
+    jsp och
+    idx tvi
+tdx,
+    jmp .
+tdr,
+    dap tdy
+td1,
+    lac tvl
+    sub tvi
+    spa                         // skip while digits remain
+    jmp tdy
+    jsp tdg
+    jmp td1
+tdy,
+    jmp .
+tvl,
+    0
+tvn,
+    0
+tvi,                            // the digit being typed
+    0
+    endloc
+
+// Types the message at the address in IO, a character a word, which a negative word ends.
+// Called via jsp.
+// AC and IO are not preserved.
+    local mg1, mgx, mgp
+msg,
+    dap mgx
+    dio mgp
+mg1,
+    lac i mgp
+    spa                         // skip until the end
+    jmp mgx
+    lia
+    idx mgp
+    jsp och
+    jmp mg1
+mgx,
+    jmp .
+mgp,
+    0
+    endloc
+
+// Types the character in IO, with the case code its case needs.
+// Space and return have no case.
+// Called via jsp.
+// AC and IO are not preserved.
+    local oc1, occ, ocl, ocx
+och,
+    dap ocx
+    dio occ
+    lac occ
+    and [077]
+    dac ocl
+    sza i                       // skip unless a space
+    jmp oc1
+    sad [ZPCR]                  // skip unless a return
+    jmp oc1
+    lac occ
+    and [ZCUPR]
+    sad tcs                     // skip when the case changes
+    jmp oc1
+    dac tcs
+    lio [ZPLWS]
+    sza                         // skip for the lower case
+    lio [ZPUPS]
+    ZCTYPE
+oc1,
+    lio ocl
+    ZCTYPE
+ocx,
+    jmp .
+occ,
+    0
+ocl,
+    0
+    endloc
+
+// Waits for the next character typed.
+// A letter is given in the lower case, and another character has ZCUPR in the upper case.
+// CBTN is added when a control button was held.
+// The space, the tab, the return and the backspace are given as their codes alone.
+// Called via jsp.
+// AC is the character, IO is not preserved.
+    local gt1, gt2, gt3, gt4, gt5, gtr, gtl, gtx
+gtc,
+    dap gtx
+gt1,
+    ZCREAD
+    dio gtr
+    lac gtr
+    and [077]
+    dac gtl
+    sad [ZPUPS]                 // skip unless the upper case
+    jmp gt2
+    sad [ZPLWS]                 // skip unless the lower case
+    jmp gt3
+    sza i                       // skip unless a space
+    jmp gtx
+    sad [ZPTAB]                 // skip unless a tab
+    jmp gtx
+    sad [ZPCR]                  // skip unless a return
+    jmp gtx
+    sad [ZPNOP]                 // skip unless the backspace
+    jmp gtx
+    sub [KLA]
+    spa                         // skip from A
+    jmp gt4
+    sub [032]
+    spa                         // skip past Z
+    jmp gt5
+gt4,
+    lac gtl
+    ior scs
+    dac gtl
+gt5,
+    lac gtr
+    and [CBTI]
+    sza                         // skip without a button
+    law CBTN
+    ior gtl
+gtx,
+    jmp .
+gt2,
+    law ZCUPR
+    dac scs
+    jmp gt1
+gt3,
+    dzm scs
+    jmp gt1
+gtr,
+    0
+gtl,
+    0
+    endloc
+
+// The commands that are not storage registers' letters, each a character and its routine.
+ctb,
+    KPLS
+    cad
+    KMIN
+    csb
+    KTIM
+    cml
+    KDIV
+    cdv
+    KCOL
+    cdv
+    KSL
+    cid
+    KLV
+    civ
+    KLX
+    cix
+    KEQ
+    ceq
+    KGT
+    cpp
+    KNE
+    cng
+    KEXC
+    cng
+    KLZ
+    czr
+    ZPTAB
+    cst
+    KARR
+    cst
+    KLR
+    crr
+    CBTN+K0+3
+    cpi
+    CBTN+ZCUPR+K0+3
+    cpi
+    0777777
+
+// pi, 3.1415926535898.
+pic,
+    0d5898
+    0d2653
+    0d4159
+    0d31
+    0777777-0d13
+    0
+
+// The messages, each after a space and with its return.
+msqm,
+    KSP; KQM; ZPCR; 0777777
+msov,                           // Overflow
+    KSP; 0140; 047; 026; 043; 027; 035; 040; 050; ZPCR; 0777777
+mstm,                           // Too many digits
+    KSP; 0145; 040; 040; KSP; 036; 022; 037; 052; KSP; 025; 032; 030; 032; 045; 044; ZPCR; 0777777
+
+gop,                            // a pointer
+    0
+rcp,                            // the number a recall pushes
+    0
+ch,                             // the character typed
+    0
+fc,                             // the one fed takes
+    0
+cpt,                            // where cpy and cp4 copy to
+    0
+scy,                            // the digit shl and shr carry
+    0
+dvi,                            // 1 for the integer division
+    0
+lpp,                            // las's
+    0
+lpq,
+    0
+lpr,
+    0
+lpn,
+    0
+lpm,
+    0
+
+    constants
+
+// Not on the tape, and cleared at the start.
+zbeg,
+stk,                            // the stack, from the bottom register
+    table NSTK*NWD
+lett,                           // the storage registers
+    table NLET*NWD
+rr,                             // R
+    table NWD
+xz,                             // four limbs of 0 below X, for fad
+    table 4
+xm,                             // the operands
+    table 4
+xq,
+    table 1
+xs,
+    table 1
+ym,
+    table 4
+yq,
+    table 1
+ys,
+    table 1
+v,                              // the result
+    table NWD
+fvq,                            // fdv's quotient
+    table NWD
+w,                              // W, where fed gathers a mantissa in the low half
+    table 010
+nsg,                            // 1 when the number being typed is negative
+    table 1
+nny,                            // 1 once the mantissa has a digit
+    table 1
+nsd,                            // its digits, leading zeros not counted
+    table 1
+npt,                            // 1 after the point
+    table 1
+nq,                             // minus the digits after the point
+    table 1
+nsp,                            // 1 after a space
+    table 1
+nes,                            // 1 in the exponent
+    table 1
+neg,                            // 1 when the exponent is negative
+    table 1
+ney,                            // 1 once the exponent has a digit
+    table 1
+nev,                            // the exponent's value
+    table 1
+nend,
+wq,
+    table 1
+ws,
+    table 1
+dg,                             // the digits typed
+    table 020
+nbf,                            // the characters of the number being typed
+    table NBMX
+nbn,                            // and their count, 0 outside a number
+    table 1
+stp,                            // 1 while a store waits for its letter
+    table 1
+tmd,                            // 1 after too many digits
+    table 1
+ovf,                            // 1 after an overflow
+    table 1
+scs,                            // the case read gave last, 0 or ZCUPR
+    table 1
+tcs,                            // the case type has
+    table 1
+zend,
+
+start go

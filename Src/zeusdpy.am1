@@ -1,0 +1,4039 @@
+// The display service of Zeus, in bank ZBDSV (10).
+// Core 3 holds the display buffers, one segment for each Philco console, laid out when Zeus starts.
+// The selects in the segments show them on their consoles, and the 131M channel sends them to the
+// displays once a tick.
+// The service also carries out a program's references to its buffer, draws the page printer from
+// each display console's output, and files the keyboards' keys.
+// The bootstrap reads the bank from drum field ZFCOR10 with the others.
+//
+// Included by zeuscore.am1.
+// Its routines run from zinit or at a break level, always with extend mode on.
+// Bank 0 and bank ZBEXT call one with `jsp i [name:ZBDSV]`.
+// The routine saves the full return address with `dac` and returns with `jmp i` through it.
+// Its direct references are to bank ZBDSV.
+// It reaches core 3 through pointers that carry bank ZBDPY, and this bank's tables through pointers
+// tagged with ZBDSV.
+// A picture needs READ on, philcoread=on in pidp1.config.
+// Without READ, rlm leaves IO 0, which reads as a busy channel, so no transfer is ever started, and
+// rkb gives no key.
+// Each break level has separate words.
+// Those named zdzbk... serve ZCHPEN, those named zdyb... serve ZCHKBD, and those named zdyi...
+// serve level 12.
+// The tick (17) and the trap (16) never break each other and share the rest.
+//
+// A buffer's window is the part of the buffer that is shown.
+// It is c words from the program's word s, and none when c is 0.
+// The window from word 0 is shown by the segment's second word, the select.
+// Any other window is shown by a select planted at the program's word s-1 and a ZDOFF at s+c, when
+// s+c is inside the buffer.
+// The program's words at those two places are kept in the shadows until the window changes.
+// The window that sim and swm set is the free buffer's (zdfws, zdfwc).
+// It is shown in free mode, while the entire page printer is shown in page printer mode.
+// Before an exchange the planted words are given back, and the new mode's window is planted when
+// the exchange ends (zdxch, zdvxe).
+// The transfer runs from the first segment with a window to the last, the segments between
+// included.
+// A segment draws nothing while its console is not selected.
+//
+// Each buffer has a second on the drum (M39 p13), its copy, on field ZFDPY or ZFDP2 at the drum
+// address of its core 3 address.
+// An exchange reads the copy into core 3 while writing core 3's words to the other field, so no
+// field is read and written at the same time.
+// Only the program words move, and the segment's two THOR words stay in core 3.
+// The mode is which buffer is in core 3, the page printer in page printer mode or the free buffer
+// in free mode.
+// A program changes the mode by free and page (zdmde) or by a store (zdref), and waits for the
+// exchange.
+// The tick changes the mode for typing and for the Interpreter (zdvps), and starts the exchange
+// itself when the drum is free (zdvxs, ZDXMK).
+//
+// The page printer (M39 p13) is ZPLNS line slots.
+// Each slot places its line with a type 2 word, so a scroll rewrites only those words.
+// The page printer's state is kept per buffer in zdvst.
+// It is the bottom line's slot, the codes and characters in that line, its case, and where its next
+// code goes.
+// The pass over the page printers runs at a tick when output was put in a display console's ring, a
+// key was filed or something was left waiting.
+// Each of these sets zdvrq and the console's word in cpnd, and the pass visits those consoles
+// alone.
+// Every ZDVSWP ticks the pass visits all the consoles, which finds an Interpreter's call that ended
+// with nothing typed.
+// An idle tick therefore costs a few instructions.
+// A pass draws ZDVBG entries at most, over all the consoles, so a tick ends in time.
+// The rest waits for the next pass, which begins at the console after the one the count ran out on.
+// zoutp does not ask for the pass, since every pass of level 12 stores zoutp anew, for the
+// teletypes alone.
+
+#define ZDVSW 6                 // words of a page printer's state (zdvsb to zdvsl)
+#define ZDVSWP 020              // ticks between the page printers' sweeps over every console
+#define ZDVBG 020               // entries the page printers draw a tick, about 0.9 ms each
+#define ZDVNL 3                 // entries more that a new line counts as
+
+bank ZBDSV
+0100/
+
+// Lays out core 3 with no buffer shown.
+// Each segment's first word is ZDOFF.
+// Its second word and every program word are ZDNOP, which draws nothing.
+// Core 3 past the last segment is cleared.
+// Every window, shadow and count in this bank is cleared, so every buffer is in page printer mode
+// with its copy on ZFDPY.
+// All of core 3 is then written to ZFDPY, so each buffer's copy also starts empty.
+// Each buffer is then laid out as an empty page printer.
+// Each display console is connected, and the keyboards' and the pens' channels are armed.
+// Called via jsp i from zxinit, with breaks off.
+// AC and IO are not preserved.
+    local zdi1, zdi2, zdi3, zdi4, zdi5, zdi6, zdi7, zdinx
+zdini,
+    dac zdinx
+    lac [ZDBUF]
+    dac zdp
+zdi1,
+    lac zdp
+    add [ZDSEG]
+    dac zdq
+    lac [ZDOFF]
+    dac i zdp
+    idx zdp
+zdi2,
+    lac [ZDNOP]
+    dac i zdp
+    idx zdp
+    sas zdq                     // skip at the segment's end
+    jmp zdi2
+    sas [ZDEND]                 // skip past the last segment
+    jmp zdi1
+zdi3,
+    dzm i zdp
+    idx zdp
+    sas [ZDBUF+010000]          // skip when core 3 is done
+    jmp zdi3
+    lac [zdtab:ZBDSV]
+    dac zdp
+zdi4,
+    dzm i zdp
+    idx zdp
+    sas [zdtbe:ZBDSV]           // skip past the tables
+    jmp zdi4
+
+// The write starts at the drum's position plus 77, so the 250 us settle costs no revolution.
+// Drum word k still meets core 3's word k, since the core address wraps within the bank.
+// The wait runs here, in a memory group the transfer does not use, so the crosspoint gives it every
+// cycle.
+    dra
+    lai
+    add [77]
+    and [7777]
+    dac zdp
+    lia
+    dia                         // no read
+    lio [drmwrt | (ZFDPY<<0d12)]        // count 0 is the entire track
+    dwc
+    lac zdp
+    ior [ZBDPY<<0d12]
+    lia
+    dcl
+zdi5,
+    cks
+    lai
+    and [cksdrm]
+    sza                         // skip when the drum is no longer busy
+    jmp zdi5
+
+// The page printers are laid out, the consoles connected, and the keyboards' and the pens' breaks
+// armed.
+// Nothing is under way.
+    dzm zdbn
+zdi6,
+    jsp zdppi
+    lac zdbn
+    add [zdfwc:ZBDSV]
+    dac zdp
+    lac [ZDPGW]
+    dac i zdp                   // the free buffer's window, all of the buffer until swm
+    idx zdbn
+    sas [ZNDPY]                 // skip past the last buffer
+    jmp zdi6
+    law ZNTTY
+    dac zdbn
+zdi7,
+    ZCUP(cst, zdbn, zdp)
+    law 1
+    dac i zdp
+    idx zdbn
+    sas [ZNCON]                 // skip past the last display console
+    jmp zdi7
+    lac [ZNIL]
+    dac zdctu
+    dac zdxbf
+    dac zdvlo
+    dac zdvwb
+    asc (ZCHKBD<<6)
+    asc (ZCHPEN<<6)
+    jmp i zdinx
+
+zdinx, 0
+    endloc
+
+// Does the tick's display work.
+// Finishes an exchange that has ended (zdvxe).
+// Draws the page printers and finds the modes they need (zdvps), for those that ask when zdvrq is
+// set, and for all when ZDVSWP ticks have passed.
+// Starts an exchange for a mode when the drum is free (zdvxs).
+// Then starts the 131M's transfer over every segment with a window.
+// When the last transfer is still running, this tick's is skipped.
+// Counts the transfers started in zdpas and the ticks skipped in zdbsy.
+// Called via jsp i from the tick, level 17, before the tick looks at zoutp and before zwake.
+// AC and IO are not preserved.
+    local zdt1, zdt2, zdtx
+zdtck,
+    dac zdtx
+    jsp zdvxe
+    dzm zdval
+    isp zdvtk                   // skip when the sweep is due
+    jmp zdt2
+    law i ZDVSWP
+    dac zdvtk
+    dac zdval
+zdt2,
+    lac zdvrq
+    ior zdval
+    sza                         // skip unless output, a key, the last pass or the sweep asks
+    jsp zdvps
+    jsp zdvxs
+    lac zdtcn
+    sza i                       // skip when a window is shown
+    jmp i zdtx
+    ZRLM
+    spi                         // skip when the channel is busy
+    jmp zdt1
+    idx zdbsy
+    jmp i zdtx
+zdt1,
+    lio zdtcn
+    ZSWM
+    lio zdtst
+    ZSIM
+    idx zdpas
+    jmp i zdtx
+
+zdtx, 0
+    endloc
+
+// Shows user IO's entire display buffer on its console.
+// LOGIN at a display console calls it, to show the page printer (M39 p13).
+// Called via jsp i, level 16, IO the user, 0 to ZNDPY-1.
+// AC and IO are not preserved.
+    local zdshx
+zdshw,
+    dac zdshx
+    dio zdwn
+    dzm zdws
+    lac [ZDPGW]
+    dac zdwc
+    jsp zdwin
+    jmp i zdshx
+
+zdshx, 0
+    endloc
+
+// Ends user IO's display service, for logout.
+// A bktr or btri part way is forgotten (zdbkp).
+// The rest is done for a user with a buffer, 0 to ZNDPY-1.
+// Its slave tracks are released, and it is released from its master.
+// The buffer is shown on no console and put in page printer mode for the track's next user.
+// Core 3 is laid out as an empty page printer, since it may hold the free buffer.
+// The free buffer is marked fresh (zdfsh), so the next user's comes in empty.
+// When the buffer's exchange is under way the page printer is laid out after the exchange ends
+// (zdvlo).
+// The buffer's pen record, a pending sim and a forced mode are cleared, and its free window is made
+// the entire buffer.
+// Called via jsp i, level 16, IO the user.
+// AC and IO are not preserved.
+    local zdh1, zdh2, zdh3, zdh4, zdhix
+zdhid,
+    dac zdhix
+    dio zdwn
+    lac [ZNIL]
+    dac zdctu                   // the next user of this number may have another track
+    lac zdwn
+    add [zdbkp:ZBDSV]
+    dac zdp
+    dzm i zdp
+    lac zdwn
+    sub [ZNDPY]
+    sma                         // skip for a user with a buffer
+    jmp i zdhix
+
+// The slaves are released first, always the first in the list, since each release moves the rest
+// up.
+// Then the user is released from its master.
+    lac zdwn
+    dac zdqm
+zdh2,
+    lac zdqm
+    ral 2s                      // times ZNSLV, 4
+    add [zdmsl:ZBDSV]
+    dac zdp
+    lac i zdp
+    sza i                       // skip while a slave is held
+    jmp zdh3
+    sub [1]
+    dac zdqk
+    jsp zdmrm
+    jmp zdh2
+zdh3,
+    lac zdwn
+    add [zdmms:ZBDSV]
+    dac zdp
+    lac i zdp
+    sza i                       // skip when the user is a slave
+    jmp zdh4
+    sub [1]
+    dac zdqm
+    lac zdwn
+    dac zdqk
+    jsp zdmrm
+zdh4,
+    dzm zdws
+    dzm zdwc
+    jsp zdwin
+    lac zdwn
+    add [zdmod:ZBDSV]
+    dac zdp
+    dzm i zdp
+    lac zdwn
+    add [zdfrm:ZBDSV]
+    dac zdp
+    dzm i zdp
+    lac zdwn
+    add [zdfsh:ZBDSV]
+    dac zdp
+    law 1
+    dac i zdp
+    lac zdwn
+    add [zdzh:ZBDSV]
+    dac zdp
+    dzm i zdp
+    lac zdwn
+    add [zdfws:ZBDSV]
+    dac zdp
+    dzm i zdp
+    lac zdwn
+    add [zdfwc:ZBDSV]
+    dac zdp
+    lac [ZDPGW]
+    dac i zdp
+    lac zdwn
+    add [zdsms:ZBDSV]
+    dac zdp
+    dzm i zdp
+    lac zdwn
+    add [zdfrq:ZBDSV]
+    dac zdp
+    dzm i zdp
+    lac zdwn
+    dac zdbn
+    sad zdxbf                   // skip unless its exchange is under way
+    jmp zdh1
+    jsp zdppi
+    jmp i zdhix
+zdh1,
+    dac zdvlo
+    jmp i zdhix
+
+zdhix, 0
+    endloc
+
+// Sets buffer zdwn's window to zdwc words from the program's word zdws, none when zdwc is 0.
+// The old window's planted words are given back from their shadows first.
+// zdws plus zdwc may be at most ZDPGW, which the caller checks.
+// The transfer's range is then made again.
+// Called via jsp, at level 16 or 17 or with breaks off.
+// AC and IO are not preserved.
+    local zdw4, zdw5, zdw6, zdwx, zdsg, zdsl
+zdwin,
+    dap zdwx
+
+// The segment's first word into zdsg, and the select of its console into zdsl.
+    lio zdwn
+    jsp zdsgf
+    dac zdsg
+    lac zdwn
+    add [1]
+    ral 7s
+    ior [ZDOFF]
+    dac zdsl
+
+// The old select and ZDOFF, where planted, given back.
+    lac zdwn
+    add [zdsa1:ZBDSV]
+    dac zdp
+    lac zdwn
+    add [zdsh1:ZBDSV]
+    dac zdq
+    jsp zdunp
+    lac zdwn
+    add [zdsa2:ZBDSV]
+    dac zdp
+    lac zdwn
+    add [zdsh2:ZBDSV]
+    dac zdq
+    jsp zdunp
+
+// The window is kept.
+// The segment's second word is the select only for a window from word 0.
+    lac zdwn
+    add [zdpld:ZBDSV]
+    dac zdp
+    dzm i zdp
+    lac zdwn
+    add [zdwst:ZBDSV]
+    dac zdp
+    lac zdws
+    dac i zdp
+    lac zdwn
+    add [zdwct:ZBDSV]
+    dac zdp
+    lac zdwc
+    dac i zdp
+    lac zdsg
+    add [1]
+    dac zdp
+    lac [ZDNOP]
+    dac i zdp
+    lac zdwc
+    sza i                       // skip when a window is shown
+    jmp zdw5
+    lac zdws
+    sza                         // skip for a window from word 0
+    jmp zdw4
+    lac zdsl
+    dac i zdp
+    jmp zdw6
+
+// A later window's select planted at the program's word s-1, the segment's word s+1.
+zdw4,
+    lac zdsg
+    add zdws
+    add [1]
+    dac zdpl
+    lac zdsl
+    dac zdpw
+    lac zdwn
+    add [zdsa1:ZBDSV]
+    dac zdp
+    lac zdwn
+    add [zdsh1:ZBDSV]
+    dac zdq
+    jsp zdpln
+
+// ZDOFF planted at the program's word s+c, the segment's word s+c+2, when inside the buffer.
+zdw6,
+    lac zdws
+    add zdwc
+    sub [ZDPGW]
+    sma                         // skip when s+c is inside the buffer
+    jmp zdw5
+    add [ZDPGW+2]
+    add zdsg
+    dac zdpl
+    lac [ZDOFF]
+    dac zdpw
+    lac zdwn
+    add [zdsa2:ZBDSV]
+    dac zdp
+    lac zdwn
+    add [zdsh2:ZBDSV]
+    dac zdq
+    jsp zdpln
+zdw5,
+    jsp zdrng
+zdwx,
+    jmp .
+
+zdsg, 0
+zdsl, 0
+    endloc
+
+// Gives back a planted word.
+// zdp points at the planted word's address word, which is 0 when none is planted, and zdq at its
+// shadow.
+// The address word is cleared.
+// Called via jsp.
+// AC and IO are not preserved.
+    local zdux
+zdunp,
+    dap zdux
+    lac i zdp
+    sza i                       // skip when a word is planted
+    jmp zdux
+    dac zdpl
+    dzm i zdp
+    lac i zdq
+    dac i zdpl
+zdux,
+    jmp .
+    endloc
+
+// Plants the word zdpw at core 3's address zdpl, in buffer zdwn, and sets the buffer's flag in
+// zdpld.
+// zdp points at the address word, which is set.
+// zdq points at the shadow, which keeps the word that was there.
+// Called via jsp.
+// AC and IO are not preserved.
+    local zdpx
+zdpln,
+    dap zdpx
+    lac zdpl
+    dac i zdp
+    lac i zdpl
+    dac i zdq
+    lac zdpw
+    dac i zdpl
+    lac zdwn
+    add [zdpld:ZBDSV]
+    dac zdp
+    law 1
+    dac i zdp
+zdpx,
+    jmp .
+    endloc
+
+// Makes the transfer's range, from the first segment with a window to the last.
+// zdtst is its first word, and zdtcn is one more than its words, the count ZSWM takes.
+// zdtcn is 0 when no window is shown.
+// Called via jsp.
+// AC and IO are not preserved.
+    local zdr1, zdr2, zdr3, zdrx, zdrn
+zdrng,
+    dap zdrx
+    dzm zdtcn
+    lac [ZDBUF]
+    dac zdq
+    dzm zdrn
+zdr1,
+    lac zdrn
+    add [zdwct:ZBDSV]
+    dac zdp
+    lac i zdp
+    sza i                       // skip when the buffer has a window
+    jmp zdr3
+    lac zdtcn
+    sza                         // skip for the first with a window
+    jmp zdr2
+    lac zdq
+    dac zdtst
+zdr2,
+    lac zdq
+    add [ZDSEG+1]
+    sub zdtst
+    dac zdtcn
+zdr3,
+    lac zdq
+    add [ZDSEG]
+    dac zdq
+    idx zdrn
+    sas [ZNDPY]                 // skip past the last buffer
+    jmp zdr1
+zdrx,
+    jmp .
+
+zdrn, 0
+    endloc
+
+// Returns in AC the address of segment IO's first word, from zdsgt.
+// Called via jsp, IO 0 to ZNDPY-1.
+// IO is preserved.
+    local zdsfx, zdsfa
+zdsgf,
+    dap zdsfx
+    lai
+    add [zdsgt:ZBDSV]
+    dac zdsfa
+    lac i zdsfa
+zdsfx,
+    jmp .
+
+zdsfa, 0
+    endloc
+
+// Each segment's first word, ZDBUF plus n times ZDSEG.
+zdsgt,
+    ZDBUF; ZDBUF+ZDSEG; ZDBUF+2*ZDSEG; ZDBUF+3*ZDSEG
+    ZDBUF+4*ZDSEG; ZDBUF+5*ZDSEG; ZDBUF+6*ZDSEG; ZDBUF+7*ZDSEG
+    ZDBUF+010*ZDSEG; ZDBUF+011*ZDSEG; ZDBUF+012*ZDSEG; ZDBUF+013*ZDSEG
+    assert . == zdsgt+ZNDPY, "zdsgt has not a word for each display console"
+
+// Carries out free and page (M39 p78-79).
+// Entered by jmp i from the trap at level 16, AC the call, zcur the program.
+// On a track with a buffer, 0 to ZNDPY-1, in the other mode, the mode changes by one exchange
+// (zdxch).
+// The program waits past the call until the exchange ends (zcdc1, in bank 0).
+// Otherwise the call is a nop.
+// While an exchange is under way the program first waits on the call (zdmw).
+// The mode the tick would give back after the Interpreter (zdfrm) is forgotten.
+    local zdm1, zdm2, zdmc, zdmu
+zdmde,
+    dac zdmc
+    lac i [zcur:ZBEXEC]
+    dac zdmu
+    ZUP(ufld, zdmu, zdp)
+    lac i zdp
+    dac zdxn
+    sub [ZNDPY]
+    sma                         // skip for a track with a buffer
+    jmp i [ztpx:ZBEXEC]
+    lac i [zdxu:ZBEXEC]
+    and zdxbf
+    sma                         // skip unless an exchange is under way
+    jmp zdmw
+    lac zdxn
+    add [zdmod:ZBDSV]
+    dac zdp
+    lac zdmc
+    sad [ZCFREE]                // skip for page
+    jmp zdm1
+    lac i zdp
+    sza i                       // skip in free mode
+    jmp i [ztpx:ZBEXEC]
+    dzm i zdp
+    jmp zdm2
+zdm1,
+    lac i zdp
+    sza                         // skip in page printer mode
+    jmp i [ztpx:ZBEXEC]
+    law 1
+    dac i zdp
+zdm2,
+    lac zdxn
+    add [zdfrm:ZBDSV]
+    dac zdp
+    dzm i zdp
+    jsp zdxch
+    jmp zdxrn
+
+zdmc, 0
+zdmu, 0
+    endloc
+
+// Makes the running program wait on its call while the drum, or the buffer's exchange, is busy.
+// The call is made again when the exchange's end wakes the program, as for zcdcw in bank 0.
+// Entered by jmp at level 16.
+zdmw,
+    jmp i [zcdcw:ZBEXEC]
+
+// Memo 39's other display calls, ZCSKPP and the rest in zeus.ah, are entered by jmp i from the trap
+// at level 16.
+// AC is the call, zcur the program, and its registers are at 070-072.
+
+// Returns the running program's track in zdcu and AC when the track has a buffer, 0 to ZNDPY-1.
+// Otherwise both are ZNIL, which is negative.
+// zdctt keeps the track, and zdctg the buffer's first program word, for the user in zdctu, the last
+// to ask.
+// They stay good until a logout (zdhid), since a user's track is set only by its LOGIN.
+// Called via jsp, level 16.
+// IO is preserved.
+    local zdct1, zdct2, zdctx
+zdctk,
+    dap zdctx
+    lac i [zcur:ZBEXEC]
+    sad zdctu                   // skip unless the last program to ask
+    jmp zdct1
+    dac zdctu
+    ZUP(ufld, zdctu, zdp)
+    lac i zdp
+    dac zdctt
+    sub [ZNDPY]
+    spa                         // skip for a track without a buffer
+    jmp zdct2
+    lac [ZNIL]
+    dac zdctt
+    jmp zdct1
+zdct2,
+    lac zdctt
+    add [zdsgt:ZBDSV]
+    dac zdp
+    lac i zdp
+    add [2]
+    dac zdctg
+zdct1,
+    lac zdctt
+    dac zdcu
+zdctx,
+    jmp .
+    endloc
+
+// Finds the buffer a display call's AC names (M39 p107).
+// 1 to ZNSLV are the slave buffers mreq granted, in order (zdmsl).
+// Any other number is the program's own buffer, zdcu.
+// Returns AC the buffer's track, or ZNIL when the AC names a slave buffer not held.
+// Called via jsp, level 16, zdcu set by zdctk.
+// IO is preserved.
+    local zdcb1, zdcb2, zdcbx, zdcbk
+zdcbn,
+    dap zdcbx
+    lac i [070]
+    sub [1]
+    spa                         // skip from 1
+    jmp zdcb1
+    sub [ZNSLV]
+    sma                         // skip to ZNSLV
+    jmp zdcb1
+    add [ZNSLV]
+    dac zdcbk
+    lac zdcu
+    ral 2s                      // times ZNSLV, 4
+    add zdcbk
+    add [zdmsl:ZBDSV]
+    dac zdp
+    lac i zdp
+    sza i                       // skip when the slave buffer is held
+    jmp zdcb2
+    sub [1]
+    jmp zdcbx
+zdcb1,
+    lac zdcu
+    jmp zdcbx
+zdcb2,
+    lac [ZNIL]
+zdcbx,
+    jmp .
+
+zdcbk, 0
+    endloc
+
+// Carries out skpp and skfr (M39 p90-91).
+// For a program with a buffer, skpp skips in page printer mode and skfr in free mode.
+// For any other program the call is a nop.
+    local zdk2
+zdskp,
+    dac zdcc
+    jsp zdctk
+    spa                         // skip for a track with a buffer
+    jmp i [ztpx:ZBEXEC]
+    add [zdmod:ZBDSV]
+    dac zdp
+    lac zdcc
+    sad [ZCSKFR]                // skip for skpp
+    jmp zdk2
+    lac i zdp
+    sza i                       // skip in free mode
+    jmp i [ztsys:ZBEXEC]
+    jmp i [ztpx:ZBEXEC]
+zdk2,
+    lac i zdp
+    sza                         // skip in page printer mode
+    jmp i [ztsys:ZBEXEC]
+    jmp i [ztpx:ZBEXEC]
+    endloc
+
+// Carries out sppm and sfrm (M39 p84), which force user IO's display into page printer mode or free
+// mode.
+// How the mode is forced is rebuilt.
+// The request is left in zdfrq, 1 page printer or 2 free, and the caller goes on immediately.
+// The page printers' pass at the next tick makes the exchange when the drum is free (zdvps, zdvxs).
+// The mode the Interpreter's call would give back is forgotten.
+// The call is a nop when user IO has no buffer or is not logged in.
+// It is illegal from a program not privileged.
+zdsfp,
+    dac zdcc
+    lac i [zcur:ZBEXEC]
+    dac zdcu
+    ZUP(uprv, zdcu, zdp)
+    lac i zdp
+    sza i                       // skip when privileged
+    jmp i [zcill:ZBEXEC]
+    lac i [072]
+    dac zdcu
+    spa                         // skip for a user number not negative
+    jmp i [ztpx:ZBEXEC]
+    sub [ZNDPY]
+    sma                         // skip for a user with a buffer
+    jmp i [ztpx:ZBEXEC]
+    ZUP(ust, zdcu, zdp)
+    lac i zdp
+    sza i                       // skip when logged in
+    jmp i [ztpx:ZBEXEC]
+    lac zdcu
+    add [zdfrm:ZBDSV]
+    dac zdp
+    dzm i zdp
+    lac zdcu
+    add [zdfrq:ZBDSV]
+    dac zdp
+    law 1
+    dac zdcn
+    lac zdcc
+    sad [ZCSFRM]                // skip for sppm
+    idx zdcn
+    lac zdcn
+    dac i zdp
+    lac zdcu
+    add [ZNTTY]
+    add [cpnd:ZBCON]
+    dac zdp
+    law 1
+    dac i zdp
+    dac zdvrq
+    jmp i [ztpx:ZBEXEC]
+
+// Carries out sim (M39 p117, p107).
+// IO is the start of the window, 30000 to 30512, for the free buffer of the buffer AC names.
+// The start is kept in zdsms until swm.
+// The call is a nop for a program without a buffer.
+// It is illegal for a slave buffer not held or a start outside the buffer.
+zdsim,
+    jsp zdctk
+    spa                         // skip for a track with a buffer
+    jmp i [ztpx:ZBEXEC]
+    jsp zdcbn
+    spa                         // skip for a buffer held
+    jmp i [zxill:ZBEXT]
+    dac zdcb
+    lac i [072]
+    sub [ZDBUF]
+    spa                         // skip from 30000
+    jmp i [zxill:ZBEXT]
+    dac zdcs
+    sub [ZDPGW]
+    sma                         // skip to 30512
+    jmp i [zxill:ZBEXT]
+    lac zdcb
+    add [zdsms:ZBDSV]
+    dac zdp
+    lac zdcs
+    ior [400000]
+    dac i zdp
+    jmp i [ztpx:ZBEXEC]
+
+// Carries out swm (M39 p116).
+// IO is the window's words, from sim's start, the two together not past 30512.
+// They are kept as the free buffer's window (zdfws, zdfwc).
+// The window is shown now when the buffer is in free mode and not being exchanged.
+// Otherwise it is shown when free mode comes (zdvxe).
+// A count of 0 shows nothing.
+// The call is a nop for a program without a buffer.
+// It is illegal for a slave buffer not held, with no sim before it for that buffer, or for a count
+// past the buffer.
+zdswm,
+    jsp zdctk
+    spa                         // skip for a track with a buffer
+    jmp i [ztpx:ZBEXEC]
+    jsp zdcbn
+    spa                         // skip for a buffer held
+    jmp i [zxill:ZBEXT]
+    dac zdcb
+    add [zdsms:ZBDSV]
+    dac zdp
+    lac i zdp
+    sma                         // skip when sim gave the start
+    jmp i [zxill:ZBEXT]
+    and [7777]
+    dac zdcs
+    dzm i zdp
+    lac i [072]
+    spa                         // skip for a count not negative
+    jmp i [zxill:ZBEXT]
+    dac zdcn
+    add zdcs
+    sub [ZDPGW]
+    sma                         // skip when the window ends by 30512
+    jmp i [zxill:ZBEXT]
+    lac zdcb
+    add [zdfws:ZBDSV]
+    dac zdp
+    lac zdcs
+    dac i zdp
+    lac zdcb
+    add [zdfwc:ZBDSV]
+    dac zdp
+    lac zdcn
+    dac i zdp
+    lac zdcb
+    add [zdmod:ZBDSV]
+    dac zdp
+    lac i zdp
+    sza i                       // skip in free mode
+    jmp i [ztpx:ZBEXEC]
+    lac zdcb
+    sad zdxbf                   // skip unless it is being exchanged
+    jmp i [ztpx:ZBEXEC]
+    dac zdwn
+    lac zdcs
+    dac zdws
+    lac zdcn
+    dac zdwc
+    jsp zdwin
+    jmp i [ztpx:ZBEXEC]
+
+// Carries out bktr and btri (M39 p109-111).
+// IO is a 12-bit pointer to three words in the program's bank, from, to and count, the first two
+// extended addresses.
+// The block is copied low to high, or high to low for btri.
+// A side in core 3 is in the program's buffers, 30000 up to 30000 plus 513 times their number
+// (zdrel), for a program with a buffer.
+// Any other side lies in one bank the program may reach, as umsk allows or any bank when
+// privileged, not past its end.
+// A count of 0 copies nothing.
+// Anything else is illegal.
+// The AC is not read.
+// The core 3 side is an address over all the program's buffers (M39 p110), not a place in the one
+// whose number the AC holds (p107).
+//
+// The block is copied in pieces of at most ZBKTRN words a trap, each within one buffer on each
+// side, so the tick is not held off.
+// After a piece the program is put back on the call, which goes on where the last piece ended.
+// The words done are kept here by the user and the call's address (zdbkp, zdbkd).
+// They are not kept in the program's words, which a program may give again unchanged.
+// A call at another address starts afresh.
+//
+// A word read or written in core 3 goes through its shadow when a select or ZDOFF is planted there.
+// A control word stored there selects the buffer's console (zdcwr), as for a program's reference
+// (zdref).
+// A piece is therefore copied in runs, by a short loop between the planted places and a word at a
+// time at one.
+//
+// A piece into a buffer in page printer mode first puts that buffer in free mode (M39 p15) by an
+// exchange, the program waiting on the call.
+// So does a piece out of the program's own buffer when its free mode is still to be given back
+// (zdowd).
+// While any exchange is under way the program waits the same way.
+    local zdbk1, zdbk2, zdbk3, zdbk4, zdbk5, zdbk6, zdbk7, zdbk8, zdbk9, zdbka, zdbkb, zdbkw
+    addlocal zdbkf, zdbkx, zdbkr, zdbkq, zdbkc, zdbkg, zdbkt, zdbl1, zdbl2, zdbl3, zdbl4, zdbl5
+    addlocal zdbcl, zdbc1, zdbc2, zdbcx, zdbcp, zdbcc, zdbct, zdbcy, zdbrm, zdbrn, zdbxb
+zdblk,
+    dac zdcc
+    jsp zdctk
+    dac zdbhb                   // ZNIL for a program without a buffer
+    lac i [zcur:ZBEXEC]
+    dac zdbu
+
+// The three words, from the program's bank.
+    lac i [072]
+    and [7777]
+    sub [7776]
+    sma                         // skip when all three lie in the bank
+    jmp i [zxill:ZBEXT]
+    add [(ZBUSER<<0d12)|7776]
+    dac zdbq
+    lac i zdbq
+    dac zdbfr
+    idx zdbq
+    lac i zdbq
+    dac zdbto
+    idx zdbq
+    lac i zdbq
+    dac zdbcn
+    spa                         // skip for a count not negative
+    jmp i [zxill:ZBEXT]
+    sza i                       // skip unless nothing is to be copied
+    jmp i [ztpx:ZBEXEC]
+
+// Each side's bank is checked, and that the entire block lies within it.
+    lio zdbfr
+    jsp zdbsd
+    dac zdbfk
+    lio zdbto
+    jsp zdbsd
+    dac zdbtk
+
+// The words done are those kept, when the program is back on the same call with words left to do.
+    lac i [071]
+    and [0177777]
+    dac zdbpc
+    lac zdbu
+    add [zdbkp:ZBDSV]
+    dac zdbq
+    lac i zdbq
+    sas zdbpc                   // skip when the same call as the last piece's
+    jmp zdbk1
+    lac zdbu
+    add [zdbkd:ZBDSV]
+    dac zdbq
+    lac i zdbq
+    jmp zdbk2
+zdbk1,
+    cla
+zdbk2,
+    dac zdbdn
+    lac i [zdxu:ZBEXEC]
+    and zdxbf
+    sma                         // skip unless an exchange is under way
+    jmp zdbkw
+
+// The piece is the words left, at most ZBKTRN, from index j.
+// j is the lowest left for bktr and the highest for btri.
+// The piece is then cut at a buffer's end on either side (zdbps).
+    lac zdbcn
+    sub zdbdn
+    sma sza i                   // skip when words are left to do
+    jmp zdbk1
+    dac zdbkr
+    dac zdbkn
+    sub [ZBKTRN]
+    spa                         // skip when ZBKTRN or more are left
+    jmp zdbk3
+    law ZBKTRN
+    dac zdbkn
+zdbk3,
+    lac zdcc
+    sad [ZCBTRI]                // skip for bktr
+    jmp zdbk4
+    lac zdbdn
+    jmp zdbk5
+zdbk4,
+    lac zdbkr
+    sub [1]
+zdbk5,
+    dac zdbj
+    lio zdbtk
+    jsp zdbps
+    dac zdbd1
+    lac zdbs2t
+    dac zdbd2
+    lac zdbsh1
+    dac zdbe1
+    lac zdbsh2
+    dac zdbe2
+    lac zdbsa
+    dac zdbta
+    lac zdrlb
+    dac zdbtb
+    lio zdbfk
+    jsp zdbps
+    dac zdbs1
+    lac zdbs2t
+    dac zdbs2
+    lac zdbsh1
+    dac zdbh1
+    lac zdbsh2
+    dac zdbh2
+    lac zdbsa
+    dac zdbfa
+
+// Into a buffer in page printer mode, or out of the program's own when its free mode is still to be
+// given back, free mode comes first.
+// The program is put back on the call.
+    lac zdbtk
+    spa                         // skip into core 3
+    jmp zdbkc
+    lac zdbtb
+    dac zdbxb
+    add [zdmod:ZBDSV]
+    dac zdbq
+    lac i zdbq
+    sza i                       // skip in free mode
+    jmp zdbkg
+zdbkc,
+    lac zdbfk
+    spa                         // skip out of core 3
+    jmp zdbk6
+    lio zdrlb                   // the from side's buffer, from the last zdbps
+    dio zdbxb
+    jsp zdowd
+    sza i                       // skip when its free mode is owed
+    jmp zdbk6
+zdbkg,
+    lac zdbxb
+    add [zdmod:ZBDSV]
+    dac zdbq
+    law 1
+    dac i zdbq
+    lac zdbxb
+    add [zdfrm:ZBDSV]
+    dac zdbq
+    dzm i zdbq
+    jsp zdbsv
+    jsp zdbbk
+    lac zdbxb
+    dac zdxn
+    jsp zdxch
+    jmp zdxrn
+
+// The copy is made in runs of zdbrn words with nothing planted on either side.
+// A run of none is a planted place, copied by itself.
+zdbk6,
+    lac zdbkn
+    dac zdbrm                   // the piece's words left
+zdbk7,
+    lac zdbrm
+    dac zdbrn
+    lac zdbfa
+    dac zdbcc
+    lio zdbs1
+    jsp zdbcl
+    lio zdbs2
+    jsp zdbcl
+    lac zdbta
+    dac zdbcc
+    lio zdbd1
+    jsp zdbcl
+    lio zdbd2
+    jsp zdbcl
+    lac zdbrn
+    sza i                       // skip for a run
+    jmp zdbkt
+    cma
+    dac zdbkq                   // minus the run's words
+    lac zdbrm
+    sub zdbrn
+    dac zdbrm
+    lac zdcc
+    sad [ZCBTRI]                // skip for bktr
+    jmp zdbl3
+    lac zdbtk
+    sma                         // skip unless into core 3
+    jmp zdbl2
+
+// Low to high, not into core 3.
+zdbl1,
+    lac i zdbfa
+    dac i zdbta
+    idx zdbfa
+    idx zdbta
+    isp zdbkq
+    jmp zdbl1
+    jmp zdbka
+
+// Low to high, into core 3.
+zdbl2,
+    lio i zdbfa
+    lai
+    and [770000]
+    sad [740000]                // skip unless a control word
+    jsp zdbct
+    dio i zdbta
+    idx zdbfa
+    idx zdbta
+    isp zdbkq
+    jmp zdbl2
+    jmp zdbka
+zdbl3,
+    lac zdbtk
+    sma                         // skip unless into core 3
+    jmp zdbl5
+
+// High to low, not into core 3.
+zdbl4,
+    lac i zdbfa
+    dac i zdbta
+    lac zdbfa
+    sub [1]
+    dac zdbfa
+    lac zdbta
+    sub [1]
+    dac zdbta
+    isp zdbkq
+    jmp zdbl4
+    jmp zdbka
+
+// High to low, into core 3.
+zdbl5,
+    lio i zdbfa
+    lai
+    and [770000]
+    sad [740000]                // skip unless a control word
+    jsp zdbct
+    dio i zdbta
+    lac zdbfa
+    sub [1]
+    dac zdbfa
+    lac zdbta
+    sub [1]
+    dac zdbta
+    isp zdbkq
+    jmp zdbl5
+    jmp zdbka
+
+// One word, through a shadow where a word is planted.
+zdbkt,
+    lac zdbfa
+    sad zdbs1                   // skip unless the planted select's place
+    lac zdbh1
+    sad zdbs2                   // skip unless the planted ZDOFF's place
+    lac zdbh2
+    dac zdbq
+    lio i zdbq
+    lac zdbtk
+    sma                         // skip unless into core 3
+    jsp zdbct
+    lac zdbta
+    sad zdbd1                   // skip unless the planted select's place
+    lac zdbe1
+    sad zdbd2                   // skip unless the planted ZDOFF's place
+    lac zdbe2
+    dac zdbq
+    dio i zdbq
+    lac zdbrm
+    sub [1]
+    dac zdbrm
+    lac zdcc
+    sad [ZCBTRI]                // skip for bktr
+    jmp zdbk9
+    idx zdbfa
+    idx zdbta
+    jmp zdbka
+zdbk9,
+    lac zdbfa
+    sub [1]
+    dac zdbfa
+    lac zdbta
+    sub [1]
+    dac zdbta
+zdbka,
+    lac zdbrm
+    sza                         // skip when the piece is copied
+    jmp zdbk7
+
+// The piece is done.
+// Either the block ended, or the program goes back on the call for the next piece.
+    lac zdbdn
+    add zdbkn
+    dac zdbdn
+    sas zdbcn                   // skip when the block is done
+    jmp zdbkb
+    lac zdbu
+    add [zdbkp:ZBDSV]
+    dac zdbq
+    dzm i zdbq
+    jmp i [ztpx:ZBEXEC]
+zdbkb,
+    jsp zdbsv
+    jsp zdbbk
+    jmp i [ztpx:ZBEXEC]
+
+// An exchange is under way, so the program waits on the call (ztwt puts it back), the words done
+// kept.
+zdbkw,
+    jsp zdbsv
+    jmp zdmw
+
+// Keeps the words done for the program at this call.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+zdbsv,
+    dap zdbkx
+    lac zdbu
+    add [zdbkp:ZBDSV]
+    dac zdbq
+    lac zdbpc
+    dac i zdbq
+    lac zdbu
+    add [zdbkd:ZBDSV]
+    dac zdbq
+    lac zdbdn
+    dac i zdbq
+zdbkx,
+    jmp .
+
+// Puts the program's PC back on the call.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+zdbbk,
+    dap zdbkf
+    lac i [071]
+    and [7777]
+    add [7777]
+    and [7777]
+    dac zdbq
+    lac i [071]
+    and [770000]
+    ior zdbq
+    dac i [071]
+zdbkf,
+    jmp .
+
+// Cuts the run zdbrn, from the word at zdbcc, to end before the planted place in IO, when that
+// place lies in it.
+// IO is ZNIL for no planted place.
+// Called via jsp.
+// AC and IO are not preserved.
+zdbcl,
+    dap zdbcx
+    dio zdbcp
+    lac zdcc
+    sad [ZCBTRI]                // skip for bktr
+    jmp zdbc1
+    lac zdbcp
+    sub zdbcc
+    jmp zdbc2
+zdbc1,
+    lac zdbcc
+    sub zdbcp
+zdbc2,
+    spa                         // skip when the place is not behind
+    jmp zdbcx
+    dac zdbcp
+    sub zdbrn
+    sma                         // skip when the place is in the run
+    jmp zdbcx
+    lac zdbcp
+    dac zdbrn
+zdbcx,
+    jmp .
+
+// Returns in IO the word in IO as zdcwr leaves it for the buffer copied into, in core 3.
+// Called via jsp.
+// AC is not preserved.
+zdbct,
+    dap zdbcy
+    lac zdbtb
+    dac zdrlb
+    jsp zdcwr
+    lia
+zdbcy,
+    jmp .
+
+zdbkr, 0                        // the words left
+zdbkn, 0                        // the piece's words
+zdbkq, 0
+zdbrm, 0
+zdbrn, 0
+zdbcc, 0
+zdbcp, 0
+zdbxb, 0                        // the buffer to put in free mode
+    endloc
+
+// Returns AC 1 when the running program's free mode is still to be given back to buffer IO after
+// the Interpreter (zdfrm, M39 p15), else AC 0.
+// The buffer must be the program's own and in page printer mode, and the Interpreter must not be
+// called on its console.
+// The tick has then not made the exchange yet, so what core 3 holds is not what the program left
+// there.
+// A line the Interpreter still has in hand (ZRDWK) does not count as a call, since START's is one
+// while the program it started runs.
+// Called via jsp, level 16, zdcu the program's track.
+// IO is preserved.
+    local zdod1, zdodx, zdodb
+zdowd,
+    dap zdodx
+    dio zdodb
+    lac zdodb
+    sas zdcu                    // skip for the program's own buffer
+    jmp zdod1
+    add [zdmod:ZBDSV]
+    dac zdp
+    lac i zdp
+    sza                         // skip in page printer mode
+    jmp zdod1
+    lac zdodb
+    add [zdfrm:ZBDSV]
+    dac zdp
+    lac i zdp
+    sza i                       // skip when free mode is to come back
+    jmp zdod1
+    lac zdodb
+    add [ZNTTY]
+    dac zdodb
+    ZCUP(cint, zdodb, zdp)
+    lac i zdp
+    sza                         // skip out of line mode
+    jmp zdod1
+    ZCUP(ccm, zdodb, zdp)
+    lac i zdp
+    sza                         // skip outside a call's line
+    jmp zdod1
+    ZCUP(crdy, zdodb, zdp)
+    lac i zdp
+    sad [ZRDLN]                 // skip unless its line waits
+    jmp zdod1
+    law 1
+    jmp zdodx
+zdod1,
+    cla
+zdodx,
+    jmp .
+
+zdodb, 0
+    endloc
+
+// Forgets user IO's bktr or btri part way (zdbkp).
+// zcsta in bank 0, which has no room for this, calls it for START at an address.
+// Called via jsp i, level 16.
+// AC is not preserved, IO is preserved.
+    local zdbgx
+zdbfg,
+    dac zdbgx
+    lai
+    add [zdbkp:ZBDSV]
+    dac zdp
+    dzm i zdp
+    jmp i zdbgx
+
+zdbgx, 0
+    endloc
+
+// Checks one side of bktr or btri, IO its extended address, the block's count in zdbcn.
+// A side in core 3 must lie within the program's buffers, zdbhb its track, ZNIL for none.
+// AC then returns its first word's index over the buffers, the address less 30000, not negative.
+// A side elsewhere must lie in a bank the program may reach, as umsk allows or any bank when
+// privileged, the block ending within the bank.
+// AC then returns the address complemented, negative.
+// Leaves for zxill when the side fails.
+// Called via jsp, level 16.
+// IO is not preserved.
+    local zdbz1, zdbz2, zdbz3, zdbz4, zdbzx, zdbza, zdbzb, zdbzm, zdbzp
+zdbsd,
+    dap zdbzx
+    dio zdbza
+    lac zdbza
+    and [0600000]
+    sza                         // skip for a 16-bit address
+    jmp i [zxill:ZBEXT]
+    lac zdbza
+    and [0170000]
+    sas [ZBDPY<<0d12]           // skip for core 3
+    jmp zdbz1
+    lac zdbhb
+    spa                         // skip for a program with a buffer
+    jmp i [zxill:ZBEXT]
+    dac zdcu
+    lac zdbza
+    and [7777]
+    add zdbcn
+    sub [1]
+    lia
+    jsp zdrel                   // the block's last word must lie in a buffer
+    spa                         // skip when it does
+    jmp i [zxill:ZBEXT]
+    lac zdbza
+    and [7777]
+    jmp zdbzx
+
+// Another bank must not be protected for the program, and the block must not pass its end.
+// The bank b's bit in the erm mask is 0400000 shifted right b places.
+zdbz1,
+    ZUP(uprv, zdbu, zdbzp)
+    lac i zdbzp
+    sza                         // skip unless privileged, when every bank may be reached
+    jmp zdbz4
+    lac zdbza
+    rar 9s
+    rar 3s
+    and [17]
+    dac zdbzb
+    lac [0400000]
+    dac zdbzm
+zdbz2,
+    lac zdbzb
+    sza i                       // skip until the bank's bit is reached
+    jmp zdbz3
+    sub [1]
+    dac zdbzb
+    lac zdbzm
+    rar 1s
+    dac zdbzm
+    jmp zdbz2
+zdbz3,
+    ZUP(umsk, zdbu, zdbzp)
+    lac i zdbzp
+    and zdbzm
+    sza                         // skip when the bank is not protected
+    jmp i [zxill:ZBEXT]
+zdbz4,
+    lac zdbza
+    and [7777]
+    add zdbcn
+    sub [010001]
+    sma                         // skip when the block ends within the bank
+    jmp i [zxill:ZBEXT]
+    lac zdbza
+    cma
+zdbzx,
+    jmp .
+
+zdbza, 0
+zdbzb, 0
+zdbzm, 0
+zdbzp, 0
+    endloc
+
+// Finds one side's words for a piece of bktr or btri.
+// IO is the side as zdbsd gave it, and zdbj the index of the piece's first word.
+// In core 3 the piece is cut, in zdbkn, to stay within its buffer, towards its end for bktr and its
+// start for btri.
+// zdbsa then takes the first word's address and zdrlb its buffer.
+// AC and zdbs2t take the planted select's and ZDOFF's addresses, ZNIL when none, and zdbsh1 and
+// zdbsh2 their shadows'.
+// Elsewhere zdbsa takes the first word's address, and AC and zdbs2t are ZNIL.
+// Called via jsp, level 16, zdcu the program's track.
+// IO is not preserved.
+    local zdbp1, zdbp2, zdbp3, zdbp4, zdbpx, zdbpk
+zdbps,
+    dap zdbpx
+    lai
+    spa                         // skip for a side in core 3
+    jmp zdbp1
+    add zdbj
+    lia
+    jsp zdrel
+    dac zdbsa
+    lac zdcc
+    sad [ZCBTRI]                // skip for bktr
+    jmp zdbp2
+    lac [ZDPGW]                 // for bktr, the words from it to the buffer's end
+    sub zdrlk
+    jmp zdbp3
+zdbp2,
+    lac zdrlk                   // for btri, the words from it down to the buffer's start
+    add [1]
+zdbp3,
+    sub zdbkn
+    sma                         // skip when the piece must be cut
+    jmp zdbp4
+    add zdbkn
+    dac zdbkn
+zdbp4,
+    lac zdrlb
+    add [zdsh1:ZBDSV]
+    dac zdbsh1
+    lac zdrlb
+    add [zdsh2:ZBDSV]
+    dac zdbsh2
+    lac zdrlb
+    add [zdsa2:ZBDSV]
+    dac zdbpk
+    lac i zdbpk
+    sza i                       // skip when a ZDOFF is planted
+    lac [ZNIL]
+    dac zdbs2t
+    lac zdrlb
+    add [zdsa1:ZBDSV]
+    dac zdbpk
+    lac i zdbpk
+    sza i                       // skip when a select is planted
+    lac [ZNIL]
+    jmp zdbpx
+zdbp1,
+    cma                         // the side's address again
+    add zdbj
+    dac zdbsa
+    lac [ZNIL]
+    dac zdbs2t
+zdbpx,
+    jmp .
+
+zdbpk, 0
+    endloc
+
+// Finds the core 3 address of a program's buffer word k, the word the program sees as 30000+k.
+// The program's own buffer's words come first, then each slave buffer's in the order mreq granted
+// them (M39 p107).
+// IO is k, not negative, and zdcu the program's track.
+// Returns AC the word's address in bank ZBDPY, zdrlb its buffer and zdrlk its place in the buffer.
+// AC is ZNIL past the last buffer.
+// Called via jsp, level 16 or 17.
+// IO is not preserved.
+    local zdrl1, zdrl2, zdrl3, zdrl9, zdrlx, zdrlp, zdrlc
+zdrel,
+    dap zdrlx
+    dio zdrlk
+    lac zdcu
+    dac zdrlb
+    ral 2s                      // times ZNSLV, 4
+    add [zdmsl:ZBDSV]
+    dac zdrlp
+    law i ZNSLV+1
+    dac zdrlc
+zdrl1,
+    lac zdrlk
+    sub [ZDPGW]
+    spa                         // skip when past this buffer
+    jmp zdrl2
+    dac zdrlk
+    isp zdrlc
+    jmp zdrl3
+    jmp zdrl9                   // past the last slave buffer there can be
+zdrl3,
+    lac i zdrlp
+    sza i                       // skip when another buffer is held
+    jmp zdrl9
+    sub [1]
+    dac zdrlb
+    idx zdrlp
+    jmp zdrl1
+zdrl2,
+    lio zdrlb
+    jsp zdsgf
+    add [2]
+    add zdrlk
+    jmp zdrlx
+zdrl9,
+    lac [ZNIL]
+zdrlx,
+    jmp .
+
+zdrlp, 0
+zdrlc, 0
+zdrlk, 0                        // the word's place in its buffer
+zdrlb, 0                        // and the buffer
+    endloc
+
+// Keeps a control word stored into buffer zdrlb from selecting another display console (M39 p14).
+// A control word selecting console 01-17 is made to select the buffer's console instead.
+// 00 and 20-37 pass.
+// IO is the word, and AC returns the word as it is to be stored.
+// Called via jsp.
+// IO is preserved.
+    local zdcw9, zdcwx, zdcwv, zdcwq
+zdcwr,
+    dap zdcwx
+    dio zdcwv
+    lac zdcwv
+    and [770000]
+    sas [740000]                // skip for a control word
+    jmp zdcw9
+    lac zdcwv
+    and [7600]
+    sza i                       // skip unless console 00
+    jmp zdcw9
+    sub [4000]
+    sma                         // skip for consoles 01-17
+    jmp zdcw9
+    lac zdrlb
+    add [1]
+    ral 7s
+    dac zdcwq
+    lac zdcwv
+    and [770177]
+    ior zdcwq
+    dac zdcwv
+zdcw9,
+    lac zdcwv
+zdcwx,
+    jmp .
+
+zdcwv, 0
+zdcwq, 0
+    endloc
+
+// Carries out mreq (M39 p106-107).
+// AC is a track, 0-13, whose user is logged in at that track's display console with the caller's
+// charge number, by the login words, ZFLOG.
+// The caller must have a buffer, be no one's slave and hold fewer than ZNSLV.
+// The track must not be the caller's own, be held by another, or hold a slave.
+// The track's buffer becomes the caller's next (zdmsl), and the track its slave (zdmms).
+// The slave's user goes on running its program at its console.
+// Anything else is illegal.
+    local zdq1, zdq2
+zdmrq,
+    jsp zdctk
+    spa                         // skip for a caller with a buffer
+    jmp i [zxill:ZBEXT]
+    lac zdcu
+    add [zdmms:ZBDSV]
+    dac zdp
+    lac i zdp
+    sza                         // skip unless the caller is a slave
+    jmp i [zxill:ZBEXT]
+    lac i [070]
+    dac zdqk
+    spa                         // skip for a track not negative
+    jmp i [zxill:ZBEXT]
+    sub [ZNDPY]
+    sma                         // skip for a track with a buffer
+    jmp i [zxill:ZBEXT]
+    lac zdqk
+    sad zdcu                    // skip unless the caller's own
+    jmp i [zxill:ZBEXT]
+    ZUP(ust, zdqk, zdp)
+    lac i zdp
+    sza i                       // skip when the track has a user
+    jmp i [zxill:ZBEXT]
+    lac zdqk
+    add [ZNTTY]
+    dac zdqa
+    ZCUP(cusr, zdqa, zdp)
+    lac i zdp
+    sas zdqk                    // skip when logged in at its own display console
+    jmp i [zxill:ZBEXT]
+    lac zdqk
+    add [zdmms:ZBDSV]
+    dac zdp
+    lac i zdp
+    sza                         // skip unless held already
+    jmp i [zxill:ZBEXT]
+    lac zdqk
+    ral 2s                      // times ZNSLV, 4
+    add [zdmsl:ZBDSV]
+    dac zdp
+    lac i zdp
+    sza                         // skip unless it holds a slave
+    jmp i [zxill:ZBEXT]
+
+    lac zdqk
+    dac zdscu
+    lio zdcu
+    jsp zdsch
+    sza i                       // skip for the same charge number
+    jmp i [zxill:ZBEXT]
+
+// The first free place in the caller's list.
+    lac zdcu
+    ral 2s
+    add [zdmsl:ZBDSV]
+    dac zdqp
+    law i ZNSLV
+    dac zdqb
+zdq1,
+    lac i zdqp
+    sza i                       // skip while the place is taken
+    jmp zdq2
+    idx zdqp
+    isp zdqb
+    jmp zdq1
+    jmp i [zxill:ZBEXT]         // ZNSLV held already
+zdq2,
+    lac zdqk
+    add [1]
+    dac i zdqp
+    lac zdqk
+    add [zdmms:ZBDSV]
+    dac zdp
+    lac zdcu
+    add [1]
+    dac i zdp
+    jmp i [ztpx:ZBEXEC]
+    endloc
+
+// Returns in AC the address of user IO's login words in core 6, ZFLOG plus ZFLGW (6) words a user.
+// Called via jsp, level 16.
+// IO is preserved.
+    local zdlgx, zdlgt
+zdlgw,
+    dap zdlgx
+    lai
+    ral 1s
+    dac zdlgt
+    ral 1s
+    add zdlgt                   // times ZFLGW, 6
+    add [ZFLOG]
+zdlgx,
+    jmp .
+
+zdlgt, 0
+    endloc
+
+// Returns AC 1 when users IO and zdscu logged in under the same charge number, else AC 0.
+// Their charge numbers are the same when their two login words are (zdlgw).
+// Both must be logged in, since a user's words stay after its logout.
+// Called via jsp, level 16.
+// IO is not preserved.
+    local zdsc9, zdscx, zdscp, zdscq
+zdsch,
+    dap zdscx
+    jsp zdlgw
+    dac zdscp
+    lio zdscu
+    jsp zdlgw
+    dac zdscq
+    lac i zdscp
+    sas i zdscq                 // skip for the same first word
+    jmp zdsc9
+    idx zdscp
+    idx zdscq
+    lac i zdscp
+    sas i zdscq                 // skip for the same second word
+    jmp zdsc9
+    law 1
+    jmp zdscx
+zdsc9,
+    cla
+zdscx,
+    jmp .
+
+zdscp, 0                        // the two users' words
+zdscq, 0
+    endloc
+
+zdscu, 0                        // zdsch's other user, set by its caller
+
+// Finds whether bank ZBEXT's user zxu may change the switchboard's or permission table's row or
+// column in IO, for swit and sapt.
+// Returns AC 1 when its owner, a console's user or a program's own, is zxu or is logged in under
+// zxu's charge number.
+// Memo 39 takes users of one charge number as one user for the two tables (M39 p18-19).
+// Returns AC 0 otherwise, as for a console no one holds and a program's number no one is logged in
+// as.
+// zxu must be a user, not ZNIL.
+// Called via jsp i, level 16.
+// IO is not preserved.
+    local zdow1, zdow8, zdow9, zdowx
+zdown,
+    dac zdowx
+    dio zdscu
+    lac zdscu
+    sub [ZNCON]
+    sma                         // skip for a console's
+    jmp zdow1
+    lac zdscu
+    add [zxown:ZBCON]
+    dac zdp
+    lac i zdp
+zdow1,
+    dac zdscu
+    sad i [zxu:ZBEXT]           // skip unless zxu itself
+    jmp zdow8
+    spa                         // skip when there is an owner
+    jmp zdow9
+    ZUP(ust, zdscu, zdp)
+    lac i zdp
+    sza i                       // skip when logged in
+    jmp zdow9
+    lio i [zxu:ZBEXT]
+    jsp zdsch
+    jmp i zdowx
+zdow8,
+    law 1
+    jmp i zdowx
+zdow9,
+    cla
+    jmp i zdowx
+
+zdowx, 0
+    endloc
+
+// Carries out a class 15 file call from any caller but the Interpreter (M39 p82, p85-86).
+// Entered by jmp i, level 16, from core 6's zfcal, which has no room for this.
+// A privileged program's call is made as a slave call is (M39 p107-108), through its own user's
+// request area, which no other caller waits for.
+// zfsvu takes the user its AC names, and zfsvo that user plus one in the Iceberg order's bits 0-5.
+// The call goes on at zfc0.
+// The call is illegal for a program without privilege.
+// A number not a logged in user's is refused (zfno).
+// A call given again to collect its answer is not refused, since its user may have logged out
+// meanwhile.
+    local zdfp1, zdfpu, zdfpc
+zdfpv,
+    lac i [zfu:ZBCHR]
+    dac zdfpc
+    ZUP(uprv, zdfpc, zdp)
+    lac i zdp
+    sza i                       // skip when privileged
+    jmp i [zxill:ZBEXT]
+    lac i [070]
+    dac zdfpu
+    spa                         // skip when not negative
+    jmp i [zfno:ZBCHR]
+    sub [ZNUSER]
+    sma                         // skip for a user
+    jmp i [zfno:ZBCHR]
+    lac zdfpc
+    ral 1s
+    add zdfpc
+    dac zdp
+    lac zdfpc
+    ral 3s
+    add zdp                     // times ZFRQW, 013
+    add [ZFRQ+ZIMST]
+    dac zdp
+    lac i zdp
+    sza                         // skip for a new call
+    jmp zdfp1
+    ZUP(ust, zdfpu, zdp)
+    lac i zdp
+    sza i                       // skip when logged in
+    jmp i [zfno:ZBCHR]
+zdfp1,
+    lac zdfpu
+    dac i [zfsvu:ZBCHR]
+    add [1]
+    ral 6s
+    ral 6s
+    dac i [zfsvo:ZBCHR]
+    jmp i [zfc0:ZBCHR]
+
+zdfpu, 0                        // the user named
+zdfpc, 0                        // the caller
+    endloc
+
+// Carries out mrel (M39 p107).
+// AC is a track, which is released when the caller holds it as a slave (zdmrm).
+// Otherwise the call is a nop.
+zdmrl,
+    jsp zdctk
+    spa                         // skip for a caller with a buffer
+    jmp i [ztpx:ZBEXEC]
+    lac i [070]
+    dac zdqk
+    spa                         // skip for a track not negative
+    jmp i [ztpx:ZBEXEC]
+    sub [ZNDPY]
+    sma                         // skip for a track with a buffer
+    jmp i [ztpx:ZBEXEC]
+    lac zdqk
+    add [zdmms:ZBDSV]
+    dac zdp
+    lac i zdp
+    sub [1]
+    sas zdcu                    // skip when the caller holds it
+    jmp i [ztpx:ZBEXEC]
+    lac zdcu
+    dac zdqm
+    jsp zdmrm
+    jmp i [ztpx:ZBEXEC]
+
+// Releases slave track zdqk from its master zdqm.
+// Its master word is cleared (zdmms), and the track is taken out of the master's list (zdmsl).
+// The tracks after it move up a place, so the buffers keep the order of request.
+// Called via jsp, level 16.
+// AC and IO are not preserved.
+    local zdm5, zdm6, zdm7, zdmrx
+zdmrm,
+    dap zdmrx
+    lac zdqk
+    add [zdmms:ZBDSV]
+    dac zdp
+    dzm i zdp
+    lac zdqm
+    ral 2s                      // times ZNSLV, 4
+    add [zdmsl:ZBDSV]
+    dac zdqp
+    law i ZNSLV
+    dac zdqb
+    lac zdqk
+    add [1]
+    dac zdqa
+zdm5,
+    lac i zdqp
+    sad zdqa                    // skip unless the slave's place
+    jmp zdm6
+    idx zdqp
+    isp zdqb
+    jmp zdm5
+    jmp zdmrx
+zdm6,
+    isp zdqb                    // skip at the list's last place
+    jmp zdm7
+    dzm i zdqp
+    jmp zdmrx
+zdm7,
+    lac zdqp
+    add [1]
+    dac zdqa
+    lac i zdqa
+    dac i zdqp
+    idx zdqp
+    jmp zdm6
+zdmrx,
+    jmp .
+    endloc
+
+// Readies the exchange of buffer zdxn's program words in core 3 with its copy on the drum.
+// zdxiv reads the copy from its field, and zdxwv writes core 3's words to the other field.
+// Both are at the drum address of the words' core 3 address, so a copy lies as core 3 does.
+// The buffer's copy word is turned to the other field, and zdxcn is counted.
+// zdxbf is set to the buffer until the tick finds the exchange ended.
+// A buffer coming into free mode fresh (zdfsh) reads nothing.
+// zdxfl then asks the tick to fill its program words with ZDNOP after the page printer is written
+// out.
+// The mode must already be the new one.
+// The exchange's words are in core 3.
+// On a crosspoint machine they cost the executive in banks 0-2, its memory group, one cycle each
+// while the exchange runs, and the user bank nothing.
+// Called via jsp, at level 16 or 17.
+// Returns AC the words' core 3 address, bank included, also in zdxca.
+// IO is not preserved.
+    local zdx1, zdx2, zdx3, zdxcx, zdxda
+zdxch,
+    dap zdxcx
+
+// A free buffer's window planted in core 3 is given back before its words go out.
+// The entire buffer is shown while the exchange runs, or none of it when nothing was shown.
+// The new mode's window is planted when the exchange ends (zdvxe).
+    lac zdxn
+    dac zdwn
+    add [zdwct:ZBDSV]
+    dac zdp
+    lac i zdp
+    sza                         // skip when nothing is shown
+    lac [ZDPGW]
+    dac zdwc
+    dzm zdws
+    jsp zdwin
+    lac zdxn
+    dac zdxbf
+    dzm zdxfl
+    lio zdxn
+    jsp zdsgf
+    add [2]
+    dac zdxca
+    and [7777]
+    dac zdxda
+    lac zdxn
+    add [zdcpf:ZBDSV]
+    dac zdp
+    lac i zdp
+    sza                         // skip when the copy is on ZFDPY
+    jmp zdx1
+    law 1
+    dac i zdp
+    lac [drmrd | (ZFDPY<<0d12)]
+    ior zdxda
+    dac zdxiv
+    lac [drmwrt | (ZFDP2<<0d12) | ZDPGW]
+    dac zdxwv
+    jmp zdx2
+zdx1,
+    dzm i zdp
+    lac [drmrd | (ZFDP2<<0d12)]
+    ior zdxda
+    dac zdxiv
+    lac [drmwrt | (ZFDPY<<0d12) | ZDPGW]
+    dac zdxwv
+
+// Into free mode with the free buffer fresh, nothing is read, and the words are filled after.
+zdx2,
+    lac zdxn
+    add [zdmod:ZBDSV]
+    dac zdp
+    lac i zdp
+    sza i                       // skip into free mode
+    jmp zdx3
+    lac zdxn
+    add [zdfsh:ZBDSV]
+    dac zdp
+    lac i zdp
+    sza i                       // skip when the free buffer is fresh
+    jmp zdx3
+    dzm i zdp
+    law 1
+    dac zdxfl
+    lac zdxda
+    dac zdxiv                   // the drum's address, no read
+zdx3,
+    idx zdxcn
+    lac zdxca
+zdxcx,
+    jmp .
+
+zdxda, 0
+    endloc
+
+// Serves the exchange zdxch readied, for the running program, as its own drum transfer (zcdc1, in
+// bank 0).
+// The program waits past the instruction or call until the exchange ends.
+// Entered by jmp at level 16.
+zdxrn,
+    lac zdxiv
+    dac i [zdxi:ZBEXEC]
+    lac zdxwv
+    dac i [zdxw:ZBEXEC]
+    lac zdxca
+    jmp i [zcdc1:ZBEXEC]
+
+// Finishes an exchange that has ended, found at the tick, before zwake can wake its program.
+// Lays out the page printer when logout asked for that meanwhile (zdvlo).
+// Otherwise fills a fresh free buffer's words with ZDNOP (zdxfl), and shows the new mode's window
+// if the buffer was shown.
+// zdxbf is then free, and the program waiting for that on its call (zdxwt) is named for this tick's
+// look (zdxwk).
+// The drum's end break names that program too, but a call made between that break and this waits on
+// for zdxbf (zdrwt, zdmw).
+// An exchange has ended when zdxbf names a buffer and the drum serves no transfer, since zdxch and
+// the start of its transfer come at one level.
+// Called via jsp, level 17.
+// AC and IO are not preserved.
+    local zde1, zde2, zde3, zde4, zde5, zdex
+zdvxe,
+    dap zdex
+    lac zdxbf
+    spa                         // skip when an exchange was under way
+    jmp zdex
+    lac i [zdxu:ZBEXEC]
+    sma                         // skip when the drum has ended it
+    jmp zdex
+    lac zdxbf
+    sas zdvlo                   // skip when logout asked for the page printer
+    jmp zde1
+    dac zdbn
+    jsp zdppi
+    lac [ZNIL]
+    dac zdvlo
+    jmp zde3
+zde1,
+    lac zdxfl
+    sza i                       // skip when a fresh buffer is to be filled
+    jmp zde4
+    lio zdxbf
+    jsp zdsgf
+    add [2]
+    dac zdp
+    add [ZDPGW]
+    dac zdq
+zde2,
+    lac [ZDNOP]
+    dac i zdp
+    idx zdp
+    sas zdq                     // skip past the buffer's last word
+    jmp zde2
+
+// The new mode's window is shown for a buffer shown before the exchange, by zdwct as zdxch left it.
+// It is the free buffer's (zdfws, zdfwc), or the entire page printer.
+// A buffer not shown stays so.
+zde4,
+    lac zdxbf
+    add [zdwct:ZBDSV]
+    dac zdp
+    lac i zdp
+    sza i                       // skip when the buffer was shown
+    jmp zde3
+    lac zdxbf
+    dac zdwn
+    dzm zdws
+    lac [ZDPGW]
+    dac zdwc
+    lac zdxbf
+    add [zdmod:ZBDSV]
+    dac zdp
+    lac i zdp
+    sza i                       // skip in free mode
+    jmp zde5
+    lac zdxbf
+    add [zdfws:ZBDSV]
+    dac zdp
+    lac i zdp
+    dac zdws
+    lac zdxbf
+    add [zdfwc:ZBDSV]
+    dac zdp
+    lac i zdp
+    dac zdwc
+zde5,
+    jsp zdwin
+zde3,
+    dzm zdxfl
+    lac [ZNIL]
+    dac zdxbf
+    lsm                         // levels 2 and 4 are held off, since they name users too
+    lio i [zdxwt:ZBEXEC]
+    dac i [zdxwt:ZBEXEC]
+    jsp i [zdxwk:ZBEXEC]
+    esm
+zdex,
+    jmp .
+    endloc
+
+// Starts the exchange the page printers' pass wants (zdvwb into mode zdvwm).
+// Does so when no exchange is under way and the drum is free, no swap running.
+// zdxu then holds ZDXMK until the drum's end break, so no swap starts and a program asking for the
+// drum waits on its call (zcdcw, zdmw).
+// Back in free mode, the mode the Interpreter's call left is forgotten.
+// The exchange is counted in zdvxn.
+// Called via jsp, level 17.
+// AC and IO are not preserved.
+    local zds1, zdsx
+zdvxs,
+    dap zdsx
+    lac zdvwb
+    spa                         // skip when an exchange is wanted
+    jmp zdsx
+    lac zdxbf
+    and i [zdxu:ZBEXEC]
+    sma                         // skip unless one is under way
+    jmp zdsx
+    lac i [zbusy:ZBEXEC]
+    sza                         // skip when no swap runs
+    jmp zdsx
+    lac zdvwb
+    dac zdxn
+    add [zdmod:ZBDSV]
+    dac zdp
+    lac zdvwm
+    dac i zdp
+    sza i                       // skip into free mode, which zdfrm gives back
+    jmp zds1
+    lac zdxn
+    add [zdfrm:ZBDSV]
+    dac zdp
+    dzm i zdp
+zds1,
+    jsp zdxch
+    lio zdxiv
+    dia
+    lio zdxwv
+    dwc
+    lio zdxca
+    dcl
+    lac [ZDXMK]
+    dac i [zdxu:ZBEXEC]
+    idx zdvxn
+zdsx,
+    jmp .
+    endloc
+
+// Makes the page printers' pass, at the tick (M39 p13-15).
+// Only the consoles whose word in cpnd is set are visited, or all when zdval is not 0.
+// The word is cleared before the look, so what is filed after is kept.
+//
+// For each display console n, buffer n is the console's when track n is free or its user is the
+// console's.
+// Otherwise the console's output and echo are dropped.
+// The Interpreter is called on the console in line mode, in a call's line, or while its line waits
+// or is taken (ZRDLN, ZRDWK).
+// A mode sppm or sfrm forced (zdfrq) comes first, and is wanted until the buffer is in it.
+// In free mode, page printer mode is wanted when the Interpreter is called, or when output or echo
+// waits.
+// For the Interpreter, the free mode is kept in zdfrm to give back.
+// In page printer mode, what waits is drawn (zdvdw).
+// With nothing waiting and the Interpreter no longer called, free mode is wanted again when zdfrm
+// holds it.
+// While the Interpreter's line waits or is taken the next tick looks again, since START ends it
+// with nothing typed.
+//
+// The first buffer that wants a mode goes in zdvwb and zdvwm, for zdvxs.
+// A buffer being exchanged waits.
+// A wanted mode, a wait, and output left when ZDVBG entries are drawn each leave zdvrq and the
+// console's word in cpnd set, so the next tick visits the console again.
+// Called via jsp, level 17.
+// AC and IO are not preserved.
+    local zdv1, zdv2, zdv3, zdv4, zdv5, zdv6, zdv7, zdv9, zdva, zdvdr, zdvpx, zdvf1, zdvf2
+    addlocal zdvq, zdvu, zdvin, zdvr, zdvfm, zdvwt, zdvkp, zdvlf, zdvlc, zdvnx, zdvwn
+zdvps,
+    dap zdvpx
+    dzm zdvrq
+    lac [ZNIL]
+    dac zdvwb
+    law i ZDVBG
+    dac zdvbg
+    law i ZNDPY
+    dac zdvlc
+    lac zdvnx
+    dac zdvn
+zdv1,
+    lac zdvn
+    add [ZNTTY]
+    dac zdvc
+    ZCUP(cpnd, zdvc, zdvq)
+    lac i zdvq
+    ior zdval
+    sza i                       // skip when it asks, or all are visited
+    jmp zdv9
+    dzm i zdvq
+    ZCUP(cusr, zdvc, zdvq)
+    lac i zdvq
+    dac zdvu
+    sad zdvn                    // skip unless the console's user is the track's
+    jmp zdv2
+    ZUP(ust, zdvn, zdvq)
+    lac i zdvq
+    sza                         // skip when track n is free
+    jmp zdvdr
+zdv2,
+    lac zdxbf
+    sad zdvn                    // skip unless the buffer is being exchanged
+    jmp zdvkp
+
+// A mode sppm or sfrm forced (zdfrq) is wanted until the buffer is in it, then forgotten.
+    lac zdvn
+    add [zdfrq:ZBDSV]
+    dac zdvq
+    lac i zdvq
+    sza i                       // skip when a mode is forced
+    jmp zdvf2
+    sub [1]
+    dac zdvfm
+    lac zdvn
+    add [zdmod:ZBDSV]
+    dac zdvq
+    lac i zdvq
+    sad zdvfm                   // skip unless the buffer is in it
+    jmp zdvf1
+    lac zdvfm
+    jmp zdvwt
+zdvf1,
+    lac zdvn
+    add [zdfrq:ZBDSV]
+    dac zdvq
+    dzm i zdvq
+
+// Whether the Interpreter is called on the console goes into zdvin.
+zdvf2,
+    lac zdvu
+    spa                         // skip when a program is bound
+    jmp zdva
+    ZCUP(cint, zdvc, zdvq)
+    lac i zdvq
+    sza                         // skip out of line mode
+    jmp zdva
+    ZCUP(ccm, zdvc, zdvq)
+    lac i zdvq
+    sza                         // skip outside a call's line
+    jmp zdva
+    ZCUP(crdy, zdvc, zdvq)
+    lac i zdvq
+    sad [ZRDLN]                 // skip unless its line waits
+    jmp zdva
+    sad [ZRDWK]                 // skip unless the Interpreter has it
+    jmp zdva
+    dzm zdvin
+    jmp zdv3
+zdva,
+    law 1
+    dac zdvin
+
+// Whether output or echo waits goes into zdvr.
+zdv3,
+    ZCUP(ceh, zdvc, zdvq)
+    lac i zdvq
+    dac zdveh
+    ZCUP(cet, zdvc, zdvq)
+    lac i zdvq
+    dac zdvet
+    ZCUP(coh, zdvc, zdvq)
+    lac i zdvq
+    dac zdvoh
+    ZCUP(cot, zdvc, zdvq)
+    lac i zdvq
+    dac zdvot
+    dzm zdvr
+    lac zdveh
+    sas zdvet                   // skip when no echo waits
+    idx zdvr
+    lac zdvoh
+    sas zdvot                   // skip when no output waits
+    idx zdvr
+
+    lac zdvn
+    add [zdmod:ZBDSV]
+    dac zdvq
+    lac i zdvq
+    sza i                       // skip in free mode
+    jmp zdv6
+
+// In free mode, page printer mode is wanted for the Interpreter, to come back, or for output, to
+// stay.
+    lac zdvn
+    add [zdfrm:ZBDSV]
+    dac zdvq
+    lac zdvin
+    sza i                       // skip when the Interpreter is called
+    jmp zdv4
+    law 1
+    dac i zdvq
+    jmp zdv5
+zdv4,
+    lac zdvr
+    sza i                       // skip when something waits
+    jmp zdv9
+    dzm i zdvq
+zdv5,
+    cla
+    jmp zdvwt
+
+// In page printer mode, what waits is drawn.
+// With nothing left, free mode comes back after the Interpreter.
+zdv6,
+    lac zdvr
+    sza i                       // skip when something waits
+    jmp zdv7
+    lac zdvbg
+    sma                         // skip while the pass may draw
+    jmp zdvkp
+    jsp zdvdw
+    lac zdveh
+    sas zdvet                   // skip when all the echo is drawn
+    jmp zdvlf
+    lac zdvoh
+    sad zdvot                   // skip when output is left
+    jmp zdv7
+
+// The count ran out on this console, so the next pass begins at the one after it.
+zdvlf,
+    lac zdvn
+    add [1]
+    sad [ZNDPY]                 // skip unless past the last display console
+    cla
+    dac zdvnx
+    jmp zdvkp
+zdv7,
+    lac zdvn
+    add [zdfrm:ZBDSV]
+    dac zdvq
+    lac i zdvq
+    sza i                       // skip when free mode is to come back
+    jmp zdv9
+    law 1
+    lio zdvin
+    sni                         // skip when the Interpreter is called
+    jmp zdvwt
+    ZCUP(crdy, zdvc, zdvq)
+    lac i zdvq
+    sad [ZRDLN]                 // skip unless its line waits
+    jmp zdvkp
+    sad [ZRDWK]                 // skip unless the Interpreter has it
+    jmp zdvkp
+    jmp zdv9
+
+// The buffer wants mode AC.
+// It is the pass's to exchange unless another is.
+zdvwt,
+    dac zdvwn
+    lac zdvwb
+    sma                         // skip when no other buffer wants a mode
+    jmp zdvkp
+    lac zdvn
+    dac zdvwb
+    lac zdvwn
+    dac zdvwm
+
+// Something is left, so the next tick visits this console again.
+zdvkp,
+    ZCPSET(zdvc, zdvq)
+    dac zdvrq
+    jmp zdv9
+
+// The buffer is not the console's, so what waits is dropped.
+zdvdr,
+    ZCUP(cet, zdvc, zdvq)
+    lac i zdvq
+    dac zdvet
+    ZCUP(ceh, zdvc, zdvq)
+    lac zdvet
+    dac i zdvq
+    ZCUP(cot, zdvc, zdvq)
+    lac i zdvq
+    dac zdvot
+    ZCUP(coh, zdvc, zdvq)
+    lac i zdvq
+    sad zdvot                   // skip when output waited
+    jmp zdv9
+    lac zdvot
+    dac i zdvq
+    law 1
+    dac i [zwkrq:ZBEXEC]        // zwake looks, since a program may wait for room there
+zdv9,
+    idx zdvn
+    sad [ZNDPY]                 // skip unless past the last display console
+    dzm zdvn
+    isp zdvlc                   // skip when each has had its turn
+    jmp zdv1
+zdvpx,
+    jmp .
+
+zdvq, 0
+zdvu, 0                         // the console's program, ZNIL for none
+zdvin, 0                        // 1 when the Interpreter is called on it
+zdvr, 0                         // not 0 when output or echo waits
+zdvfm, 0                        // the mode sppm or sfrm forced, 0 page printer or 1 free
+zdvwn, 0                        // the mode this buffer wants
+zdvlc, 0                        // consoles to go, counting up to 0
+zdvnx, 0                        // the console the next pass begins at
+    endloc
+
+// Draws on display console zdvc's page printer, buffer zdvn, the entries of its echo ring, then of
+// its output ring.
+// They run from heads zdveh and zdvoh to tails zdvet and zdvot.
+// Drawing is unpaced, until none is left or zdvbg, the pass's count, runs out.
+// The heads are moved on.
+// zwkrq is set when the output ring comes down to ZOLOW, for zwake to look at the programs waiting
+// for room.
+// A buffer with no window is given one that shows all of it.
+// Called via jsp, level 17.
+// AC and IO are not preserved.
+    local zdw1, zdw2, zdw3, zdw4, zdw5, zdwdx, zdwq, zdwov
+zdvdw,
+    dap zdwdx
+    lac zdvn
+    dac zdbn
+    jsp zdvld
+zdw1,
+    lac zdveh
+    sad zdvet                   // skip while echo waits
+    jmp zdw2
+    lac zdvbg
+    sma                         // skip while the pass may draw
+    jmp zdw2
+    ZRA(ceb:ZBCRG, ZEBSH, ZEBSZ-1, zdvc, zdveh, zdwq)
+    lac i zdwq
+    dac zdve
+    jsp zdvpc
+    ZRSTEP(zdveh, 2*ZEBSZ)
+    jmp zdw1
+zdw2,
+    ZCUP(ceh, zdvc, zdwq)
+    lac zdveh
+    dac i zdwq
+    ZRN(zdvot, zdvoh, 2*ZOBSZ)
+    sub [ZOLOW+1]
+    dac zdwov
+zdw3,
+    lac zdvoh
+    sad zdvot                   // skip while output waits
+    jmp zdw4
+    lac zdvbg
+    sma                         // skip while the pass may draw
+    jmp zdw4
+    ZRA(cob:ZBCRG, ZOBSH, ZOBSZ-1, zdvc, zdvoh, zdwq)
+    lac i zdwq
+    dac zdve
+    jsp zdvpc
+    ZRSTEP(zdvoh, 2*ZOBSZ)
+    jmp zdw3
+zdw4,
+    ZCUP(coh, zdvc, zdwq)
+    lac zdvoh
+    dac i zdwq
+    jsp zdvsv
+    lac zdwov
+    spa                         // skip when more than ZOLOW waited
+    jmp zdw5
+    ZRN(zdvot, zdvoh, 2*ZOBSZ)
+    sub [ZOLOW+1]
+    sma                         // skip when no more than ZOLOW are left
+    jmp zdw5
+    law 1
+    dac i [zwkrq:ZBEXEC]
+zdw5,
+    lac zdvn
+    add [zdwct:ZBDSV]
+    dac zdwq
+    lac i zdwq
+    sza                         // skip when no window is shown
+    jmp zdwdx
+    lac zdvn
+    dac zdwn
+    dzm zdws
+    lac [ZDPGW]
+    dac zdwc
+    jsp zdwin
+zdwdx,
+    jmp .
+
+zdwq, 0
+zdwov, 0                        // what waited less ZOLOW+1, negative when no program can wait
+    endloc
+
+// Copies the page printer's state of buffer zdbn into zdvsb to zdvsl (zdvld), or back (zdvsv).
+// zdvld also makes zdvsg, the segment's first word, and zdvsa, the bottom line's first code word.
+// Called via jsp.
+// AC and IO are not preserved.
+    local zdl1, zdlx, zdlp, zdlq, zdlk, zdspx, zdsv1, zdsvx
+zdvld,
+    dap zdlx
+    jsp zdvsp
+zdl1,
+    lac i zdlp
+    dac i zdlq
+    idx zdlp
+    idx zdlq
+    isp zdlk
+    jmp zdl1
+    lio zdbn
+    jsp zdsgf
+    dac zdvsg
+    jsp zdvla
+zdlx,
+    jmp .
+
+// Makes the pointers for one buffer's record and the working words, and the count, ZDVSW words.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+zdvsp,
+    dap zdspx
+    lac zdbn
+    ral 1s
+    dac zdlk
+    ral 1s
+    add zdlk
+    add [zdvst:ZBDSV]
+    dac zdlp
+    lac [zdvsb:ZBDSV]
+    dac zdlq
+    law i ZDVSW
+    dac zdlk
+zdspx,
+    jmp .
+
+zdvsv,
+    dap zdsvx
+    jsp zdvsp
+zdsv1,
+    lac i zdlq
+    dac i zdlp
+    idx zdlp
+    idx zdlq
+    isp zdlk
+    jmp zdsv1
+zdsvx,
+    jmp .
+
+zdlp, 0
+zdlq, 0
+zdlk, 0
+    endloc
+
+// Makes zdvsa, the bottom line's first code word, which is zdvsg plus 2, its slot's offset and 3.
+// Called via jsp.
+// AC and IO are not preserved.
+    local zdlax
+zdvla,
+    dap zdlax
+    lac zdvsb
+    add [zdpso:ZBDSV]
+    dac zdvsa
+    lac i zdvsa
+    add zdvsg
+    add [5]
+    dac zdvsa
+zdlax,
+    jmp .
+    endloc
+
+// Lays out buffer zdbn as an empty page printer (M39 p13).
+// Each of its ZPLNS slots is ZPVEC, the type 2 word, ZPTYP and ZPCDW words of ZPEMP.
+// The rest of its program words are ZDNOP.
+// The bottom line is the last slot, empty, and every line is placed (zdvpy).
+// The state is kept (zdvsv).
+// Called via jsp, at level 16 or 17 or with breaks off.
+// AC and IO are not preserved.
+    local zdp1, zdp2, zdp3, zdpix, zdpq, zdpe, zdpn, zdpc
+zdppi,
+    dap zdpix
+    lio zdbn
+    jsp zdsgf
+    dac zdvsg
+    add [2]
+    dac zdpq
+    add [ZDPGW]
+    dac zdpe
+    dzm zdpn
+zdp1,
+    lac [ZPVEC]
+    dac i zdpq
+    idx zdpq
+    idx zdpq                    // the type 2 word, which zdvpy writes
+    lac [ZPTYP]
+    dac i zdpq
+    idx zdpq
+    law i ZPCDW
+    dac zdpc
+zdp2,
+    lac [ZPEMP]
+    dac i zdpq
+    idx zdpq
+    isp zdpc
+    jmp zdp2
+    idx zdpn
+    sas [ZPLNS]                 // skip past the last slot
+    jmp zdp1
+zdp3,
+    lac [ZDNOP]
+    dac i zdpq
+    idx zdpq
+    sas zdpe                    // skip past the buffer's last word
+    jmp zdp3
+    lac [ZPLNS-1]
+    dac zdvsb
+    jsp zdvnl0
+    jsp zdvsv
+zdpix,
+    jmp .
+
+zdpq, 0
+zdpe, 0
+zdpn, 0
+zdpc, 0
+    endloc
+
+// Places every line of buffer zdvsg's page printer.
+// Row r from the top, 0 to ZPLNS-1, is slot zdvsb+1+r, modulo ZPLNS, so the bottom line, slot
+// zdvsb, is the last row.
+// The slot's type 2 word gets the row's from zdpyt.
+// Called via jsp.
+// AC and IO are not preserved.
+    local zdy1, zdyx, zdys, zdyr, zdyq
+zdvpy,
+    dap zdyx
+    lac zdvsb
+    dac zdys
+    dzm zdyr
+zdy1,
+    lac zdys
+    add [1]
+    sad [ZPLNS]                 // skip unless past the last slot
+    cla
+    dac zdys
+    add [zdpso:ZBDSV]
+    dac zdyq
+    lac i zdyq
+    add zdvsg
+    add [3]
+    dac zdyq
+    lac zdyr
+    add [zdpyt:ZBDSV]
+    dac zdp
+    lac i zdp
+    dac i zdyq
+    idx zdyr
+    sas [ZPLNS]                 // skip past the last row
+    jmp zdy1
+zdyx,
+    jmp .
+
+zdys, 0
+zdyr, 0
+zdyq, 0
+    endloc
+
+// Starts a new line at the bottom (zdvnl).
+// The scroll moves the bottom slot on, so the top line's slot becomes the bottom one, cleared to
+// ZPEMP, and every line is placed again.
+// zdvnl0 does the same for the slot zdvsb already names, from zdppi.
+// The line's codes and characters are 0 and its case is unknown.
+// A new line counts as ZDVNL entries more in zdvbg.
+// Called via jsp.
+// AC and IO are not preserved.
+    local zdn1, zdn2, zdnx, zdnq, zdnc
+zdvnl,
+    dap zdnx
+    lac zdvsb
+    add [1]
+    sad [ZPLNS]                 // skip unless past the last slot
+    cla
+    dac zdvsb
+    jmp zdn1
+zdvnl0,
+    dap zdnx
+zdn1,
+    law ZDVNL
+    add zdvbg
+    dac zdvbg
+    jsp zdvla
+    lac zdvsa
+    dac zdnq
+    law i ZPCDW
+    dac zdnc
+zdn2,
+    lac [ZPEMP]
+    dac i zdnq
+    idx zdnq
+    isp zdnc
+    jmp zdn2
+    dzm zdvsk
+    dzm zdvsn
+    dzm zdvsw
+    dzm zdvsl
+    law 1
+    dac zdvsc
+    jsp zdvpy
+zdnx,
+    jmp .
+
+zdnq, 0
+zdnc, 0
+    endloc
+
+// Puts ring entry zdve on the page printer whose state is loaded (M39 p13).
+// A character goes with its case code first when its case is not the line's.
+// It goes on a new line beginning with * when the line has ZPCPL characters or no room for the
+// codes.
+// The return makes a new line.
+// The backspace, 77, and the echo's erase, ZEBSL, take back the last character.
+// The call and the case codes do nothing.
+// A raw entry is the ASCII that etyp types, the Interpreter's and the Error phantom's answers.
+// It is put as its code in zatp.
+// The line feed and a character with no code do nothing, so a return and line feed make one new
+// line.
+// The entry is counted in zdvcn and zdvbg.
+// Called via jsp.
+// AC and IO are not preserved.
+    local zdc1, zdc2, zdc3, zdc4, zdc5, zdc6, zdc7, zdc8, zdcx, zdcch, zdccc, zdcbv
+zdvpc,
+    dap zdcx
+    idx zdvcn
+    idx zdvbg
+    lac zdve
+    and [ZRAW]
+    sza i                       // skip for a raw entry
+    jmp zdc1
+    lac zdve
+    sad [ZEBSL]                 // skip unless the erase
+    jmp zdc6
+    and [0177]
+    sad [012]                   // skip unless the line feed
+    jmp zdcx
+    add [zatp:ZBTAB]
+    dac zdcbv
+    lac i zdcbv
+    spa                         // skip when it has a code
+    jmp zdcx
+    dac zdve
+zdc1,
+    lac zdve
+    and [077]
+    dac zdcch
+    sad [ZPCR]                  // skip unless the return
+    jmp zdc5
+    sad [ZPNOP]                 // skip unless the backspace
+    jmp zdc6
+    sad [ZPCALL]                // skip unless the call
+    jmp zdcx
+    sad [ZPUPS]                 // skip unless upper case
+    jmp zdcx
+    sad [ZPLWS]                 // skip unless lower case
+    jmp zdcx
+
+// Its case is 1 for the caseless, space and tab, else ZCUPR or 0.
+    law 1
+    dac zdccc
+    lac zdcch
+    sza i                       // skip unless space
+    jmp zdc2
+    sad [ZPTAB]                 // skip unless tab
+    jmp zdc2
+    lac zdve
+    and [ZCUPR]
+    dac zdccc
+
+// It needs room for itself and its case code.
+// Without room a new line starts, its continuation's * first.
+zdc2,
+    lac zdccc
+    dac zdvpcc
+    jsp zdvnd
+    lac zdvsn
+    sad [ZPCPL]                 // skip unless the line's characters are all there
+    jmp zdc3
+    lac zdvsk
+    add zdvnc
+    sub [ZPCDS+1]
+    spa                         // skip when its codes have no room
+    jmp zdc4
+zdc3,
+    jsp zdvnl
+    lac [ZPSTR]
+    dac zdvpch
+    dzm zdvpcc
+    jsp zdvch
+zdc4,
+    lac zdcch
+    dac zdvpch
+    lac zdccc
+    dac zdvpcc
+    jsp zdvch
+    jmp zdcx
+zdc5,
+    jsp zdvnl
+    jmp zdcx
+
+// The erase takes back the line's last character.
+// 77 is put in its place and in the place of any case codes before it, and the place is then the
+// next code's.
+// The line's case is then unknown.
+// Nothing is done on a line with no character.
+zdc6,
+    lac zdvsn
+    sza i                       // skip when the line has a character
+    jmp zdcx
+zdc7,
+    lac zdvsk
+    sza i                       // skip while codes are left
+    jmp zdc8
+    jsp zdvbk
+    jsp zdvrd
+    dac zdcbv
+    law ZPNOP
+    dac zdvcd
+    jsp zdvwr
+    lac zdcbv
+    sad [ZPUPS]                 // skip unless upper case
+    jmp zdc7
+    sad [ZPLWS]                 // skip unless lower case
+    jmp zdc7
+    lac zdvsn
+    sub [1]
+    dac zdvsn
+zdc8,
+    law 1
+    dac zdvsc
+zdcx,
+    jmp .
+
+zdcch, 0
+zdccc, 0
+zdcbv, 0
+    endloc
+
+// Counts in zdvnc the codes zdvpcc's character needs, 2 when a case code must go first, else 1.
+// Called via jsp.
+// AC and IO are not preserved.
+    local zdndx
+zdvnd,
+    dap zdndx
+    law 1
+    dac zdvnc
+    lac zdvpcc
+    sad [1]                     // skip unless caseless
+    jmp zdndx
+    sad zdvsc                   // skip unless the line's case already
+    jmp zdndx
+    idx zdvnc
+zdndx,
+    jmp .
+    endloc
+
+// Puts the character zdvpch, of case zdvpcc, 0, ZCUPR or 1 for caseless, at the line's next place.
+// Its case code goes first when the line's case differs, and that case then becomes the line's.
+// The caller has found the room.
+// Called via jsp.
+// AC and IO are not preserved.
+    local zdh1, zdh2, zdh3, zdhx
+zdvch,
+    dap zdhx
+    lac zdvpcc
+    sad [1]                     // skip unless caseless
+    jmp zdh2
+    sad zdvsc                   // skip unless the line's case already
+    jmp zdh2
+    dac zdvsc
+    sza i                       // skip for upper case
+    jmp zdh1
+    law ZPUPS
+    jmp zdh3
+zdh1,
+    law ZPLWS
+zdh3,
+    dac zdvcd
+    jsp zdvwr
+    jsp zdvad
+zdh2,
+    lac zdvpch
+    dac zdvcd
+    jsp zdvwr
+    jsp zdvad
+    idx zdvsn
+zdhx,
+    jmp .
+    endloc
+
+// Moves the line's place on one code (zdvad) or back one (zdvbk).
+// zdvsk is the codes, zdvsw the word and zdvsl the place in the word, 0 to 2 from the left.
+// Called via jsp.
+// AC and IO are not preserved.
+    local zdax, zdkx, zdk1
+zdvad,
+    dap zdax
+    idx zdvsk
+    idx zdvsl
+    sas [3]                     // skip past the word's last place
+    jmp zdax
+    dzm zdvsl
+    idx zdvsw
+zdax,
+    jmp .
+
+zdvbk,
+    dap zdkx
+    lac zdvsk
+    sub [1]
+    dac zdvsk
+    lac zdvsl
+    sza i                       // skip unless the word's first place
+    jmp zdk1
+    sub [1]
+    dac zdvsl
+    jmp zdkx
+zdk1,
+    law 2
+    dac zdvsl
+    lac zdvsw
+    sub [1]
+    dac zdvsw
+zdkx,
+    jmp .
+    endloc
+
+// Writes the code zdvcd at the line's place (zdvwr), or reads the code there into AC (zdvrd).
+// Called via jsp.
+// AC and IO are not preserved.
+    local zdwr1, zdwr2, zdwrx, zdrd1, zdrd2, zdrd3, zdrdx, zdwa, zdwv
+zdvwr,
+    dap zdwrx
+    lac zdvsa
+    add zdvsw
+    dac zdwa
+    lac zdvsl
+    sza                         // skip at the word's first place
+    jmp zdwr1
+    lac zdvcd
+    ral 6s
+    ral 6s
+    dac zdwv
+    lac i zdwa
+    and [007777]
+    ior zdwv
+    dac i zdwa
+    jmp zdwrx
+zdwr1,
+    sad [1]                     // skip unless the second place
+    jmp zdwr2
+    lac i zdwa
+    and [777700]
+    ior zdvcd
+    dac i zdwa
+    jmp zdwrx
+zdwr2,
+    lac zdvcd
+    ral 6s
+    dac zdwv
+    lac i zdwa
+    and [770077]
+    ior zdwv
+    dac i zdwa
+zdwrx,
+    jmp .
+
+zdvrd,
+    dap zdrdx
+    lac zdvsa
+    add zdvsw
+    dac zdwa
+    lac i zdwa
+    dac zdwv
+    lac zdvsl
+    sza                         // skip at the word's first place
+    jmp zdrd1
+    lac zdwv
+    rar 6s
+    rar 6s
+    jmp zdrd2
+zdrd1,
+    sad [1]                     // skip unless the second place
+    jmp zdrd3
+    lac zdwv
+    jmp zdrd2
+zdrd3,
+    lac zdwv
+    rar 6s
+zdrd2,
+    and [077]
+zdrdx,
+    jmp .
+
+zdwa, 0
+zdwv, 0
+    endloc
+
+// Takes the pens' and the keyboards' breaks, from zbdv in bank 0, AC the vector's jsp return, 4n+4.
+// The pens' is at level ZCHPEN (zdzbk), and otherwise the break is the keyboards' at ZCHKBD
+// (zdybk).
+// AC and IO are given back from 4n and 4n+2, and bank 0's jmp i 4n+1 dismisses the break.
+// This routine keeps no words, so the pens' level may break the keyboards' within it.
+// Entered by jmp i from zbdv, extend mode on.
+// Leaves through zbdp3 or zbdk11 in bank 0.
+zdbrk,
+    and [07777]
+    sad [4*ZCHPEN+4]            // skip unless the pens'
+    jmp zdzbk
+    jsp zdybk
+    lac i [4*ZCHKBD]
+    lio i [4*ZCHKBD+2]
+    jmp i [zbdk11:ZBEXEC]
+
+// Records a pen's hit, at level ZCHPEN.
+// The word hit is the location counter less ZDZBK.
+// The hit counts when it is on a program's word of a segment, 2 or more in.
+// The segment's buffer must be a program's, its track having a user, in free mode and not being
+// exchanged.
+// The segment's record (zdzh) then takes the hit, the switch (LPS2) and the word's place in one
+// store, since every level but 0-2 may be reading it.
+// A later hit replaces it.
+// The program sees the record as its "active" bit 14 (zdzak), and lpen (zdlpn) reads and clears it.
+// The first hit into an empty record asks zwake to look (zwkrq), so a program waiting on the bit
+// goes on.
+// A later one asks nothing, since a wait with the bit already showing returns immediately.
+// Any other hit is dropped, since a page printer's lines are the system's.
+// This is rebuilt, since memo 39 has no pen.
+//
+// Breaks are counted in zdzbc and the dropped ones in zdzdr.
+// The last counter and cks are kept in zdzcr and zdzck.
+// No other break comes until the next segment's ZDOFF clears LPS1.
+// Entered by jmp from zdbrk, level ZCHPEN.
+// Leaves through zbdp3 in bank 0, AC and IO restored.
+    local zdz1, zdz2, zdz3, zdz4, zdz8, zdz9
+    addlocal zdzw, zdzn, zdzq, zdzv
+zdzbk,
+    idx zdzbc
+    ZRLM
+    dio zdzcr
+    cks
+    dio zdzck
+    lac zdzcr
+    and [0177777]
+    sub [ZDBUF+ZDZBK]
+    spa                         // skip at or past the first segment
+    jmp zdz8
+    dac zdzw
+    dzm zdzn
+zdz1,
+    lac zdzw
+    sub [ZDSEG]
+    spa                         // skip when past this segment
+    jmp zdz2
+    dac zdzw
+    idx zdzn
+    sas [ZNDPY]                 // skip past the last segment
+    jmp zdz1
+    jmp zdz8
+zdz2,
+    lac zdzw
+    sub [2]
+    spa                         // skip at a program word
+    jmp zdz8
+    ZUP(ust, zdzn, zdzq)
+    lac i zdzq
+    sza i                       // skip when the track has a user
+    jmp zdz8
+    lac zdzn
+    add [zdmod:ZBDSV]
+    dac zdzq
+    lac i zdzq
+    sza i                       // skip in free mode
+    jmp zdz8
+    lac zdxbf
+    sad zdzn                    // skip unless the buffer is being exchanged
+    jmp zdz8
+    lac zdzck
+    and [ZCKP2]
+    sza i                       // skip when the switch is down
+    jmp zdz3
+    lac [ZDZSW]
+zdz3,
+    ior [ZDZHT]
+    ior zdzw
+    dac zdzv
+    lac zdzn
+    add [zdzh:ZBDSV]
+    dac zdzq
+    lac i zdzq
+    spa                         // skip unless a hit is kept already
+    jmp zdz4
+    law 1
+    dac i [zwkrq:ZBEXEC]        // zwake looks, so a program waiting on the pen goes on
+zdz4,
+    lac zdzv
+    dac i zdzq
+    jmp zdz9
+zdz8,
+    idx zdzdr
+zdz9,
+    lac i [4*ZCHPEN]
+    lio i [4*ZCHPEN+2]
+    jmp i [zbdp3:ZBEXEC]
+
+zdzw, 0                         // the word's place, from the first segment, then in its segment
+zdzn, 0                         // its segment
+zdzq, 0
+zdzv, 0
+    endloc
+
+// Returns AC ZAKPN, "active"'s bit 14, when a pen hit is kept in any of user IO's buffers, else 0.
+// The buffers are its own track's and its slaves' (zdmsl).
+// Called via jsp i from zxact in bank ZBEXT, at level 16 or 17.
+// IO is preserved.
+    local zdza0, zdza1, zdza2, zdza3, zdzax, zdzaq, zdzat, zdzap, zdzac
+zdzak,
+    dac zdzax
+    lai
+    sub [ZNDPY]
+    sma                         // skip for a track with a buffer
+    jmp zdza0
+    lai
+    dac zdzat
+    ral 2s                      // times ZNSLV, 4
+    add [zdmsl:ZBDSV]
+    dac zdzap
+    law i ZNSLV+1
+    dac zdzac
+zdza1,
+    lac zdzat
+    add [zdzh:ZBDSV]
+    dac zdzaq
+    lac i zdzaq
+    spa                         // skip unless a hit is kept
+    jmp zdza2
+    isp zdzac                   // skip past the last buffer
+    jmp zdza3
+    jmp zdza0
+zdza3,
+    lac i zdzap
+    sza i                       // skip for a slave
+    jmp zdza0
+    sub [1]
+    dac zdzat
+    idx zdzap
+    jmp zdza1
+zdza2,
+    law ZAKPN
+    jmp i zdzax
+zdza0,
+    cla
+    jmp i zdzax
+
+zdzax, 0
+zdzaq, 0
+zdzat, 0
+zdzap, 0
+zdzac, 0
+    endloc
+
+// Carries out lpen, which is rebuilt, since memo 39 has no pen.
+// It gives the first pen hit kept over the program's buffers, its own track's and then its slaves'
+// in the order mreq granted them.
+// AC takes the word hit as the program addresses it, 30000+k over the buffers (zdrel).
+// IO takes the console, the buffer's track, in bits 12-17, plus ZLPSW when the pen's switch was
+// down.
+// The hit is cleared, so "active"'s bit 14 (zdzak) goes off after no buffer holds one.
+// With no hit AC and IO take 0.
+// The call is a nop for a program with no buffer.
+// The record is read and then cleared while the pen's level may break in.
+// A hit landing between the two is lost, as is one that a later hit replaces, and the pen's next
+// refresh hits again.
+    local zdl1, zdl2, zdl3, zdl4, zdl5
+zdlpn,
+    jsp zdctk
+    spa                         // skip for a track with a buffer
+    jmp i [ztpx:ZBEXEC]
+    dac zdlt
+    dzm zdlb
+    ral 2s                      // times ZNSLV, 4
+    add [zdmsl:ZBDSV]
+    dac zdlp
+zdl1,
+    lac zdlt
+    add [zdzh:ZBDSV]
+    dac zdp
+    lac i zdp
+    spa                         // skip unless a hit is kept
+    jmp zdl3
+    idx zdlb
+    sad [ZNSLV+1]               // skip unless past the last buffer
+    jmp zdl2
+    lac i zdlp
+    sza i                       // skip for a slave
+    jmp zdl2
+    sub [1]
+    dac zdlt
+    idx zdlp
+    jmp zdl1
+zdl2,
+    dzm i [070]
+    dzm i [072]
+    jmp i [ztpx:ZBEXEC]
+zdl3,
+    dzm i zdp
+    dac zdlv
+    and [ZDZSW]
+    sza                         // skip when the switch was up
+    lac [ZLPSW]
+    ior zdlt
+    dac i [072]
+    lac zdlv
+    and [0777]
+    add [ZDBUF-2]               // the segment's word, less its two first
+    dac zdlv
+zdl4,
+    lac zdlb
+    sza i                       // skip while buffers come before it
+    jmp zdl5
+    sub [1]
+    dac zdlb
+    law ZDPGW
+    add zdlv
+    dac zdlv
+    jmp zdl4
+zdl5,
+    lac zdlv
+    dac i [070]
+    jmp i [ztpx:ZBEXEC]
+
+zdlt, 0                         // the buffer's track, its place in the list, the next slave's
+zdlb, 0                         // entry, and the hit
+zdlp, 0
+zdlv, 0
+    endloc
+
+// Serves the keyboards' break, at level ZCHKBD, from zdbrk.
+// Every key READ holds is read by rkb until IO is 0, and put in its display console's key ring.
+// Keyboard n+1 is display console n.
+// A key from a keyboard past ZNDPY, or past a full ring, is dropped, since READ gives no other
+// keyboard's key until this one is read.
+// Then level 12 is asked to file the keys (zdyin).
+// Called via jsp, level ZCHKBD.
+// AC and IO are not preserved.
+    local zdyb1, zdyb9, zdybx, zdybw, zdybn, zdybp, zdybt, zdybs
+zdybk,
+    dac zdybx
+zdyb1,
+    ZRKB
+    dio zdybw
+    lac zdybw
+    sza i                       // skip for a key
+    jmp zdyb9
+    and [ZKKBD]
+    rar 8s
+    sub [1]
+    dac zdybn
+    sub [ZNDPY]
+    sma                         // skip for a display console's keyboard
+    jmp zdyb1
+    lac zdybn
+    add [zdykt:ZBDSV]
+    dac zdybp
+    lac i zdybp
+    dac zdybt
+    lac zdybn
+    add [zdykh:ZBDSV]
+    dac zdybs
+    ZRN(zdybt, i zdybs, 2*ZDKSZ)
+    sad [ZDKSZ]                 // skip unless the ring is full
+    jmp zdyb1
+    lac zdybt
+    and [ZDKSZ-1]
+    dac zdybs
+    lac zdybn
+    ral ZDKSH
+    add zdybs
+    add [zdykr:ZBDSV]
+    dac zdybs
+    lac zdybw
+    dac i zdybs
+    ZRSTEP(i zdybp, 2*ZDKSZ)
+    law 1
+    dac zdyrq
+    jmp zdyb1
+zdyb9,
+    isb (ZCHTTY<<6)
+    jmp i zdybx
+
+zdybx, 0
+zdybw, 0                        // the key
+zdybn, 0                        // its display console
+zdybp, 0                        // its ring's tail's address
+zdybt, 0                        // and the tail
+zdybs, 0
+    endloc
+
+// Files the display consoles' keys at level 12, from zttyb after the teletypes, as zcin files a
+// teletype's (zeustty.am1).
+// Each console's keys are filed while its input may come in, which zcin's holds say.
+// The holds are the echo ring's room for two, zcrdy, and, out of line mode, room in the input ring.
+// A console held keeps its keys and sets zcmore, so the next tick asks again.
+// 70 and 72 set the console's case (zdykc) and file nothing, so read gives the case codes as for a
+// teletype.
+// Any other key is filed by zcfil as zcpc and zcbt.
+// zcpc is the code, with ZCUPR when the case is upper and the code not caseless, and zcbt is the
+// key's switches as the buttons.
+// The call begins the call's line as ALT MODE does (M39 p28).
+// The backspace, 77, is the erase (zcers) in line mode or in a call's line, else an ordinary
+// character for the program.
+// Bank 0's routines are run through zcxc (zdycl).
+//
+// The rings are looked at only when zdyrq asks, for a key put in since the last look or a console
+// held.
+// Level 12 runs at every tick and every DCS2 break, and twelve looks at a pass cost a tick that
+// breaks a program's type several milliseconds.
+// A key put in after zdyrq is cleared sets zdyrq again, so the next pass, which the keyboards'
+// break asks for, finds the key.
+// Called via jsp i, level 12.
+// AC and IO are not preserved.
+    local zi1, zi2, zi3, zi4, zi5, zi6, zi7, zi8, zi9, zihl, zibs, zib2, zdyix
+    addlocal zdyn, zdyc, zdyhp, zdyh, zdyq, zdyeh, zdyet, zdylm, zdyk, zdych, zdyv
+zdyin,
+    dac zdyix
+    lac zdyrq
+    sza i                       // skip when a key or a held console asks
+    jmp i zdyix
+    dzm zdyrq
+    dzm zdyn
+zi1,
+    lac zdyn
+    add [ZNTTY]
+    dac zdyc
+    dac i [zcc:ZBEXEC]
+zi2,
+    lac zdyn
+    add [zdykh:ZBDSV]
+    dac zdyhp
+    lac i zdyhp
+    dac zdyh
+    lac zdyn
+    add [zdykt:ZBDSV]
+    dac zdyq
+    lac i zdyq
+    sad zdyh                    // skip when a key waits
+    jmp zi9
+
+// The holds.
+    ZCUP(ceh, zdyc, zdyq)
+    lac i zdyq
+    dac zdyeh
+    ZCUP(cet, zdyc, zdyq)
+    lac i zdyq
+    dac zdyet
+    ZRN(zdyet, zdyeh, 2*ZEBSZ)
+    sub [ZEBSZ-1]
+    sma                         // skip while the echo ring has room for two
+    jmp zihl
+    lio [zcrdy:ZBEXEC]
+    jsp zdycl
+    sza                         // skip unless the Interpreter's line holds the input
+    jmp zihl
+    ZCUP(cusr, zdyc, zdyq)
+    lac i zdyq
+    spa                         // skip when a program is bound
+    jmp zi3
+    ZCUP(cint, zdyc, zdyq)
+    lac i zdyq
+    sza                         // skip out of line mode
+    jmp zi3
+    ZCUP(cih, zdyc, zdyq)
+    lac i zdyq
+    dac zdyeh
+    ZCUP(cit, zdyc, zdyq)
+    lac i zdyq
+    dac zdyet
+    ZRN(zdyet, zdyeh, 2*ZIBSZ)
+    sad [ZIBSZ]                 // skip unless the input ring is full
+    jmp zihl
+    dzm zdylm
+    jmp zi4
+zi3,
+    law 1
+    dac zdylm
+
+// The key is taken.
+zi4,
+    lac zdyh
+    and [ZDKSZ-1]
+    dac zdyq
+    lac zdyn
+    ral ZDKSH
+    add zdyq
+    add [zdykr:ZBDSV]
+    dac zdyq
+    lac i zdyq
+    dac zdyk
+    ZRSTEP(i zdyhp, 2*ZDKSZ)
+    lac zdyk
+    and [077]
+    dac zdych
+    sad [ZPUPS]                 // skip unless upper case
+    jmp zi7
+    sad [ZPLWS]                 // skip unless lower case
+    jmp zi8
+    sad [ZPNOP]                 // skip unless the backspace
+    jmp zibs
+
+// A character is filed with its case, unless caseless, and its switches.
+zi5,
+    lac zdych
+    sza i                       // skip unless space
+    jmp zi6
+    sad [ZPTAB]                 // skip unless tab
+    jmp zi6
+    sad [ZPCR]                  // skip unless the return
+    jmp zi6
+    sad [ZPCALL]                // skip unless the call
+    jmp zi6
+    sad [ZPNOP]                 // skip unless the backspace
+    jmp zi6
+    lac zdyn
+    add [zdykc:ZBDSV]
+    dac zdyq
+    lac i zdyq
+    ior zdych
+    jmp zi6+1
+zi6,
+    lac zdych
+    dac i [zcpc:ZBEXEC]
+    lac zdyk
+    and [ZKSWS]
+    ral 3s
+    dac i [zcbt:ZBEXEC]
+    lio [zcfil:ZBEXEC]
+    jsp zdycl
+    ZCPSET(zdyc, zdyq)
+    dac zdvrq                   // its echo, or its line's, for the page printer
+    jmp zi2
+
+// The case keys.
+zi7,
+    lac [ZCUPR]
+    jmp zi8+1
+zi8,
+    cla
+    dac zdyv
+    lac zdyn
+    add [zdykc:ZBDSV]
+    dac zdyq
+    lac zdyv
+    dac i zdyq
+    jmp zi2
+
+// The backspace is the erase for the Interpreter's line, else a character.
+zibs,
+    lac zdylm
+    sza                         // skip out of line mode
+    jmp zib2
+    ZCUP(ccm, zdyc, zdyq)
+    lac i zdyq
+    sza i                       // skip in a call's line
+    jmp zi5
+zib2,
+    lio [zcers:ZBEXEC]
+    jsp zdycl
+    jmp zi2
+
+// The console is held, and its keys wait for a later pass.
+zihl,
+    law 1
+    dac zdyrq
+    dac i [zcmore:ZBEXEC]
+zi9,
+    idx zdyn
+    sas [ZNDPY]                 // skip past the last display console
+    jmp zi1
+    jmp i zdyix
+
+zdyix, 0
+zdyn, 0                         // the display console
+zdyc, 0                         // and its index
+zdyhp, 0                        // its key ring's head's address
+zdyh, 0                         // and the head
+zdyq, 0
+zdyeh, 0
+zdyet, 0
+zdylm, 0                        // 1 in line mode
+zdyk, 0                         // the key
+zdych, 0                        // its code
+zdyv, 0
+    endloc
+
+// Runs bank 0's level 12 routine whose address is in IO (zcrdy, zcfil, zcers), by a jsp that zcxc
+// makes.
+// zcc and the routine's words are already set.
+// Returns AC as the routine leaves it.
+// Called via jsp, level 12.
+// IO is not preserved.
+    local zdyclx
+zdycl,
+    dap zdyclx
+    lai
+    ior [0620000]               // jsp
+    dac i [zcxi:ZBEXEC]
+    jsp i [zcxc:ZBEXEC]
+zdyclx,
+    jmp .
+    endloc
+
+// Carries out a program's reference to core 3 (M39 p13-15).
+// The trap sends here every memory reference it decodes.
+// A reference into the program's display buffer is carried out in extend mode, the word's address
+// the pointer's bits 2-17.
+// It may be lac, lio, dac, dio, dap, dip, dzm, add, sub, and, ior, xor, idx, isp, sad or sas
+// through an indirect word, or lch or dch through a byte pointer.
+// The program's word 30000+k is word k over its buffers, its own track's first, then its slaves' in
+// the order mreq granted them (zdrel, M39 p107).
+// Any other reference, and one from a program on a track with no buffer, makes the program dormant
+// with an illegal memory reference.
+//
+// The instruction runs here on a copy of the word with the program's AC and IO, so its result, its
+// overflow and its skip are the machine's.
+// A stored control word selecting console 01-17 selects the buffer's console instead (M39 p14).
+//
+// A store in page printer mode first puts the display in free mode (M39 p15).
+// The exchange starts and the program waits on the instruction, which runs again when the free
+// buffer is in core 3.
+// The hardware stepped an automatic lch or dch's pointer before the trap, so the pointer is stepped
+// back first (zdrsb).
+// A load leaves the mode as it is and reads the buffer in core 3.
+// This is rebuilt, since memo 39 names only the store.
+// When free mode is still to be given back after the Interpreter (zdowd), a load waits as a store
+// does.
+// While any exchange is under way the program waits the same way first.
+//
+// A planted select or ZDOFF (zdwin) is read and written in its shadow, core 3 keeping the planted
+// word.
+// zdpld is 0 for a buffer with none.
+//
+// Entered by jmp i from bank 0's trap at level 16, AC the instruction carried out, IO its address,
+// bank included.
+// zcur is the program, its registers at 070-072.
+// Leaves through ztpx, ztsys, ztdrm, ztwt or zcdc1, in bank 0.
+#define ZRFLD 1                 // an opcode's class in zdrcl, the word read
+#define ZRFST 2                 // the word read and written
+#define ZRFCH 4                 // through a byte pointer
+    local zdr1, zdr2, zdr3, zdr4, zdr5, zdr6, zdr7, zdr8, zdr9, zdr10, zdr11, zdr12, zdr13
+    addlocal zdrov, zdrbd, zdri, zdra, zdrc, zdrpa, zdrpw, zdrk, zdrn, zdrw, zdrv, zdrbp
+    addlocal zdrin, zdrsk, zdrwt, zdrsb, zdrsx, zdr14
+zdref,
+    dac zdri
+    dio zdra
+    lac i [071]
+    and [ZPCEX]
+    sza i                       // skip in extend mode, which any reference to core 3 needs
+    jmp zdrbd
+
+// The opcode's class, 0 for one not carried out.
+    lac zdri
+    ral 5s
+    and [37]
+    add [zdrcl:ZBDSV]
+    dac zdp
+    lac i zdp
+    sza i                       // skip for an instruction carried out
+    jmp zdrbd
+    dac zdrc
+
+// The pointer word is at the address field in the instruction's bank.
+// An ordinary instruction reaches another bank only through an indirect word.
+    lac zdri
+    and [7777]
+    dac zdq
+    lac zdra
+    and [170000]
+    ior zdq
+    dac zdrpa
+    lac i zdrpa
+    dac zdrpw
+    lac zdrc
+    and [ZRFCH]
+    sza                         // skip unless through a byte pointer
+    jmp zdr1
+    lac zdri
+    and [i]
+    sza i                       // skip when indirect
+    jmp zdrbd
+
+// The word must be in core 3, within the program's buffers, its own and then its slaves' (zdrel),
+// for a program with a buffer.
+// zdrn takes the word's buffer, zdrk the word's address.
+zdr1,
+    lac zdrpw
+    and [170000]
+    sas [ZBDPY<<0d12]           // skip when in core 3
+    jmp zdrbd
+    jsp zdctk
+    spa                         // skip for a track with a buffer
+    jmp zdrbd
+    dac zdrlb
+    lac zdrpw
+    and [7777]
+    dac zdrlk
+    sub [ZDPGW]
+    sma                         // skip for a word of the program's own buffer
+    jmp zdr13
+    lac zdrlk
+    add zdctg
+    jmp zdr14
+zdr13,
+    lio zdrlk
+    jsp zdrel
+    spa                         // skip for a word in the program's buffers
+    jmp zdrbd
+zdr14,
+    dac zdrk
+    lac zdrlb
+    dac zdrn
+    lac i [zdxu:ZBEXEC]
+    and zdxbf
+    sma                         // skip unless an exchange is under way
+    jmp zdrwt
+
+// In page printer mode, a store, or a load when free mode is still to be given back, first brings
+// free mode by an exchange.
+// The instruction runs again after it.
+    lac zdrn
+    add [zdmod:ZBDSV]
+    dac zdp
+    lac i zdp
+    sza                         // skip in page printer mode
+    jmp zdr2
+    lac zdrc
+    and [ZRFST]
+    sza                         // skip for a load
+    jmp zdr3
+    lio zdrn
+    jsp zdowd
+    sza i                       // skip when free mode is owed
+    jmp zdr2
+zdr3,
+    lac zdrn
+    add [zdmod:ZBDSV]
+    dac zdp
+    law 1
+    dac i zdp
+    lac zdrn
+    add [zdfrm:ZBDSV]
+    dac zdp
+    dzm i zdp
+    jsp zdrsb
+    lac i [071]
+    and [7777]
+    add [7777]
+    and [7777]
+    dac zdq
+    lac i [071]
+    and [770000]
+    ior zdq
+    dac i [071]
+    lac zdrn
+    dac zdxn
+    jsp zdxch
+    jmp zdxrn
+
+// The word's address in core 3, or its shadow's when a select or ZDOFF is planted there.
+zdr2,
+    lac zdrk
+    dac zdrw
+    lac zdrn
+    add [zdpld:ZBDSV]
+    dac zdp
+    lac i zdp
+    sza i                       // skip when a word is planted in the buffer
+    jmp zdr5
+    lac zdrn
+    add [zdsa1:ZBDSV]
+    dac zdp
+    lac i zdp
+    sas zdrw                    // skip when the planted select's place
+    jmp zdr4
+    lac zdrn
+    add [zdsh1:ZBDSV]
+    dac zdrw
+    jmp zdr5
+zdr4,
+    lac zdrn
+    add [zdsa2:ZBDSV]
+    dac zdp
+    lac i zdp
+    sas zdrw                    // skip when the planted ZDOFF's place
+    jmp zdr5
+    lac zdrn
+    add [zdsh2:ZBDSV]
+    dac zdrw
+
+// The instruction is made again, its address the copy zdrv, or a byte pointer to the copy with the
+// program's character number.
+zdr5,
+    lac i zdrw
+    dac zdrv
+    lac zdrc
+    and [ZRFCH]
+    sza i                       // skip for lch or dch
+    jmp zdr6
+    lac zdrpw
+    and [600000]
+    ior [ZBDSV<<0d12]
+    dac zdq
+    law zdrv
+    ior zdq
+    dac zdrbp
+    law zdrbp
+    jmp zdr7
+zdr6,
+    law zdrv
+zdr7,
+    dac zdq
+    lac zdri
+    and [760000]
+    ior zdq
+    dac zdrin
+
+// The instruction runs with the program's AC and IO, the overflow cleared first.
+    szo                         // skip when no overflow, which is cleared either way
+    nop
+    dzm zdrsk
+    lac i [070]
+    lio i [072]
+    xct zdrin
+    jmp zdr8
+    dac i [070]                 // it skipped
+    law 1
+    dac zdrsk
+    jmp zdr9
+zdr8,
+    dac i [070]
+zdr9,
+    dio i [072]
+    szo                         // skip when no overflow
+    jmp zdrov
+
+// After a store the word is written back, a select of console 01-17 made the buffer's console's.
+zdr10,
+    lac zdrc
+    and [ZRFST]
+    sza i                       // skip for a store
+    jmp zdr12
+    lac zdrv
+    and [770000]
+    sas [740000]                // skip for a control word
+    jmp zdr11
+    lio zdrv
+    jsp zdcwr                   // zdrlb is still the word's buffer
+    dac zdrv
+zdr11,
+    lac zdrv
+    dac i zdrw
+zdr12,
+    lac zdrsk
+    sza                         // skip unless it skipped
+    jmp i [ztsys:ZBEXEC]
+    jmp i [ztpx:ZBEXEC]
+
+// The overflow is kept in the program's PC word, which the trap's jmp i gives back to the program.
+zdrov,
+    lac i [071]
+    ior [400000]
+    dac i [071]
+    jmp zdr10
+
+zdrbd,
+    law ZRMEM
+    jmp i [ztdrm:ZBEXEC]
+
+// An exchange is under way, so the program waits on the instruction, made again when the exchange
+// ends.
+zdrwt,
+    jsp zdrsb
+    jmp zdmw
+
+// Steps an automatic lch or dch's pointer back one character, so that the instruction can run
+// again.
+// The hardware stepped the pointer before the trap.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+zdrsb,
+    dap zdrsx
+    lac zdrc
+    and [ZRFCH]
+    sza i                       // skip for lch or dch
+    jmp zdrsx
+    lac zdri
+    and [i]
+    sza i                       // skip when automatic, the pointer stepped
+    jmp zdrsx
+    lac zdrpw
+    sub [0200000]               // one character back, since the step left it at character 1-3
+    dac i zdrpa
+zdrsx,
+    jmp .
+
+zdri, 0                         // the instruction
+zdra, 0                         // its address
+zdrc, 0                         // its class
+zdrpa, 0                        // the pointer word's address
+zdrpw, 0                        // and the pointer word
+zdrk, 0                         // the word's address in core 3
+zdrn, 0                         // the buffer
+zdrw, 0                         // the word's address
+zdrv, 0                         // the copy of the word
+zdrbp, 0                        // a byte pointer to the copy
+zdrin, 0                        // the instruction made again
+zdrsk, 0                        // 1 when it skipped
+    endloc
+
+// Each opcode's class, by bits 0-4 of the instruction, 0 for one not carried out.
+zdrcl,
+    0; ZRFLD; ZRFLD; ZRFLD                      // 00, and, ior, xor
+    0; ZRFCH|ZRFLD; ZRFCH|ZRFST; 0              // xct, lch, dch, cal and jda
+    ZRFLD; ZRFLD; ZRFST; ZRFST                  // lac, lio, dac, dap
+    ZRFST; ZRFST; ZRFST; 0                      // dip, dio, dzm, 36
+    ZRFLD; ZRFLD; ZRFST; ZRFST                  // add, sub, idx, isp
+    ZRFLD; ZRFLD; 0; 0                          // sad, sas, mus, dis
+    0; 0; 0; 0; 0; 0; 0; 0                      // jmp, jsp, skp, sft, law, iot, 74, opr
+
+// A page printer slot's offset from the buffer's first program word, slot by slot.
+zdpso,
+    0d0; 0d17; 0d34; 0d51; 0d68; 0d85; 0d102; 0d119
+    0d136; 0d153; 0d170; 0d187; 0d204; 0d221; 0d238
+
+// The type 2 word of each row from the top, X -511 and Y 448 down to -448 by 64.
+// Each Y's top six bits are as one's complement gives them, so the rows below 0 stand 15 lower (T
+// p57).
+zdpyt,
+    ZPX2|2|(034<<2); ZPX2|2|(030<<2); ZPX2|2|(024<<2); ZPX2|2|(020<<2)
+    ZPX2|2|(014<<2); ZPX2|2|(010<<2); ZPX2|2|(004<<2); ZPX2|2|(000<<2)
+    ZPX2|2|(073<<2); ZPX2|2|(067<<2); ZPX2|2|(063<<2); ZPX2|2|(057<<2)
+    ZPX2|2|(053<<2); ZPX2|2|(047<<2); ZPX2|2|(043<<2)
+
+// Working words, and zdwin's arguments.
+zdp, 0
+zdq, 0
+zdpl, 0
+zdpw, 0
+zdwn, 0                         // the buffer, its user's number
+zdws, 0                         // the window's first program word
+zdwc, 0                         // and its words
+zdxn, 0                         // the buffer zdxch exchanges
+zdxiv, 0                        // and its transfer's dia, dwc and core address
+zdxwv, 0
+zdxca, 0
+zdbn, 0                         // the buffer the page printer's routines work on
+zdvn, 0                         // the pass's display console, its buffer
+zdvc, 0                         // and its console index
+zdveh, 0                        // its echo ring's head and tail, and its output ring's
+zdvet, 0
+zdvoh, 0
+zdvot, 0
+zdve, 0                         // the entry drawn
+zdvwm, 0                        // the mode zdvwb wants
+zdvnc, 0                        // codes the next character needs
+zdvpch, 0                       // the character zdvch puts, and its case
+zdvpcc, 0
+zdvcd, 0                        // the code zdvwr writes
+zdcc, 0                         // the display call
+zdcu, 0                         // the running program's track, or sppm's and sfrm's user
+zdctu, 0                        // the user zdctk last answered, ZNIL for none, its track, ZNIL
+zdctt, 0                        // without a buffer, and its buffer's first program word
+zdctg, 0
+zdcb, 0                         // the buffer the call's AC names
+zdcs, 0                         // a window's start
+zdcn, 0                         // its words, or the mode sppm or sfrm asks
+zdbhb, 0                        // for bktr and btri, the program's track, ZNIL with no buffer
+zdbu, 0                         // its user
+zdbq, 0
+zdbfr, 0                        // its three words, from, to and the count
+zdbto, 0
+zdbcn, 0
+zdbfk, 0                        // each side as zdbsd gives it
+zdbtk, 0
+zdbpc, 0                        // the call's address
+zdbdn, 0                        // the words done
+zdbj, 0                         // the piece's first word's index
+zdbsa, 0                        // zdbps's answers, the first word's address, a ZDOFF's place, the
+zdbs2t, 0                       // shadows
+zdbsh1, 0
+zdbsh2, 0
+zdbfa, 0                        // the from side's word, its planted places and shadows
+zdbs1, 0
+zdbs2, 0
+zdbh1, 0
+zdbh2, 0
+zdbta, 0                        // the to side's word, its buffer, its planted places and shadows
+zdbtb, 0
+zdbd1, 0
+zdbd2, 0
+zdbe1, 0
+zdbe2, 0
+zdqk, 0                         // for mreq, mrel and logout, the slave track, its master
+zdqm, 0
+zdqa, 0
+zdqp, 0
+zdqb, 0
+
+// The page printer's state of the buffer loaded, ZDVSW words in its record's order.
+// They are the bottom line's slot, its codes, its characters, its case, 0, ZCUPR or 1 for not yet
+// set, the next code's word in the line and its place.
+// Two more are made from them, the segment's first word and the bottom line's first code word.
+zdvsb, 0
+zdvsk, 0
+zdvsn, 0
+zdvsc, 0
+zdvsw, 0
+zdvsl, 0
+zdvsg, 0
+zdvsa, 0
+
+// The key rings, ZDKSZ words a display console, their heads and tails in zdykh and zdykt.
+zdykr,
+    table ZNDPY*ZDKSZ
+
+// From zdtab to zdtbe the words are cleared when Zeus starts.
+// Each table has ZNDPY entries but zdbkp and zdbkd, which have one for each user.
+// zdwst and zdwct, a buffer's window, its first program word and its words.
+// zdsa1 and zdsa2, a planted select's and ZDOFF's addresses, 0 when not planted.
+// zdsh1 and zdsh2, the program's words they cover.
+// zdpld, 1 when a buffer has either planted.
+// zdmod, a buffer's mode, 0 page printer or 1 free.
+// zdcpf, where its copy is, 0 on ZFDPY or 1 on ZFDP2.
+// zdfrm, its free mode kept while the Interpreter is called.
+// zdfsh, its free buffer fresh.
+// zdykh and zdykt, a display console's key ring's head and tail.
+// zdykc, its keys' case, 0 or ZCUPR.
+// zdvst, a buffer's page printer record, ZDVSW words.
+// zdzh, a segment's pen record.
+// zdfws and zdfwc, a free buffer's window, its first program word and its words, shown in free
+// mode, ZDPGW words from 0 until swm.
+// zdsms, a start sim gave, 400000 plus it, until swm.
+// zdfrq, a mode sppm or sfrm forced, 0 none, 1 page printer, 2 free.
+// zdmsl, the slave tracks a program holds, in the order mreq granted them, ZNSLV words a buffer,
+// each the track plus one, 0 none.
+// zdmms, a track's master, plus one, 0 none.
+// zdbkp and zdbkd, the address of the bktr or btri a user is part way through, 0 none, and the
+// words done.
+zdtab,
+zdwst,
+    table ZNDPY
+zdwct,
+    table ZNDPY
+zdsa1,
+    table ZNDPY
+zdsa2,
+    table ZNDPY
+zdsh1,
+    table ZNDPY
+zdsh2,
+    table ZNDPY
+zdpld,
+    table ZNDPY
+zdmod,
+    table ZNDPY
+zdcpf,
+    table ZNDPY
+zdfrm,
+    table ZNDPY
+zdfsh,
+    table ZNDPY
+zdykh,
+    table ZNDPY
+zdykt,
+    table ZNDPY
+zdykc,
+    table ZNDPY
+zdvst,
+    table ZNDPY*ZDVSW
+zdzh,
+    table ZNDPY
+zdfws,
+    table ZNDPY
+zdfwc,
+    table ZNDPY
+zdsms,
+    table ZNDPY
+zdfrq,
+    table ZNDPY
+zdmsl,
+    table ZNDPY*ZNSLV
+zdmms,
+    table ZNDPY
+zdbkp,
+    table ZUSERS
+zdbkd,
+    table ZUSERS
+zdzbc, 0                        // the pens' breaks
+zdzdr, 0                        // and those whose hit was dropped
+zdzcr, 0                        // the location counter at the last
+zdzck, 0                        // and cks
+zdxcn, 0                        // exchanges started
+zdtst, 0                        // the transfer's first word
+zdtcn, 0                        // one more than its words, 0 for none
+zdpas, 0                        // transfers started
+zdbsy, 0                        // ticks that found the channel busy
+zdxbf, 0                        // the buffer being exchanged, ZNIL when none
+zdxfl, 0                        // 1 when it is to be filled with ZDNOP after
+zdvlo, 0                        // the buffer logout asked the page printer of, ZNIL when none
+zdvwb, 0                        // the buffer the pass wants exchanged, ZNIL when none
+zdvxn, 0                        // exchanges the tick started
+zdvcn, 0                        // entries the page printers drew
+zdvrq, 0                        // the pass asked again at the next tick, 0 when not
+zdyrq, 0                        // 1 when level 12 is to look at the key rings
+zdvtk, 0                        // ticks to the next sweep, counting up to 0
+zdval, 0                        // not 0 when the pass is a sweep, over every display console
+zdvbg, 0                        // entries the pass may still draw, counting up to 0
+zdtbe,
+
+constants

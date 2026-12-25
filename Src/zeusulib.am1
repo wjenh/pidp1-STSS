@@ -1,0 +1,752 @@
+// The utilities' shared routines on memo 39's calls.
+// Each utility includes this file before its constants.
+// The routines start a utility (zuini), read a line into a stream (zurdb), type a stream (zutyb),
+// open a file named at a question (zuopn), read or write a record (zudrd, zudwr), lengthen a file
+// (zuext), ask for a file's words (zuinf) and end the utility (zuend).
+// A stream is the system's codes three a word, the first in bits 0-5.
+// It begins in the lower case, with a case code before a character of the other case.
+// Its last word is filled out with 77.
+// Every name here begins zu.
+// A utility that defines ZULEAN before the include gets no zuopn, zuext or zuend, to save room.
+// One that defines ZUSPLIT gets zuopn and its words only where it includes this file a second time
+// with ZUOPENER defined as well.
+// PASS and GOGOL put that second include in room their tables later take.
+// One that also defines ZUSTARTSPLIT, whose opening alone starts and reads lines, also gets zuini,
+// zudtb and zurdb there.
+// It gets zurdb alone there when it has defined ZUINIDONE and included zeusuini.am1, which holds
+// the other two, where it has room.
+// One that defines ZUSEMI has a line end at the semicolon as well as at the return.
+// One that defines ZUNOCALL, the editor, types a text's lines with zutyb, which then passes a call
+// over.
+// A call typed there would begin a line to the Interpreter, and the rest would be a command.
+// 15-Dec-2026, Claude, created, in place of the block calls, the text call and calls 07 and 10.
+// 23-Dec-2026, Claude, ZUSEMI.
+// 23-Dec-2026, Claude, ZUNOCALL.
+// 24-Dec-2026, Claude, the comments cleaned for release.
+
+#ifdef ZUOPENER
+#ifdef ZUSTARTSPLIT
+#define ZUSTARTHERE
+#endif
+#else
+#ifndef ZUSTARTSPLIT
+#define ZUSTARTHERE
+#endif
+#endif
+
+#ifdef ZUSTARTHERE
+#undef ZUSTARTHERE
+#ifndef ZUINIDONE
+#include "zeusuini.am1"
+#endif
+
+// Reads a line into the stream at AC, at most IO codes of it, through its return.
+// Each code comes by rskp or, when the buffer is empty, by read, which waits for the table's return
+// or a full buffer.
+// The stream begins with the case code of the case read has, zurcs, the lower at the start.
+// The backspace takes back the last character and the case codes after it, and the case code of
+// zurcs goes in their place.
+// With nothing left the backspace changes nothing.
+// When a stream ends at the count, the next call reads the rest of the line, and its backspaces do
+// not reach the earlier stream.
+// Called via jda zurdb.
+// IO is the count of the codes stored, AC is not preserved.
+    local zur2, zur4, zur5, zur8, zur9, zura, zurx, zurm
+zurdb,
+    0
+    dap zurx
+    dio zurm
+    lac zurdb
+    dac zupp
+    jsp zupbg
+zur9,
+    lio zurcs
+    jsp zupc
+zur2,
+    lac zupn
+    sad zurm                    // skip while there is room
+    jmp zur4
+    ZCRSKP                      // skips with a code
+    ZCREAD
+    lai
+    and [077]
+    sad [ZPNOP]                 // skip unless the backspace
+    jmp zur8
+    sad [ZPUPS]                 // skip unless a case code
+    jmp zur5
+    sad [ZPLWS]                 // skip unless a case code
+    jmp zur5
+    lia
+    jsp zupc
+    lai
+#ifdef ZUSEMI
+    sad [ZPSEM]                 // skip unless a semicolon or {, its upper case
+    jmp zur4
+#endif
+    sas [ZPCR]                  // skip at the return
+    jmp zur2
+zur4,
+    jsp zupfn
+    lio zupn
+zurx,
+    jmp .
+zur5,
+    dac zurcs
+    jmp zur9
+
+// The backspace takes codes off the packer until one that is no case code.
+zur8,
+    lac zupn
+    sza i                       // skip while codes are left
+    jmp zur9
+    sub [1]
+    dac zupn
+    lac zupk
+    sza                         // skip when the word before is to be taken back
+    jmp zura
+    lac zupp
+    sub [1]
+    dac zupp
+    lac i zupp
+    dac zupw
+    law 3
+zura,
+    sub [1]
+    dac zupk
+    lac zupw
+    cli
+    rcr 6s
+    dac zupw
+    lai
+    sad [ZPUPS*010000]          // skip unless a case code
+    jmp zur8
+    sad [ZPLWS*010000]          // skip unless a case code
+    jmp zur8
+    jmp zur9
+
+zurm, 0                         // the codes at most
+    endloc
+#endif
+
+#ifndef ZUOPENER
+
+// The packer of zurdb and zuopn.
+// zupbg begins a stream at the address zupp, zupc puts the code in IO next, and zupfn fills the
+// last word out with 77 and stores it.
+// zupn counts the codes put.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local zpbx, zpcx, zpf1, zpfx, zupt
+zupbg,
+    dap zpbx
+    dzm zupw
+    dzm zupk
+    dzm zupn
+zpbx,
+    jmp .
+zupc,
+    dap zpcx
+    dio zupt
+    lac zupw
+    ral 6s
+    ior zupt
+    dac zupw
+    idx zupn
+    idx zupk
+    sas [3]                     // skip when the word is full
+    jmp zpcx
+    lac zupw
+    dac i zupp
+    idx zupp
+    dzm zupw
+    dzm zupk
+zpcx,
+    jmp .
+zupfn,
+    dap zpfx
+zpf1,
+    lac zupk
+    sza i                       // skip while the word is part full
+    jmp zpfx
+    lac zupw
+    ral 6s
+    ior [077]
+    dac zupw
+    idx zupk
+    sas [3]                     // skip when the word is full
+    jmp zpf1
+    lac zupw
+    dac i zupp
+    idx zupp
+    dzm zupk
+zpfx,
+    jmp .
+
+zupt, 0
+    endloc
+
+// Types the stream at AC, IO codes of it, with type.
+// The filler 77 is passed over, and so is the call under ZUNOCALL.
+// A case code goes first when type was left in the upper case, since the stream begins in the
+// lower.
+// zutcs keeps the case type has, the lower at the start.
+// Called via jda zutyb.
+// AC and IO are not preserved.
+    local zut1, zut2, zut3, zut5, zutx, zutn, zutp, zutw, zutk, zutc
+zutyb,
+    0
+    dap zutx
+    dio zutn
+    lac zutyb
+    dac zutp
+    lac zutcs
+    sza i                       // skip in the upper case
+    jmp zut1
+    dzm zutcs
+    lio [ZPLWS]
+    ZCTYPE
+zut1,
+    lac zutn
+    sza i                       // skip while codes are left
+    jmp zutx
+    lac i zutp
+    dac zutw
+    idx zutp
+    law i 3
+    dac zutk
+zut2,
+    lac zutw
+    ral 6s
+    dac zutw
+    and [077]
+    dac zutc
+    sad [ZPNOP]                 // skip unless a filler
+    jmp zut3
+#ifdef ZUNOCALL
+    sad [ZPCALL]                // skip unless a call
+    jmp zut3
+#endif
+    sas [ZPUPS]                 // skip for the upper case
+    jmp zut5
+    law 1
+    dac zutcs
+zut5,
+    lac zutc
+    sad [ZPLWS]                 // skip unless the lower case
+    dzm zutcs
+    lio zutc
+    ZCTYPE
+zut3,
+    lac zutn
+    sub [1]
+    dac zutn
+    sza i                       // skip while codes are left
+    jmp zutx
+    isp zutk
+    jmp zut2
+    jmp zut1
+zutx,
+    jmp .
+
+zutn, 0                         // codes left
+zutp, 0                         // the next word's address
+zutw, 0                         // the word, turned as its codes are taken
+zutk, 0                         // its codes left, as a negative count
+zutc, 0                         // the code
+    endloc
+#endif
+
+#ifndef ZULEAN
+#ifdef ZUOPENER
+#define ZUOPNHERE
+#endif
+#ifndef ZUSPLIT
+#define ZUOPNHERE
+#endif
+#endif
+
+#ifdef ZUOPNHERE
+#undef ZUOPNHERE
+// Opens as internal file zuif the file named by the stream at AC, IO codes of it, as zurdb reads a
+// line.
+// The stream is memo 39's D1 S1, the magic number in decimal and the name.
+// The name is every character to the return, with the spaces within it kept and no case.
+// A name alone makes the file first, with make, and types "nnn is the magic number" as CREATE does.
+// zuinf keeps the file's magic number, its records and whether it may be written, by internal file.
+// Called via jda zuopn.
+// AC is 0 when the file is open, else not 0, IO is not preserved.
+// On a failure zuopn types nothing, since the Iceberg types memo 39's refusals.
+    local zuo1, zuo2, zuo3, zuo4, zuo5, zuo6, zuo7, zuo8, zuo9, zuoa, zuob, zuoc, zuox
+    addlocal zumd, zuch, zunp, zunw, zunk, zunc
+zuopn,
+    0
+    dap zuox
+    dio zugn
+    lac zuopn
+    dac zugp
+    dzm zugk
+    dzm zumv
+    dzm zumd
+zuo1,
+    jsp zugc
+    sza i                       // skip past the spaces
+    jmp zuo1
+
+// The magic number's digits, three at most.
+zuo2,
+    dac zuch
+    sub [010]
+    spa                         // skip from 0
+    jmp zuo3
+    sub [012]
+    sma                         // skip through 9
+    jmp zuo3
+    lac zumd
+    sad [3]                     // skip while a digit has room
+    jmp zuo9
+    lac zumv
+    ral 2s
+    add zumv
+    ral 1s
+    add zuch
+    sub [010]                   // times 10, plus the digit
+    dac zumv
+    idx zumd
+    jsp zugc
+    jmp zuo2
+zuo3,
+    lac zumd
+    sza i                       // skip after a magic number
+    jmp zuo4
+zuo5,
+    lac zuch
+    sza                         // skip for a space
+    jmp zuo4
+    jsp zugc
+    dac zuch
+    jmp zuo5
+
+// The name, twelve characters at most, filled out with spaces.
+zuo4,
+    lac zuch
+    sad [ZPCR]                  // skip when a name is given
+    jmp zuo9
+    dzm zunm
+    dzm zunm+1
+    dzm zunm+2
+    dzm zunm+3
+    lac [zunm]
+    dac zunp
+    dzm zunw
+    dzm zunk
+    dzm zunc
+zuo6,
+    lac zuch
+    sad [ZPCR]                  // skip unless the name's end
+    jmp zuo7
+    lac zunc
+    sad [0d12]                  // skip while the name has room
+    jmp zuo9
+    idx zunc
+    lac zunw
+    ral 6s
+    ior zuch
+    dac zunw
+    idx zunk
+    sas [3]                     // skip when the word is full
+    jmp zuo8
+    lac zunw
+    dac i zunp
+    idx zunp
+    dzm zunw
+    dzm zunk
+zuo8,
+    jsp zugc
+    dac zuch
+    jmp zuo6
+zuo7,
+    lac zunk
+    sza i                       // skip when a word is part full
+    jmp zuoa
+    lac zunw
+    ral 6s
+    dac zunw
+    idx zunk
+    sas [3]                     // skip when the word is full
+    jmp zuo7
+    lac zunw
+    dac i zunp
+
+// With no magic number the file is made first, and its number typed.
+zuoa,
+    lac zumd
+    sza                         // skip with no magic number
+    jmp zuob
+    lac zunm
+    dac zumk+1
+    lac zunm+1
+    dac zumk+2
+    lac zunm+2
+    dac zumk+3
+    lac zunm+3
+    dac zumk+4
+    lio [zumk]
+    ZCMAKE
+    lac zumk
+    sad [0777777]               // skip unless refused
+    jmp zuo9
+    dac zumv
+    jsp zumg
+zuob,
+    lac zuif
+    dac zuob1
+    lac zumv
+    dac zuob1+1
+    lac zunm
+    dac zuob1+2
+    lac zunm+1
+    dac zuob1+3
+    lac zunm+2
+    dac zuob1+4
+    lac zunm+3
+    dac zuob1+5
+    lio [zuob1]
+    ZCOPEN
+    jsp zuinf
+    sza i                       // skip when open
+    jmp zuo9
+    lac zuif
+    add [zuopf-1]
+    dac zugp
+    law 1
+    dac i zugp                  // for zuend to close
+    cla
+    jmp zuox
+zuo9,
+    law 1
+zuox,
+    jmp .
+
+zumd, 0                         // the magic number's digits
+zumv, 0                         // the magic number
+zuch, 0                         // the character
+zunp, 0                         // the name's next word
+zunw, 0                         // its word being filled
+zunk, 0                         // the codes in that word
+zunc, 0                         // the name's characters
+    endloc
+
+// Types the magic number zumv in decimal, " is the magic number" and a return, then the upper case.
+// Called via jsp.
+// AC and IO are not preserved.
+    local zmg1, zmgx, zmdg, zmd1, zmd2, zmdx, zmv, zmz, zmd, zmp
+zumg,
+    dap zmgx
+    lac [zudg]
+    dac zupp
+    jsp zupbg
+    lac zumv
+    dac zmv
+    dzm zmz
+    lio [0d100]
+    jsp zmdg
+    lio [0d10]
+    jsp zmdg
+    lac zmv
+    add [010]
+    dac zmd
+    lio zmd
+    jsp zupc
+    jsp zupfn
+    lac [zudg]
+    lio zupn
+    jda zutyb
+    lac [zumm]
+    lio [0d23]
+    jda zutyb
+zmgx,
+    jmp .
+
+// Puts the digit of zmv for the power in IO in the packer, unless it is a leading zero, and takes
+// it from zmv.
+// Called via jsp, which leaves the return in AC.
+// AC and IO are not preserved.
+zmdg,
+    dap zmdx
+    dio zmp
+    dzm zmd
+zmd1,
+    lac zmv
+    sub zmp
+    spa                         // skip while the power goes in
+    jmp zmd2
+    dac zmv
+    idx zmd
+    jmp zmd1
+zmd2,
+    lac zmd
+    ior zmz
+    sza i                       // skip unless a leading zero
+    jmp zmdx
+    law 1
+    dac zmz
+    lac zmd
+    add [010]
+    dac zmd
+    lio zmd
+    jsp zupc
+zmdx,
+    jmp .
+
+zmv, 0                          // what is left of the number
+zmz, 0                          // 1 once a digit is typed
+zmd, 0                          // the digit
+zmp, 0                          // the power
+    endloc
+
+// " is the magic number", the lower case first, a return and the upper case, 23 codes.
+zumm,
+    0007232; 0440045; 0312600; 0362230; 0322400; 0374636; 0232643; 0737077
+
+// Returns the next code of the stream zuopn reads, at zugp with zugn codes left.
+// The case codes are passed over, and past the stream's end the code is the return.
+// Called via jsp.
+// AC is the code, IO is preserved.
+    local zgc1, zgc2, zgc9, zgcx
+zugc,
+    dap zgcx
+zgc1,
+    lac zugn
+    sza i                       // skip while codes are left
+    jmp zgc9
+    sub [1]
+    dac zugn
+    lac zugk
+    sza                         // skip when the word is used up
+    jmp zgc2
+    lac i zugp
+    dac zugw
+    idx zugp
+    law 3
+    dac zugk
+zgc2,
+    lac zugk
+    sub [1]
+    dac zugk
+    lac zugw
+    ral 6s
+    dac zugw
+    and [077]
+    sad [ZPUPS]                 // skip unless a case code
+    jmp zgc1
+    sad [ZPLWS]                 // skip unless a case code
+    jmp zgc1
+    jmp zgcx
+zgc9,
+    law ZPCR
+zgcx,
+    jmp .
+    endloc
+
+zugp, 0                         // zugc's next word's address
+zugw, 0                         // its word, turned as its codes are taken
+zugk, 0                         // its codes left
+zugn, 0                         // the stream's codes left
+zunm, 0; 0; 0; 0                // a name, three codes a word
+zumk, 0; 0; 0; 0; 0             // make's words, the magic number made and the name
+zuob1, 0; 0; 0; 0; 0; 0         // open's words, the internal file, the magic number and the name
+zudg, 0; 0                      // the magic number's digits, a stream
+#endif
+
+#ifndef ZUOPENER
+
+// Asks finf for internal file zuif's words, into zufb.
+// It keeps the file's magic number (zumgt), its records (zurct) and whether it may be written
+// (zuwrt).
+// Called via jsp.
+// AC is the magic number, 0 when the file is not open, IO is not preserved.
+    local zuf1, zufx, zufp
+zuinf,
+    dap zufx
+    lac zuif
+    dac zufb
+    lio [zufb]
+    ZCFINF
+    lac zuif
+    add [zumgt-1]
+    dac zufp
+    lac zufb+1
+    dac i zufp
+    lac zuif
+    add [zurct-1]
+    dac zufp
+    lac zufb+7
+    dac i zufp
+    lac zuif
+    add [zuwrt-1]
+    dac zufp
+    dzm i zufp
+    lac zufb+6
+    sas [0570000]               // skip when it may be written
+    jmp zuf1
+    law 1
+    dac i zufp
+zuf1,
+    lac zufb+1
+zufx,
+    jmp .
+
+zufp, 0
+    endloc
+
+// Reads (zudrd) or writes (zudwr) record IO, from 1, of internal file zuif at the buffer at AC, a
+// record's words, through ddsm, which returns once the transfer is done.
+// Called via jda.
+// AC is 0 when done, ZDEREC for a record past the file's end as finf last gave it, or ZDEPRO for a
+// write to a file that may not be written.
+// Nothing moves on either error.
+// The Error phantom types a failure in ddsm itself, which the program does not see.
+// IO is not preserved.
+    local zud8, zud9, zudk, zudx, zudq
+zudrd,
+    0
+    dap zudx
+    law 1
+    jmp zudk
+zudwr,
+    0
+    dap zudx
+    lac zudwr
+    dac zudrd
+    lac zuif
+    add [zuwrt-1]
+    dac zudq
+    lac i zudq
+    sza                         // skip when it may not be written
+    jmp zud8
+    law ZDEPRO
+    jmp zudx
+zud8,
+    law 2
+zudk,
+    dac zudb+1
+    dio zudb+3
+    lac zudrd
+    dac zudb+2
+    lac zuif
+    dac zudb
+    law 1
+    dac zudb+4
+    lac zudb+3
+    sub [1]
+    spa                         // skip from record 1
+    jmp zud9
+    lac zuif
+    add [zurct-1]
+    dac zudq
+    lac i zudq
+    sub zudb+3
+    spa                         // skip within the file
+    jmp zud9
+    lio [zudb]
+    ZCDDSM
+    cla
+    jmp zudx
+zud9,
+    law ZDEREC
+zudx,
+    jmp .
+
+zudq, 0
+    endloc
+
+#ifndef ZULEAN
+// Lengthens internal file zuif by a segment, with extn, and asks finf for its words again.
+// Called via jsp.
+// AC is 0 when done, else not 0 once memo 39's refusal is typed, IO is not preserved.
+    local zue9, zuex, zueq
+zuext,
+    dap zuex
+    lac zuif
+    dac zueb
+    add [zumgt-1]
+    dac zueq
+    lac i zueq
+    dac zueb+1
+    law 1
+    dac zueb+2
+    lio [zueb]
+    ZCEXTN
+    lac zueb+2
+    sad [0777777]               // skip unless refused
+    jmp zue9
+    jsp zuinf
+    cla
+    jmp zuex
+zue9,
+    law 1
+zuex,
+    jmp .
+
+zueq, 0
+    endloc
+
+// Ends the utility.
+// It closes the internal files zuopn opened, types the message at AC, IO codes of it, and gives
+// thor.
+// Started again where it stopped, the utility stops again.
+// A file the user opened before the utility stays open, so PASS leaves internal file 3, the
+// symbols, for the DDT's $T.
+// Called via jda zuend, which does not return.
+    local zun1, zun2, zun3, zunf, zunq
+zuend,
+    0
+    dio zuen
+    law zuopf
+    dac zunq
+    law 1
+    dac zunf
+zun2,
+    lac i zunq
+    sza i                       // skip when zuopn opened it
+    jmp zun3
+    lio zunf
+    ZCCLOS
+zun3,
+    idx zunq
+    idx zunf
+    sas [4]                     // skip past internal file 3
+    jmp zun2
+    lac zuend
+    lio zuen
+    jda zutyb
+zun1,
+    ZCTHOR
+    jmp zun1
+zunf,
+    0
+zunq,
+    0
+    endloc
+
+#endif
+
+// The words.
+zurcs, 0                        // the case code read gave last
+zutcs, 0                        // the case type has, 1 the upper
+zupp, 0                         // the packer's next word's address
+zupw, 0                         // its word being filled
+zupk, 0                         // the codes in that word
+zupn, 0                         // the codes put
+zuif, 0                         // the internal file, 1-3, of zuopn, zuinf, zudrd, zudwr and zuext
+zufb, 0; 0; 0; 0; 0; 0; 0; 0    // finf's words
+zudb, 0; 0; 0; 0; 0             // ddsm's words, the file, operation, buffer, record and 1
+#ifndef ZULEAN
+zuen, 0                         // zuend's codes
+zuopf, 0; 0; 0                  // by internal file, 1 when zuopn opened it
+zueb, 0; 0; 0                   // extn's words, the file, the magic number and the segments
+#endif
+zumgt, 0; 0; 0                  // by internal file, the magic number,
+zurct, 0; 0; 0                  // the records,
+zuwrt, 0; 0; 0                  // and 1 when it may be written
+#endif

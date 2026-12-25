@@ -1,0 +1,3718 @@
+// The System Interpreter of Zeus is the 21st user, privileged, swapped from drum field ZFINTP.
+// It takes each console's line, and each order the executive posts, through the work call, and
+// carries out memo 39's commands (M39 p28-48).
+// They are LOGIN, LOGOUT, TIME, USER, START or T, STOP or S, WHERE or W, READER and PUNCH, and the
+// octal debugger (CORE and aaaa;).
+// The file commands are OPEN or A, CLOSE or C, CREATE, KILL, RENAME, EXTEND, REDUCE, PROTECT,
+// PERMIT, F and FILES, SAVE or V and LOAD or R.
+// The utility commands are ATE, PASS, RAID5, RAID6, EDIT, WISE, LIST, MERGE and TXCOPY.
+// The switchboard commands are SET, RESET, READ, DUPLEX, ALLOW and LINK.
+// The console commands are NEWCON, RELCON, SLAVE and UNSLAVE, and, where memo 39 is silent, ASSIGN
+// C 7 and RELEASE C 7, core 7.
+// A command is its complete word or memo 39's short form, never a prefix.
+// The messages are memo 39's, in its case (M39 p118-123).
+// Level 12 hands the Interpreter a line at each ; or return, and, while a register is open, at <, >
+// and tab.
+// The dot follows a line that ended with a return.
+// The switchboard, the extra consoles and core 7 are in bank ZBEXT, reached through memo 39's swit,
+// sslv and srel and call 54.
+// The Iceberg (zeusice.am1) carries out a file command while the Interpreter waits.
+// Memo 39's file commands reach it through its class 15 file calls (zeusfile.am1), and LOAD, SAVE
+// and FILES through the mailbox and ZCICE.
+// At LOGIN the Interpreter writes the user's charge number and account name, the login words, in
+// core 6 (ZFLOG), from which the Iceberg takes them for the user's file calls.
+// It types through the type call (etyp), in ASCII, and reaches a user's 4K through the drum
+// transfers the executive serves for it.
+// The disk (zeusdisk.h) holds the account list that LOGIN reads, each account's saved world, and
+// the accounting file that LOGOUT writes to.
+// LOGIN restores the world, and LOGOUT saves it when the session changed it.
+// The Interpreter reaches the disk through memo 39's bare and the privileged bdsk.
+// LOAD's and SAVE's blocks, and the worlds, pass between a user's field and the disk through the
+// buffer idb, three records at a time.
+// Other consoles' lines wait meanwhile.
+// Besides the mailbox and the login words, the Interpreter writes some of the executive's words
+// directly.
+// In bank 1 it writes the saved AC, IO, PC word and flags of a user it has stopped, for LOGIN.
+// No break routine uses them while the user is dormant, and the start call starts the user from
+// them.
+// In the console bank it writes a console's ZCREG, which level 12 reads to end the line at <, > and
+// tab while the octal debugger has a register open there.
+// It also writes that register's address and core, ZCRGA and ZCRGK.
+// 15-Dec-2026, Claude, memo 39's SAVE and LOAD, the utility commands, the text call and the
+// build's file forms gone.
+// 15-Dec-2026, Claude, memo 39's console commands and messages, LOGIN's charge number first,
+// the octal debugger for EXAMINE and DEPOSIT, NEWCON and RELCON, STOP, T, W, no prefixes, an
+// accounting entry for each console.
+// 22-Dec-2026, Claude, a world nothing changed not saved, the field's clear in step with the drum,
+// the label kept, shared subroutines for the room.
+// 23-Dec-2026, Claude, the label read at each accounting entry, since ACCT's CLEAR changes it.
+// Included by a tape that carries the in-core section (zeuscore.am1, zeus.ah and the drum's
+// defines), which writes the image of bank ZIBANK to field ZFINTP.
+// The image runs in the user bank, from istart, with extend mode on and no bank protected.
+// Its direct addresses are bank-relative, so it runs where it is put.
+// It reads bank 1 through pointers built with IB1, and the console bank through ICN's.
+// The logged-in users' names, charge numbers and accounts live in the image, kept by the swap.
+
+#ifndef ZIBANK
+#define ZIBANK 3
+#endif
+
+// A bank 1 address, for the in-core section's tables.
+#define IB1(x) (010000 | (x))
+
+// A console bank address, for the console tables.
+#define ICN(x) ((ZBCON<<0d12) | (x))
+
+// An address in the image as the Interpreter runs it, in the user bank, for an indirect reference.
+// A label's value carries the bank the tape loads it in.
+#define IP3(x) (((x) & 07777) | (ZBUSER<<0d12))
+
+#define INMAX 0d12              // a name's characters, and a charge number's at most
+#define IZBLK 01000             // the words of idb a user's field is cleared from, a transfer
+
+// The blocks from one transfer's start to the next's in that clear.
+// The count is odd, so that every block is reached.
+// It is more than 1, so that the next block is asked for before it comes under the heads.
+#ifndef IZSTP
+#define IZSTP 3
+#endif
+
+#define IWCHG 0400000           // in a user's iacx word, its world has changed since LOGIN
+#define ILBSZ (ZDLTM+1)         // the label's words
+#define IDBR 3                  // records idb holds, the account list's
+#define IDBSZ (IDBR*ZDRWD)      // its words
+#define IHDN (ZDHWD+1)          // a header's words
+
+bank ZIBANK
+0100/
+
+// The start, and the loop, one piece of work at a time.
+istart,
+imain,
+    lac [ilin]
+    ZCWRK
+    dio iwrk
+    dac ilen
+    lac iwrk
+    and [07700]
+    sad [ZOLIN]                 // skip unless a line
+    jmp iline
+    sad [ZOPLN]                 // skip unless a program's line
+    jmp iline
+    sad [ZOLGO]                 // skip unless a lost console's logout
+    jmp ilost
+    jmp imain
+
+// Logs out a lost console's user, silently, as LOGOUT does.
+ilost,
+    lac iwrk
+    and [ZOARG]
+    dac iu
+    jsp ibye
+    jmp imain
+
+// Carries out a line from console icon, its commands one after another, until the line ends or one
+// fails.
+// The dot follows when the console is the Interpreter's.
+// A program's line (ZOPLN, M39 p28) is taken for the console's user, whose program it is, and never
+// continues an open register.
+iline,
+    lac iwrk
+    and [ZOARG]
+    dac icon
+    add [ICN(ZCUSR)]
+    dac ip
+    lac i ip
+    dac iusr
+ilst,
+    dzm ipos
+    dzm istd
+    jsp igetc
+    sas ['#']                   // skip on the call that began the line
+    dzm ipos
+    lac iwrk
+    and [07700]
+    sad [ZOPLN]                 // skip unless a program's line
+    jmp icmd
+    lac icon
+    add [ICN(ZCREG)]
+    dac ip
+    lac i ip
+    sza                         // skip unless a register is open there
+    jmp ireg
+icmd,
+    jsp iskp
+    sad [012]                   // skip unless the line's end
+    jmp iend
+    sad [';']                   // skip unless an empty command
+    jmp icm1
+    sub ['0']
+    spa                         // skip from 0 on
+    jmp icm3
+    sub [0d10]
+    spa                         // skip past 9, since a digit opens a register
+    jmp idbg
+icm3,
+    jsp itok
+    lac itkn
+    sza i                       // skip when a name was read
+    jmp iqm
+    jsp ilook
+    sza i                       // skip when the name is a command's
+    jmp iqm
+    dap icm2
+icm2,
+    jmp .
+icm1,
+    jsp igetc
+    jmp icmd
+
+// After a command comes the next one, the line's end, or anything else, which is not understood.
+inext,
+    jsp iskp
+    sad [012]                   // skip unless the line's end
+    jmp iend
+    sad [';']                   // skip unless another command
+    jmp icm1
+    jmp iqm
+
+    local iee1
+iend,
+    lac istd
+    sza                         // skip unless the line started the program
+    jmp imain                   // The program may have failed, and the Error phantom types the dot.
+    lac ilen
+    sza i                       // skip unless the line is empty
+    jmp imain
+    add [ilin-1]
+    dap iee1
+iee1,
+    lac .
+    sas [012]                   // skip when the line ended with a return
+    jmp imain
+    lac icon
+    add [ICN(ZCUSR)]
+    dac ip
+    lac i ip
+    spa                         // skip when a program is bound
+    jmp idot
+    lac icon
+    add [ICN(ZCINT)]
+    dac ip
+    lac i ip
+    sza i                       // skip in line mode
+    jmp imain
+idot,
+    lio ['.']
+    ZCETYP
+    jmp imain
+    endloc
+
+// The messages (M39 p118-123), each of which ends the line.
+iqm,
+    law imqm
+    jmp imsg
+iilr,
+    lac [imilr]
+    jmp imsg
+ilgp,
+    law imlgp
+    jmp imsg
+iuna,
+    law imuna
+    jmp imsg
+iich,
+    law imich
+    jmp imsg
+iciu,
+    law imciu
+    jmp imsg
+irdb,
+    law imrdb
+    jmp imsg
+ipcb,
+    law impcb
+    jmp imsg
+ifull,
+    law imful
+imsg,
+    jda itxt
+    jmp iend
+
+// LOGIN S1 S2 (M39 p31-32) logs a user in.
+// S1 is the charge number, a letter and three decimal digits, and S2 the name, to the delimiter,
+// spaces kept.
+// The two are checked against the list on the disk, which holds memo 39's charge numbers alone, so
+// any other form is Unauthorized account.
+// The user is given a user number and field, and the account's saved world is restored or the field
+// cleared.
+// The name is kept, the charge number for the file commands, the account for LOGOUT, the console
+// for its accounting entry, and CORE 4.
+// A list that cannot be read is illegal request.
+// A console logged in already gets Console logged in.
+// A caller lost before the login call is not logged in.
+    local ilg1, ilg2, ilg3, ilg4
+ilogi,
+    lac iusr
+    sma                         // skip when not logged in
+    jmp iciu
+    jsp iskp
+    jsp itok
+    lac [IP3(itk)]
+    dac ipsf
+    lac [IP3(ichk)]
+    dac ipdt
+    lio [INMAX]
+    jsp icopy
+    lac itkn
+    dac ichn
+    jsp iskp
+    jsp itdel
+    jsp iacrd
+    sza                         // skip when the list was read
+    jmp iilr
+    jsp iacck
+    sza i                       // skip when the account is on the list
+    jmp iuna
+    lio icon
+    ZCLGI
+    jmp ilg4
+    dac iu
+    dac iusr
+    jsp inmad
+    dac ipdt
+    lac [IP3(itk)]
+    dac ipsf
+    lio [INMAX]
+    jsp icopy
+    jsp icgad
+    dac ipdt
+    lac [IP3(ichk)]
+    dac ipsf
+    lio [ZDACCH]
+    jsp icopy
+    lac iu
+    add [iacx]
+    dap ilg1
+    lac iacn
+ilg1,
+    dac .
+    lac iu
+    add [iulc]
+    dap ilg2
+    lac icon
+ilg2,
+    dac .
+    lac iu
+    add [icor]
+    dap ilg3
+    law 4
+ilg3,
+    dac .
+    jsp ilgw
+    jsp iwrst
+    jmp inext
+
+// The login call refused. When the caller was lost meanwhile nothing is typed, since another may be
+// connected by now.
+ilg4,
+    lac icon
+    add [ICN(ZCRDY)]
+    dac ip
+    lac i ip
+    sas [ZRDWK]                 // skip while the caller is there
+    jmp imain
+    jmp ifull
+    endloc
+
+// LOGOUT (M39 p32) stops the program, types the times and logs the user out (ibye), with an
+// accounting entry written for each of its consoles.
+ilogo,
+    lio iusr
+    spi                         // skip when logged in
+    jmp ilgp
+    dio iu
+    ZCSCAL
+    nop
+    jsp itime
+    jsp ibye
+    lac [ZNIL]
+    dac iusr
+    jmp inext
+
+// LOAD D S or R D S (M39 p38-39) stops the program, closes its internal file 2 (ifst2), and puts
+// the block of the file of magic number D and name S back where it was SAVEd, from its directory.
+// The rest of the field and the registers are not changed, and the program is not started.
+// The Iceberg finds the file (ZIOLOD), typing memo 39's messages when there is none.
+// A file whose first record is no binary's directory, or whose block is not within 0-ZDBTOP, is
+// illegal request.
+// The utility commands (M39 p44-45) are LOAD of a file fixed for each.
+// ATE and PASS leave the program for the user to start at 0.
+// RAID5, RAID6, EDIT, WISE, LIST, MERGE and TXCOPY start it at its block's first word, as START
+// does, which is 0 for all but RAID5 and RAID6.
+    local ild1, iut1, iut2, iut3
+ilod,
+    dzm ilgo
+    jsp ifbeg
+    jsp idecr
+    lac iodn
+    sza i                       // skip when a magic number is given
+    jmp iilr
+    lac iov
+    dac imb+ZIMMG
+    lio [IP3(imb+ZIMNM)]
+    jsp icnam
+    jmp ild1
+iate,
+    lio [IP3(iuate)]
+    jmp iut1
+ipass,
+    lio [IP3(iupas)]
+    jmp iut1
+iraid,
+    lio [IP3(iurad)]
+iut3,
+    law 1
+    jmp iut2
+irad6,
+    lio [IP3(iurd6)]
+    jmp iut3
+iedit,
+    lio [IP3(iutv)]
+    jmp iut3
+ilist,
+    lio [IP3(iuli)]
+    jmp iut3
+imrge,
+    lio [IP3(iume)]
+    jmp iut3
+itxcp,
+    lio [IP3(iutx)]
+    jmp iut3
+iwise,
+    lio [IP3(iuwi)]
+    jmp iut3
+iut1,
+    cla
+iut2,
+    dac ilgo
+    dio iutp
+    jsp ifbeg
+    lac iutp
+    dac ipsf
+    lac [IP3(imb+ZIMNM)]
+    dac ipdt
+    lio [5]
+    jsp icopy                   // the name, then the magic number, ZIMMG
+
+// The file found, its directory read and checked, then the block put on the field.
+ild1,
+    jsp ifst2
+    lio [ZIOLOD]
+    jsp ireq
+    jsp ibseg
+    jsp ihdr
+    sza                         // skip when read
+    jmp iilr
+    lac ihd+ZDBMK
+    sas [ZDBMV]                 // skip for a binary's directory
+    jmp iilr
+    lac ihd+ZDBO1
+    dac iwo
+    and [0770000]
+    sza                         // skip within the 4K
+    jmp iilr
+    lac ihd+ZDBO2
+    sub iwo
+    spa                         // skip when o2 is not below o1
+    jmp iilr
+    lac ihd+ZDBO2
+    sub [ZDBTOP+1]
+    sma                         // skip through ZDBTOP
+    jmp iilr
+    lac ihd+ZDBO2
+    add [1]
+    dac iwd
+    jsp iwch
+    jsp isgr
+    sza                         // skip when read
+    jmp iilr
+    lac ilgo
+    sza i                       // skip when the command starts the program
+    jmp inext
+    lac iwo
+    ior [ZBUSER<<0d12]
+    lia
+    lac iusr
+    ZCSTA
+    jmp iilr
+    law 1
+    dac istd
+    jmp inext
+    endloc
+
+// SAVE o1 o2 D S or V o1 o2 D S (M39 p38) stops the program, closes its internal file 2 (ifst2),
+// and writes the words o1 to o2 of the field, octal, to the file of magic number D and name S.
+// The directory with no mark is written first, then the block, then the directory with its mark, so
+// a save cut short leaves nothing to load.
+// An o2 past ZDBTOP is taken as ZDBTOP, and -0 is ZDBTOP.
+// A bound or magic number missing is memo 39's save format error (M39 p119).
+// An o1 past the 4K, or an o2 less than 260 above o1, is its save limit error.
+// The Iceberg finds the file (ZIOSAV), typing memo 39's messages when there is none, and gives a
+// file with no blocks a segment.
+    local isv1, isv2, isv3, isvf, isvl
+isav,
+    jsp ifbeg
+    jsp ioct
+    lac iodn
+    sza i                       // skip when o1 is given
+    jmp isvf
+    lac iov
+    dac iwo
+    and [0770000]
+    sza                         // skip within the 4K
+    jmp isvl
+    jsp iskp
+    sas ['-']                   // skip for -0
+    jmp isv1
+    jsp igetc
+    jsp igetc
+    sas ['0']                   // skip for -0
+    jmp isvf
+    jmp isv3
+isv1,
+    jsp ioct
+    lac iodn
+    sza i                       // skip when o2 is given
+    jmp isvf
+    lac iov
+    and [0770000]
+    sza                         // skip within the 4K
+    jmp isv3
+    lac iov
+    sub [ZDBTOP+1]
+    spa                         // skip past ZDBTOP
+    jmp isv2
+isv3,
+    law ZDBTOP
+    dac iov
+isv2,
+    lac iov
+    dac iwd
+    sub iwo
+    spa                         // skip when o2 is not below o1
+    jmp isvl
+    sub [0260]
+    spa                         // skip when o2 is at least 260 above o1
+    jmp isvl
+    jsp idecr
+    lac iodn
+    sza i                       // skip when a magic number is given
+    jmp isvf
+    lac iov
+    dac imb+ZIMMG
+    lio [IP3(imb+ZIMNM)]
+    jsp icnam
+    jsp ifst2
+    lio [ZIOSAV]
+    jsp ireq
+    jsp ibseg
+
+// The directory with no mark, the block, the directory with its mark.
+    lac iwo
+    dac ihd+ZDBO1
+    lac iwd
+    dac ihd+ZDBO2
+    dzm ihd+ZDBMK
+    dzm ihd+3
+    dzm ihd+4
+    jsp ihdw
+    sza                         // skip when written
+    jmp iilr
+    idx iwd
+    jsp isgw
+    sza                         // skip when written
+    jmp iilr
+    lac [ZDBMV]
+    dac ihd+ZDBMK
+    jsp ihdw
+    sza                         // skip when written
+    jmp iilr
+    jmp inext
+isvf,
+    law imsvf
+    jmp imsg
+isvl,
+    law imsvl
+    jmp imsg
+    endloc
+
+// Stops user iusr's program and closes its internal file 2, as memo 39's SAVE and LOAD do first
+// (M39 p38-39).
+// A file not open is no error.
+// Called via jsp.
+// AC and IO are not preserved.
+    local ifs2x
+ifst2,
+    dap ifs2x
+    lio iusr
+    dio iu
+    ZCSCAL
+    nop
+    law 2
+    dac icio
+    lio [ZCSCLS]
+    jsp iccal
+ifs2x,
+    jmp .
+    endloc
+
+// The switchboard commands (M39 p41-43) are carried out in bank ZBEXT by the switchboard call, for
+// the owner of console icon.
+// SET L1 L2 O1 L3 O2, RESET and READ, all five parameters given, name a bit.
+// L1 is P, the permission table, or S, the switchboard.
+// L2 is K, a keyboard, or P, a program.
+// L3 is I, a program's input buffer, or O, a console's output buffer.
+// O1 and O2 are octal, a program's user number or a console's memo 39 number, 0-13 for a display
+// and 14-23 for a teletype.
+// A letter not one of these is ich.
+// READ types the bit, 0 or 1, on a separate line.
+// DUPLEX is SET S K c O c, and ALLOW n is SET P K n O c, c console icon's memo 39 number.
+// LINK n is ALLOW n's SET at n's side and SET S K c O n, one way.
+// A refusal types switchboard error.
+    local isw1, isw2, isw3, isw5
+iset,
+    lac [ZSWSET]
+    jmp isw1
+irst,
+    lac [ZSWRST]
+    jmp isw1
+iread,
+    lac [ZSWRD]
+isw1,
+    dac isop
+    jsp iskp
+    jsp igetc
+    sad ['S']                   // skip unless the switchboard
+    jmp isw2
+    sas ['P']                   // skip for the permission table
+    jmp iich
+    lac isop
+    ior [ZSWPT]
+    dac isop
+isw2,
+    jsp iskp
+    jsp igetc
+    dzm isrc
+    sad ['K']                   // skip unless a keyboard
+    jmp isw3
+    sas ['P']                   // skip for a program
+    jmp iich
+    lac [ZSWPRG]
+    dac isrc
+isw3,
+    jsp iswn
+    add isrc
+    dac isrc
+    jsp iskp
+    jsp igetc
+    dzm isnk
+    sad ['O']                   // skip unless an output buffer
+    jmp isw5
+    sas ['I']                   // skip for an input buffer
+    jmp iich
+    lac [ZSWPRG]
+    dac isnk
+isw5,
+    jsp iswn
+    add isnk
+    dac isnk
+    lac isrc
+    ral 9s
+    ior isnk
+    dac isio
+    jmp iswc
+    endloc
+
+// Ends a program's line with illegal request.
+// DUPLEX, ALLOW and LINK, which memo 39 gives a keyboard alone (M39 p42-43), start with it.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local iprx
+iprg,
+    dap iprx
+    lac iwrk
+    and [07700]
+    sad [ZOPLN]                 // skip unless a program's line
+    jmp iilr
+iprx,
+    jmp .
+    endloc
+
+idupl,
+    jsp iprg
+    lac [ZSWSET]
+    dac isop
+    lac icon
+    sub [ZNTTY]
+    spa                         // skip for a display, its number n
+    add [ZTTY0+ZNTTY]           // a teletype's, ZTTY0 on
+    jmp ial1
+
+iallw,
+    jsp iprg
+    lac [ZSWSET | ZSWPT]
+    dac isop
+    jsp iswn
+ial1,
+    ral 9s
+    dac isio
+    lac icon
+    sub [ZNTTY]
+    spa                         // skip for a display, its number n
+    add [ZTTY0+ZNTTY]           // a teletype's, ZTTY0 on
+    ior isio
+    dac isio
+    jmp iswc
+
+ilink,
+    jsp iprg
+    lac [ZSWLNK]
+    dac isop
+    jsp iswn
+    dac isio
+
+// The switchboard call, then READ's bit typed, or the refusal's message.
+    local iwc1
+iswc,
+    lac iusr
+    spa                         // skip when logged in
+    jmp ilgp
+    lac isop
+    ior icon
+    lio isio
+    ZCSWIT
+    jmp iwc1
+    dac isbt
+    lac isop
+    and [0700]
+    sas [ZSWRD]                 // skip for READ
+    jmp inext
+    lac isbt
+    add ['0']
+    lia
+    ZCETYP
+    lio [012]
+    ZCETYP
+    jmp inext
+iwc1,
+iswe,
+    law imswe
+    jmp imsg
+    endloc
+
+// NEWCON n and RELCON n (M39 p32-33), and SLAVE n and UNSLAVE n (M39 p33-34), act on the extra
+// consoles of the owner of console icon.
+// ASSIGN C 7 and RELEASE C 7, core 7, are here where memo 39 is silent.
+// All are carried out in bank ZBEXT, SLAVE and UNSLAVE through memo 39's sslv and srel, and the
+// rest through the console call, which refuses any bank but core 7.
+// The number is octal, a console's memo 39 number.
+// A refusal types illegal request, or Console logged in for a NEWCON of a console someone holds,
+// the user's consoles among them.
+// RELCON writes the accounting entry of the console it releases (iaxtr).
+// When that was the console logged in from, LOGOUT's entry follows the console that took its place.
+// An assigned bank comes reserved.
+// It is cleared here, through a pointer, before the grant opens it to the user.
+    local ias1, ias2, ias3, ias4, ias6, ias8, iasc, irc1, irc2, irc3, irc4
+inewc,
+    lac [ZCNASK]
+    jmp ias1
+irelc,
+    lac [ZCNREL]
+ias1,
+    dac isop
+    lac [ZCCNC]
+    dac iasc
+    jmp ias3
+iasgn,
+    lac [ZCNASK | ZCNCOR]
+    jmp ias4
+irels,
+    lac [ZCNREL | ZCNCOR]
+ias4,
+    dac isop
+    lac [ZCCNC]
+    dac iasc
+    jsp iskp
+    jsp igetc
+    sas ['C']                   // skip for extra core
+    jmp iqm
+    jmp ias3
+islav,
+    lac [ZCNSLV]
+    jmp ias2
+iunsl,
+    lac [ZCNUSL]
+ias2,
+    dac isop
+    add [ZCSSLV-ZCNSLV]         // sslv or srel
+    dac iasc
+ias3,
+    jsp inum
+    lac iusr
+    spa                         // skip when logged in
+    jmp ilgp
+    lac isop
+    ior icon
+    lio iov
+iasc,
+    0                           // the console call, or sslv or srel
+    jmp ias8
+    lac isop
+    sad [ZCNREL]                // skip unless RELCON
+    jmp irc1
+    sas [ZCNASK | ZCNCOR]       // skip for ASSIGN C
+    jmp inext
+    lac iov
+    ral 6s
+    ral 6s
+    dac ip                      // the bank's first word
+ias6,
+    dzm i ip
+    idx ip
+    and [07777]
+    sza                         // skip when the bank is cleared
+    jmp ias6
+    lac isop
+    add [ZCNGRT-ZCNASK]
+    ior icon
+    lio iov
+    ZCCNC
+    jmp iilr
+    jmp inext
+ias8,
+    sas [ZCNEIU]                // skip on Console logged in
+    jmp iilr
+    jmp iciu
+
+// RELCON's accounting entry.
+// When the console logged in from was released, iulc follows the console that took its place.
+irc1,
+    lac iov
+    sub [ZTTY0]
+    spa                         // skip for a teletype, its index from 0
+    add [ZTTY0+ZNTTY]           // a display's, ZNTTY on
+    dac ic2
+    lac iusr
+    dac iu
+    add [iulc]
+    dap irc2
+    dap irc3
+irc2,
+    lac .
+    sas ic2                     // skip when the console logged in from was released
+    jmp irc4
+    law ZUCON
+    jda iuw
+irc3,
+    dac .
+irc4,
+    jsp iaxtr
+    jmp inext
+    endloc
+
+// Reads a console's or a program's number, octal, into AC.
+// inum reads it, so no number is ich.
+// A number past 77 is refused with switchboard error.
+// Called via jsp.
+// AC is the number, IO is not preserved.
+    local isnx
+iswn,
+    dap isnx
+    jsp inum
+    lac iov
+    sub [ZSWPRG]
+    sma                         // skip below ZSWPRG
+    jmp iswe
+    lac iov
+isnx,
+    jmp .
+    endloc
+
+// TIME (M39 p32) types the run time and console time since LOGIN.
+itimc,
+    lac iusr
+    spa                         // skip when logged in
+    jmp ilgp
+    dac iu
+    jsp itime
+    jmp inext
+
+// USER (M39 p40) types the user's drum track, its user number, and the consoles it owns, by memo
+// 39's numbers, in octal.
+// The line is "track 14   consoles 14 15", the console it answers on first.
+    local ius1, ius2, ius3
+iuser,
+    lac iusr
+    spa                         // skip when logged in
+    jmp ilgp
+    dac iu
+    law imtrk
+    jda itxt
+    lac iu
+    dac iov
+    law 1
+    dac idig
+    lac iu
+    sub [010]
+    sma                         // skip below 010, one digit
+    idx idig
+    jsp ioctp
+    law imcon
+    jda itxt
+    law ZUCON
+    jda iuw
+    dac iucm
+    spa                         // skip when it has a console
+    jmp ius2
+    lio iucm
+    jsp iuc
+ius2,
+    dzm iuk
+ius1,
+    lac iuk
+    add [ICN(ZCUSR)]
+    dac ip
+    lac i ip
+    sas iu                      // skip for a console of the user's
+    jmp ius3
+    lac iuk
+    sad iucm                    // skip unless the one typed first
+    jmp ius3
+    lio iuk
+    jsp iuc
+ius3,
+    idx iuk
+    sas [ZNCON]                 // skip when every console is done
+    jmp ius1
+    lio [012]
+    ZCETYP
+    jmp inext
+    endloc
+
+// Types a space and the memo 39 number of the console in IO, two octal digits.
+// Called via jsp.
+// AC and IO are not preserved.
+    local iucx
+iuc,
+    dap iucx
+    lai
+    sub [ZNTTY]
+    spa                         // skip for a display, its number n
+    add [ZTTY0+ZNTTY]           // a teletype's, ZTTY0 on
+    dac iov
+    lio [' ']
+    ZCETYP
+    law 2
+    dac idig
+    jsp ioctp
+iucx,
+    jmp .
+    endloc
+
+// START 01 or T 01 (M39 p39) starts the program at 01.
+// START or T alone continues it where it stopped.
+// An address not octal is ich, and one past the 4K is illegal request.
+    local ist1, ist2
+istrt,
+    lac iusr
+    spa                         // skip when logged in
+    jmp ilgp
+    jsp iskp
+    sad [012]                   // skip unless the line's end
+    jmp ist1
+    sad [';']                   // skip unless the command's end
+    jmp ist1
+    jsp inum
+    lac iov
+    and [0770000]
+    sza                         // skip within the 4K
+    jmp iilr
+    lac iov
+    ior [ZBUSER<<0d12]
+    lia
+    jmp ist2
+ist1,
+    lio [ZNIL]
+ist2,
+    jsp iwch
+    lac iusr
+    ZCSTA
+    jmp iilr
+    law 1
+    dac istd
+    jmp inext
+    endloc
+
+// STOP or S (M39 p39) stops the program, and the console is the Interpreter's.
+// The reader and punch are freed if the user holds them (M39 p40-41), by rrel and prel, which act
+// for the user in IO.
+istop,
+    lio iusr
+    spi                         // skip when logged in
+    jmp ilgp
+    ZCSCAL
+    nop
+    ZCRREL
+    ZCPREL
+    dzm istd
+    jmp inext
+
+// READER and PUNCH (M39 p40-41) give rask or pask for the user in IO, and type memo 39's message
+// when another user's program holds the device.
+irdr,
+    lio iusr
+    spi                         // skip when logged in
+    jmp ilgp
+    ZCRASK
+    jmp irdb
+    jmp inext
+ipch,
+    lio iusr
+    spi                         // skip when logged in
+    jmp ilgp
+    ZCPASK
+    jmp ipcb
+    jmp inext
+
+// CORE 01 (M39 p46) sets the core the octal debugger's registers are in, 0-7.
+// LOGIN gives 4, the user's.
+// A number past 7 is illegal request.
+    local ico1
+icore,
+    lac iusr
+    spa                         // skip when logged in
+    jmp ilgp
+    jsp inum
+    lac iov
+    sub [010]
+    sma                         // skip through 7
+    jmp iilr
+    lac iusr
+    add [icor]
+    dap ico1
+    lac iov
+ico1,
+    dac .
+    jmp inext
+    endloc
+
+// The octal debugger (M39 p46-48).
+// aaaa;, one to four octal digits, opens register aaaa of the user's core (CORE).
+// Its contents are typed, a space before and after.
+// The register is kept open at the console (ZCRGA, ZCRGK) and in the console's ZCREG, so that level
+// 12 ends the next line at <, > and tab as well.
+// A number past four digits, or no ; after it, is ich.
+    local idb1
+idbg,
+    lac iusr
+    spa                         // skip when logged in
+    jmp ilgp
+    jsp ioct
+    lac iodn
+    sub [5]
+    sma                         // skip through four digits
+    jmp iich
+    jsp igetc
+    sas [';']                   // skip on the ;
+    jmp iich
+    lac iov
+    dac iva
+    lac iusr
+    add [icor]
+    dap idb1
+idb1,
+    lac .
+    dac irk
+    jsp irgo
+    jmp inext
+    endloc
+
+// Carries out a line while a register is open.
+// The line is octal digits, the register's new contents, then the line's end.
+// An X erases the digits typed before it.
+// A return closes the register, and the dot follows.
+// <, > or tab closes the register and opens the one before it, the one after it, or the one its
+// contents' last four digits address.
+// That register is typed on a separate line, as "0201; 000002 ".
+// The digits are written as the register closes (irwr), and with none the register stays as it was.
+// A seventh digit, or any other character, is ich, and a write refused is illegal request.
+// Either closes the register and leaves it as it was.
+    local irg3, irg4, irg5, irg6, irg7, irg8, irg9, irg10, irg11, irg12, irg13, irg14
+ireg,
+    lac iusr
+    spa                         // skip when logged in
+    jmp irg12
+    lac icon
+    add [ICN(ZCRGA)]
+    dac ip
+    lac i ip
+    dac iva
+    lac icon
+    add [ICN(ZCRGK)]
+    dac ip
+    lac i ip
+    dac irk
+    dzm iov
+    dzm iodn
+irg3,
+    jsp igetc
+    dac irch
+    sas ['X']                   // skip on X
+    jmp irg4
+    dzm iov
+    dzm iodn
+    jmp irg3
+irg4,
+    sub ['0']
+    spa                         // skip from 0 on
+    jmp irg5
+    dac igc
+    sub [010]
+    sma                         // skip through 7
+    jmp irg5
+    lac iodn
+    sad [6]                     // skip while a digit has room
+    jmp irg11
+    lac iov
+    ral 3s
+    and [0777770]
+    ior igc
+    dac iov
+    idx iodn
+    jmp irg3
+irg5,
+    lac irch
+    sad [012]                   // skip unless a return
+    jmp irg6
+    sad ['<']                   // skip unless <
+    jmp irg6
+    sad ['>']                   // skip unless >
+    jmp irg6
+    sas [011]                   // skip on a tab
+    jmp irg11
+irg6,
+    jsp ircls
+    lac iodn
+    sza i                       // skip when digits were typed
+    jmp irg7
+    jsp irwr
+    sza                         // skip when written
+    jmp iilr
+irg7,
+    lac irch
+    sad [012]                   // skip unless a return
+    jmp iend
+    sas ['<']                   // skip on <
+    jmp irg8
+    lac iva
+    add [07777]
+    and [07777]                 // the one before, modulo 4K
+    jmp irg10
+irg8,
+    sas ['>']                   // skip on >
+    jmp irg9
+    lac iva
+    add [1]
+    and [07777]
+    jmp irg10
+irg9,
+    lac iodn
+    sza                         // skip unless it was written
+    jmp irg13
+    jsp irrd
+    jmp irg14
+irg13,
+    lac iov
+irg14,
+    and [07777]
+irg10,
+    dac iva
+    lio [012]
+    ZCETYP
+    lac iva
+    dac iov
+    law 4
+    dac idig
+    jsp ioctp
+    lio [';']
+    ZCETYP
+    jsp irgo
+    jmp iend
+irg11,
+    jsp ircls
+    jmp iich
+irg12,
+    jsp ircls
+    jmp ilgp
+    endloc
+
+// Opens register iva of core irk at console icon.
+// Its contents are typed, " 000001 ", and the register is kept open (ireg).
+// Called via jsp.
+// AC and IO are not preserved.
+    local irox
+irgo,
+    dap irox
+    jsp irrd
+    dac irvl
+    lio [' ']
+    ZCETYP
+    lac irvl
+    dac iov
+    law 6
+    dac idig
+    jsp ioctp
+    lio [' ']
+    ZCETYP
+    lac icon
+    add [ICN(ZCRGA)]
+    dac ip
+    lac iva
+    dac i ip
+    lac icon
+    add [ICN(ZCRGK)]
+    dac ip
+    lac irk
+    dac i ip
+    lac icon
+    add [ICN(ZCREG)]
+    dac ip
+    law 1
+    dac i ip
+irox,
+    jmp .
+    endloc
+
+// Closes console icon's register by clearing its ZCREG.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local ircx
+ircls,
+    dap ircx
+    lac icon
+    add [ICN(ZCREG)]
+    dac ip
+    dzm i ip
+ircx,
+    jmp .
+    endloc
+
+// Reads register iva of core irk into AC (irrd), or writes it from iov (irwr), with AC 0 when
+// written and 1 when refused.
+// Every core is read.
+// The user's, core 4, is reached through the drum (idrd, idwr), and the rest directly.
+// Only core 4, core five when the user is in its group, and core 7 when it is granted the user are
+// written (M39 p48).
+// Called via jsp.
+// AC is the result, IO is not preserved.
+    local irr1, irrx, irw1, irw2, irw3, irw4, irw9, irwx
+irrd,
+    dap irrx
+    lac irk
+    sas [ZBUSER]                // skip for core 4
+    jmp irr1
+    lac iusr
+    dac iu
+    law 1
+    dac ivn
+    lac [iwds]
+    dac ibuf
+    jsp idrd
+    lac iwds
+    jmp irrx
+irr1,
+    jsp irad
+    lac i irpt
+irrx,
+    jmp .
+irwr,
+    dap irwx
+    lac irk
+    sas [ZBUSER]                // skip for core 4
+    jmp irw1
+    lac iusr
+    dac iu
+    lac iov
+    dac iwds
+    law 1
+    dac ivn
+    lac [iwds]
+    dac ibuf
+    jsp iwch
+    jsp idwr
+    jmp irw3
+irw1,
+    sas [ZBCF]                  // skip for core five
+    jmp irw2
+    lac iusr
+    add [zx5g:ZBEXT]
+    dac irpt
+    lac i irpt
+    sza i                       // skip when the user is in its group
+    jmp irw9
+    jmp irw4
+irw2,
+    sas [ZBC7]                  // skip for core 7
+    jmp irw9
+    add [zxbow:ZBEXT]
+    dac irpt
+    lac i irpt
+    sas iusr                    // skip when granted the user
+    jmp irw9
+irw4,
+    jsp irad
+    lac iov
+    dac i irpt
+irw3,
+    cla
+    jmp irwx
+irw9,
+    law 1
+irwx,
+    jmp .
+    endloc
+
+// Puts register iva of core irk, as a full address, into irpt.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local iradx
+irad,
+    dap iradx
+    lac irk
+    ral 6s
+    ral 6s
+    ior iva
+    dac irpt
+iradx,
+    jmp .
+    endloc
+
+// Reads an octal number, after any spaces, into iov (ioct).
+// With no digit, or a character after the number other than a space, a tab, ; or the line's end,
+// ich ends the line (M39 p118).
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local inu1, inux
+inum,
+    dap inux
+    jsp ioct
+    lac iodn
+    sza i                       // skip when a digit was read
+    jmp iich
+    lac ipos
+    sad ilen                    // skip unless at the line's end
+    jmp inux
+    add [ilin]
+    dap inu1
+inu1,
+    lac .
+    sad [' ']                   // skip unless a space
+    jmp inux
+    sad [011]                   // skip unless a tab
+    jmp inux
+    sad [';']                   // skip unless the command's end
+    jmp inux
+    sas [012]                   // skip on the line's end
+    jmp iich
+inux,
+    jmp .
+    endloc
+
+// WHERE or W (M39 p40) types the location counter, AC, IO and program flags of the stopped program.
+// The line is "pc = 0101   ac = 000000   io = 000000   flags = 00", flag 1 the high bit.
+iwher,
+    lac iusr
+    spa                         // skip when logged in
+    jmp ilgp
+    dac iu
+    law impc
+    jda itxt
+    law ZUSPC
+    jda iuw
+    dac iov
+    law 4
+    dac idig
+    jsp ioctp
+    law imac
+    jda itxt
+    law ZUSAC
+    jda iuw
+    dac iov
+    law 6
+    dac idig
+    jsp ioctp
+    law imio
+    jda itxt
+    law ZUSIO
+    jda iuw
+    dac iov
+    jsp ioctp
+    law imflg
+    jda itxt
+    law ZUSPF
+    jda iuw
+    and [077]
+    dac iov
+    law 2
+    dac idig
+    jsp ioctp
+    lio [012]
+    ZCETYP
+    jmp inext
+
+// CREATE S (M39 p35) makes a file of one segment, of the user's charge number, and types its magic
+// number, as "nnn is the magic number".
+icre,
+    jsp ifbeg
+    jsp icbst
+    lio [icb+1]
+    jsp icnam
+    lio [ZCSCRT]
+    jsp iccal
+    lac icb
+    dac iov
+    jsp idec0
+    law immag
+    jda itxt
+    jmp inext
+
+// KILL D S (M39 p35) destroys the file of magic number D and name S, when it is not protected and
+// no one has it open.
+ikil,
+    jsp ifbeg
+    jsp icfdn
+    lio [ZCSKIL]
+    jmp icgo
+
+// OPEN o D S or A o D S (M39 p34) opens the file of magic number D and name S as internal file
+// o, 1-3, closing what o had open.
+iopn,
+iopa,
+    jsp ifbeg
+    jsp ifint
+    jsp icfdn
+    lio [ZCSOPN]
+    jmp icgo
+
+// CLOSE o ...
+// or C o ...
+// (M39 p34) closes each internal file named.
+// One not open is no error.
+    local icls1
+icls,
+    jsp ifbeg
+    jsp ifint
+icls1,
+    lac imb+ZIMIF
+    dac icio
+    lio [ZCSCLS]
+    jsp iccal
+    jsp iskp
+    sub ['0']
+    spa                         // skip from 0 on
+    jmp inext
+    sub [0d10]
+    sma                         // skip through 9
+    jmp inext
+    jsp ifint
+    jmp icls1
+    endloc
+
+// RENAME o D S (M39 p36) gives the file of magic number D, open as internal file o, the name S.
+iren,
+    jsp ifbeg
+    jsp ifint
+    jsp icfdn
+    lio [ZCSREN]
+    jmp icgo
+
+// PROTECT D S and PERMIT D S (M39 p36) open the file of magic number D and name S as internal file
+// 2, then lock it against writing or unlock it, for its owner only.
+    local ipr1
+ipro,
+    lio [ZCSPRT]
+    jmp ipr1
+iper,
+    lio [ZCSPER]
+ipr1,
+    dio iexc
+    jsp ifbeg
+    law 2
+    dac imb+ZIMIF
+    jsp icfdn
+    lio [ZCSOPN]
+    jsp iccal
+    law 2
+    dac icio
+    lio iexc
+    jmp icgo
+    endloc
+
+// EXTEND o D n and REDUCE o D n (M39 p36-37) lengthen or shorten the file of magic number D,
+// open as internal file o, by n segments, decimal, at most ten.
+    local iex1
+ired,
+    lio [ZCSRED]
+    jmp iex1
+iext,
+    lio [ZCSEXT]
+iex1,
+    dio iexc
+    jsp ifbeg
+    jsp ifint
+    jsp icbst
+    jsp icmag
+    jsp idecr
+    lac iodn
+    sza i                       // skip when a number is given
+    jmp iilr
+    lac iov
+    dac icb+2
+    lio iexc
+    jmp icgo
+    endloc
+
+// F (M39 p37) types a line "o D S" for each internal file open, its number, the file's magic number
+// and the file's name.
+    local ifn1, ifn2
+ifin,
+    jsp ifbeg
+    law 1
+    dac imb+ZIMIF
+ifn1,
+    jsp icbst
+    lio [ZCGUTS]
+    jsp iccal
+    lac icb+1
+    sza i                       // skip when the file is open
+    jmp ifn2
+    lac icb
+    add ['0']
+    dac iov
+    lio iov
+    ZCETYP
+    lio [' ']
+    ZCETYP
+    lac icb+1
+    dac iov
+    lac [icb+2]
+    dac ipsf
+    jsp iflin
+ifn2,
+    idx imb+ZIMIF
+    sas [4]                     // skip past internal file 3
+    jmp ifn1
+    jmp inext
+    endloc
+
+// FILES (M39 p37) types a line "D S" for each file of the user's charge number, its magic number
+// and its name, in the master file's order.
+// The Iceberg finds them one at a time (ZIOLST), each after the last, ZIMN, which ifbeg clears.
+    local ifls1
+ifls,
+    jsp ifbeg
+ifls1,
+    lio [ZIOLST]
+    jsp ireq
+    lac imb+ZIMN
+    sad [ZDNFIL+1]              // skip unless none is left
+    jmp inext
+    lac imb+ZIMMG
+    dac iov
+    lac [IP3(imb+ZIMNM)]
+    dac ipsf
+    jsp iflin
+    jmp ifls1
+    endloc
+
+// Types the magic number in iov, a space, the name in the four words at ipsf and a line feed.
+// Called via jsp.
+// AC and IO are not preserved.
+    local iflnx
+iflin,
+    dap iflnx
+    jsp idec0
+    lio [' ']
+    ZCETYP
+    lio [4]
+    jsp iunsx
+    lio [012]
+    ZCETYP
+iflnx,
+    jmp .
+    endloc
+
+// Starts a memo 39 file command's block, icb, for a class 15 call.
+// Word 0 becomes the internal file from the mailbox's ZIMIF, the rest is cleared, and icio, the
+// call's IO, becomes icb's address.
+// Called via jsp.
+// AC and IO are not preserved.
+    local icbx
+icbst,
+    dap icbx
+    lac [IP3(icb)]
+    dac ipdt
+    lio [010]
+    jsp iclr
+    lac imb+ZIMIF
+    dac icb
+    lac [icb]
+    dac icio
+icbx,
+    jmp .
+    endloc
+
+// Fills the block with its internal file, magic number D and name S (icbst, icmag, icnam).
+// Called via jsp.
+// AC and IO are not preserved.
+    local icfx
+icfdn,
+    dap icfx
+    jsp icbst
+    jsp icmag
+    lio [icb+2]
+    jsp icnam
+icfx,
+    jmp .
+    endloc
+
+// Reads a magic number, decimal, into icb+1.
+// With none, illegal request ends the line.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local icmx
+icmag,
+    dap icmx
+    jsp idecr
+    lac iodn
+    sza i                       // skip when a number is given
+    jmp iilr
+    lac iov
+    dac icb+1
+icmx,
+    jmp .
+    endloc
+
+// Gives the class 15 call in IO for user iusr, with IO icio, and returns when the call skips.
+// When the call is refused, its AC is the Iceberg's result.
+// A message the Iceberg typed ends the line.
+// Any other result, ZIEFUL among them, is illegal request, since memo 39 has no message for a full
+// pool.
+// icgo gives the call and ends the command.
+// Called via jsp.
+// AC and IO are not preserved.
+    local iccx, icci, icfl
+icgo,
+    jsp iccal
+    jmp inext
+iccal,
+    dap iccx
+    dio icci
+    lac iusr
+    lio icio
+icci,
+    0                           // the call, given again after a wait
+    jmp icfl
+iccx,
+    jmp .
+icfl,
+    sad [ZIEMSG]                // skip unless the Iceberg typed its message
+    jmp iend
+    jmp iilr
+    endloc
+
+// Writes the login words of user iu in core 6 (ZFLOG), for the Iceberg to give its file calls.
+// They are its charge number and account name, packed as the mailbox has them (ifbeg).
+// Called via jsp.
+// AC and IO are not preserved.
+    local ilwx, ilwn
+ilgw,
+    dap ilwx
+    jsp ifbeg
+    lac iu
+    ral 1s
+    dac ilwn
+    ral 1s
+    add ilwn
+    add [ZFLOG]
+    dac ipdt
+    lac [IP3(imb+ZIMCG)]
+    dac ipsf
+    lio [2]
+    jsp icopy
+    lac [IP3(imb+ZIMCN)]
+    dac ipsf
+    lio [4]
+    jsp icopy
+ilwx,
+    jmp .
+
+ilwn, 0
+    endloc
+
+// Starts a file command.
+// The user must be logged in, or Login please ends the line.
+// The mailbox is cleared and given the user, its charge number and its account name.
+// Called via jsp.
+// AC and IO are not preserved.
+    local ifbx
+ifbeg,
+    dap ifbx
+    lac iusr
+    spa                         // skip when logged in
+    jmp ilgp
+    lac [IP3(imb)]
+    dac ipdt
+    lio [ZIMSZ]
+    jsp iclr
+    lac iusr
+    dac imb+ZIMUS
+    dac iu
+    jsp icgad
+    dac ipsf
+    lac [IP3(imb+ZIMCG)]
+    dac ipdt
+    lio [2]
+    jsp ipak
+    jsp inmad
+    dac ipsf
+    lac [IP3(imb+ZIMCN)]
+    dac ipdt
+    lio [4]
+    jsp ipak
+ifbx,
+    jmp .
+    endloc
+
+// Reads a file's name into the four words at IO, as memo 39's commands name a file.
+// The name is every character to the command's delimiter, spaces within it kept (itdel).
+// With none, illegal request ends the line.
+// Called via jsp.
+// AC and IO are not preserved.
+    local ifnx, ifnd
+icnam,
+    dap ifnx
+    dio ifnd
+    jsp iskp
+    jsp itdel
+    lac itkn
+    sza i                       // skip when a name is given
+    jmp iilr
+    lac [IP3(itk)]
+    dac ipsf
+    lac ifnd
+    dac ipdt
+    lio [4]
+    jsp ipak
+ifnx,
+    jmp .
+
+ifnd, 0                         // where the name goes
+    endloc
+
+// Reads an internal file's number, octal, 1-3, into the mailbox's ZIMIF.
+// With no number, illegal request ends the line.
+// With another number, bad internal file number (M39 p121) ends it, the Iceberg's message typed
+// here, where the number is read.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local ifix, ifbad
+ifint,
+    dap ifix
+    jsp ioct
+    lac iodn
+    sza i                       // skip when a number is given
+    jmp iilr
+    lac iov
+    sub [1]
+    spa                         // skip from 1
+    jmp ifbad
+    sub [3]
+    sma                         // skip through 3
+    jmp ifbad
+    lac iov
+    dac imb+ZIMIF
+ifix,
+    jmp .
+ifbad,
+    law imbif
+    jmp imsg
+    endloc
+
+// Reads a decimal number, after any spaces, into iov, and its digit count, at most 4, into iodn.
+// A number of more digits is read to its end and taken as 07777, past every magic number and count
+// of segments.
+// Such a number is refused as they are, and is never taken as its first digits.
+// With no digit the position is kept.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local idr1, idr3, idr9, idrx
+idecr,
+    dap idrx
+    jsp iskp
+    dzm iov
+    dzm iodn
+idr1,
+    lac ipos
+    dac isv
+    jsp igetc
+    sub ['0']
+    spa                         // skip from 0 on
+    jmp idr9
+    dac igc
+    sub [0d10]
+    sma                         // skip through 9
+    jmp idr9
+    lac iodn
+    sad [4]                     // skip while a digit has room
+    jmp idr3
+    lac iov
+    ral 2s
+    add iov
+    ral 1s
+    add igc                     // times 10, plus the digit
+    dac iov
+    idx iodn
+    jmp idr1
+idr3,
+    law 07777
+    dac iov
+    jmp idr1
+idr9,
+    lac isv
+    dac ipos
+idrx,
+    jmp .
+    endloc
+
+// Gives request IO, with the mailbox, imb, to the Iceberg for user iusr.
+// Returns when the request is done.
+// A request refused ends the line, with illegal request, for ZIEFUL also, unless the Iceberg typed
+// its message.
+// Called via jsp.
+// AC and IO are not preserved.
+    local irqx
+ireq,
+    dap irqx
+    dio imb+ZIMOP
+    jsp imbo
+    lac iusr
+    ZCICE
+    jmp iilr
+    jsp imbi
+    lac imb+ZIMRS
+    sad [ZIEILL]                // skip unless refused
+    jmp iilr
+    sad [ZIEFUL]                // skip unless no room
+    jmp iilr
+    sad [ZIEMSG]                // skip unless the Iceberg typed its message
+    jmp iend
+irqx,
+    jmp .
+    endloc
+
+// Has the Iceberg close every internal file of user iu, before its logout.
+// A failure is not typed.
+// Called via jsp.
+// AC and IO are not preserved.
+    local icax
+icall,
+    dap icax
+    lac iu
+    dac imb+ZIMUS
+    dzm imb+ZIMIF
+    law ZIOCLS
+    dac imb+ZIMOP
+    jsp imbo
+    lac iu
+    ZCICE
+    nop
+icax,
+    jmp .
+    endloc
+
+// Logs user iu out.
+// Its program is stopped, its files are closed, and its world is saved (iwseg, isave) when the
+// world has changed since LOGIN.
+// Its accounting entries are written (M39 p32), one for each extra console it holds (iaxtr), then
+// the one for the console logged in from, with the run time (iacnt).
+// Then the user and its consoles are freed, and its name is cleared.
+// A failure on the disk is not typed.
+// Called via jsp.
+// AC and IO are not preserved.
+    local iby1, iby2, iby3, iby4, ibyx
+ibye,
+    dap ibyx
+    lio iu
+    ZCSCAL
+    nop
+    jsp icall
+    jsp iwseg
+    spa                         // skip when nothing has changed it, since the disk has it as it is
+    jsp isave
+    lac iu
+    add [iulc]
+    dap iby2
+    dzm iuk
+iby1,
+    lac iuk
+    add [ICN(ZCUSR)]
+    dac ip
+    lac i ip
+    sas iu                      // skip for a console of the user's
+    jmp iby3
+iby2,
+    lac .
+    sad iuk                     // skip unless the console logged in from
+    jmp iby3
+    lac iuk
+    dac ic2
+    jsp iaxtr
+iby3,
+    idx iuk
+    sas [ZNCON]                 // skip when every console is done
+    jmp iby1
+    law ZUMIN
+    jda iuw
+    dac iacmn
+    law ZURSC
+    jda iuw
+    dac iacsc
+    law ZURMS
+    jda iuw
+    dac iacms
+    lac iby2
+    dap iby4
+iby4,
+    lac .
+    sub [ZNTTY]
+    spa                         // skip for a display, its number n
+    add [ZTTY0+ZNTTY]           // a teletype's, ZTTY0 on
+    dac iacco
+    jsp iacnt
+    lac iu
+    ZCRSET
+    nop
+    jsp inmad
+    dac ipdt
+    lio [INMAX]
+    jsp iclr
+ibyx,
+    jmp .
+    endloc
+
+// Reads the account list, records ZDAC on of cylinder 0, into idb, with a 0 word after it, for
+// iacck.
+// Called via jsp.
+// AC is 0 when read, else not 0.
+// IO is not preserved.
+    local iarx
+iacrd,
+    dap iarx
+    jsp icy0
+    law ZDAC
+    dac iwq
+    lac [idb]
+    dac iwa
+    law ZDACN*ZDRWD
+    dac iwn
+    jsp idkr
+    dzm idb+(ZDACN*ZDRWD)
+iarx,
+    jmp .
+    endloc
+
+// Restores user iu's saved world (iwseg), its field and its registers.
+// A world never saved, or one that cannot be read, leaves the field cleared and the registers as
+// LOGIN set them.
+// Called via jsp.
+// AC and IO are not preserved.
+    local iwr9, iwrx
+iwrst,
+    dap iwrx
+    jsp iwseg
+    jsp ihdr
+    sza                         // skip when read
+    jmp iwr9
+    jsp ihok
+    sza                         // skip when saved
+    jmp iwr9
+    jsp ifill
+    sza i                       // skip when not restored
+    jmp iwrx
+iwr9,
+    jsp ifclr
+iwrx,
+    jmp .
+    endloc
+
+// Puts the place of user iu's saved world into isgm and isgs.
+// It is segment ZDWSG plus its account's place in the list, on module 0 (zeusdisk.h).
+// Called via jsp.
+// AC is the user's iacx word, negative when the world has changed since LOGIN (iwch).
+// IO is preserved.
+    local iws1, iwsx
+iwseg,
+    dap iwsx
+    dzm isgm
+    lac iu
+    add [iacx]
+    dap iws1
+iws1,
+    lac .
+    dac iwd
+    add [ZDWSG]
+    and [07777]
+    dac isgs
+    lac iwd
+iwsx,
+    jmp .
+    endloc
+
+// Marks user iusr's world changed since LOGIN, so that LOGOUT saves it.
+// Called before all that changes a field or its registers, a program started, a LOAD and the
+// debugger's store.
+// A user changes no other's field, since memo 39's drum writes the program's track alone (M39 p67).
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local iwcx
+iwch,
+    dap iwcx
+    lac iusr
+    add [IP3(iacx)]
+    dac ip
+    lac i ip
+    ior [IWCHG]
+    dac i ip
+iwcx,
+    jmp .
+    endloc
+
+// Returns user iu's word in the bank 1 table whose first word's address arrives in AC (zeus.ah,
+// ZU...).
+// AC is the word, and ip its address.
+// Called via jda, the table in its first word.
+// IO is preserved.
+    local iuwx
+iuw,
+    0
+    dap iuwx
+    lac iuw
+    add iu
+    add [IB1(0)]
+    dac ip
+    lac i ip
+iuwx,
+    jmp .
+    endloc
+
+// Puts the segment of the mailbox's file, LOAD's or SAVE's answer, into isgm and isgs.
+// Called via jsp.
+// AC and IO are not preserved.
+    local ibsx
+ibseg,
+    dap ibsx
+    lac imb+ZIMMD
+    dac isgm
+    lac imb+ZIMFS
+    dac isgs
+ibsx,
+    jmp .
+    endloc
+
+// Returns AC 0 when the header in ihd has an image, its words used 1 to 4K, else 1.
+// Called via jsp.
+// IO is preserved.
+    local ihk9, ihkx
+ihok,
+    dap ihkx
+    lac ihd+ZDHWD
+    sza i                       // skip unless 0
+    jmp ihk9
+    spa                         // skip unless negative
+    jmp ihk9
+    sub [010001]
+    sma                         // skip within the 4K
+    jmp ihk9
+    cla
+    jmp ihkx
+ihk9,
+    law 1
+ihkx,
+    jmp .
+    endloc
+
+// Puts the image whose header is in ihd, segment isgs of module isgm, on user iu's field.
+// Its words used come from records ZDHIR on, and the rest of the field is cleared.
+// The header's registers become the user's saved ones (iregs).
+// Called via jsp.
+// AC is 0 when done, else not 0.
+// IO is not preserved.
+    local ifllx
+ifill,
+    dap ifllx
+    lac ihd+ZDHWD
+    sas [010000]                // skip for the entire 4K
+    jsp ifclr
+    lac ihd+ZDHWD
+    dac iwd
+    dzm iwo
+    jsp isgr
+    sza                         // skip when read
+    jmp ifllx
+    jsp iregs
+    cla
+ifllx,
+    jmp .
+    endloc
+
+// Sets user iu's saved PC word, AC, IO and flags from the header in ihd, the PC in the user bank,
+// extend mode off.
+// Called via jsp.
+// AC and IO are not preserved.
+    local irgx
+iregs,
+    dap irgx
+    law ZUSPC
+    jda iuw
+    lac ihd+ZDHPC
+    and [0407777]
+    ior [ZBUSER<<0d12]
+    dac i ip
+    law ZUSAC
+    jda iuw
+    lac ihd+ZDHAC
+    dac i ip
+    law ZUSIO
+    jda iuw
+    lac ihd+ZDHIO
+    dac i ip
+    law ZUSPF
+    jda iuw
+    lac ihd+ZDHPF
+    and [77]
+    dac i ip
+irgx,
+    jmp .
+    endloc
+
+// Writes user iu's field and saved registers to segment isgs of module isgm as an image of the
+// entire 4K.
+// A header of no words used goes first, so a write cut short leaves nothing to load.
+// Records ZDHIR on follow, then the header, its PC word without its bank.
+// A program stopped in ddsm's wait has its PC put back on the call.
+// LOGOUT has dropped the program's records, so START after the next LOGIN must ask for them again.
+// Called via jsp.
+// AC is 0 when done, else not 0.
+// IO is not preserved.
+    local isvp, isvx
+isave,
+    dap isvx
+    dzm ihd+ZDHPC
+    dzm ihd+ZDHAC
+    dzm ihd+ZDHIO
+    dzm ihd+ZDHPF
+    dzm ihd+ZDHWD
+    jsp ihdw
+    sza                         // skip when written
+    jmp isvx
+    lac [010000]
+    dac iwd
+    dzm iwo
+    jsp isgw
+    sza                         // skip when written
+    jmp isvx
+    law ZUSPC
+    jda iuw
+    and [0607777]
+    dac ihd+ZDHPC
+    law ZUSTW
+    jda iuw
+    sma                         // skip when stopped in ddsm's wait (ZSTPC)
+    jmp isvp
+    lac ihd+ZDHPC
+    add [07777]
+    and [0607777]               // one less, within its 12 bits
+    dac ihd+ZDHPC
+isvp,
+    law ZUSAC
+    jda iuw
+    dac ihd+ZDHAC
+    law ZUSIO
+    jda iuw
+    dac ihd+ZDHIO
+    law ZUSPF
+    jda iuw
+    and [77]
+    dac ihd+ZDHPF
+    lac [010000]
+    dac ihd+ZDHWD
+    jsp ihdw
+isvx,
+    jmp .
+    endloc
+
+// Reads (ihdr) or writes (ihdw) the header ihd, IHDN words, as record 1 of segment isgs of module
+// isgm.
+// Called via jsp.
+// AC is 0 when done, else not 0.
+// IO is not preserved.
+    local ihx
+ihdr,
+    dap ihx
+    jsp ihs
+    jsp idkr
+    jmp ihx
+ihdw,
+    dap ihx
+    jsp ihs
+    jsp idkw
+ihx,
+    jmp .
+    endloc
+
+// Sets up the header's record for idkr and idkw, record 1 of segment isgs of module isgm, IHDN
+// words at ihd.
+// Called via jsp.
+// AC and IO are not preserved.
+    local ihsx
+ihs,
+    dap ihsx
+    jsp isgt
+    dzm iwq
+    law IHDN
+    dac iwn
+    lac [ihd]
+    dac iwa
+ihsx,
+    jmp .
+    endloc
+
+// Puts the first track of segment isgs of module isgm into iwm and iwt, five tracks a segment.
+// Called via jsp.
+// AC and IO are not preserved.
+    local isgtx
+isgt,
+    dap isgtx
+    lac isgm
+    dac iwm
+    lac isgs
+    ral 2s
+    add isgs
+    dac iwt
+isgtx,
+    jmp .
+    endloc
+
+// Sets up module 0, track 0 and a complete record, for a reserved area's record iwq of cylinder 0.
+// Called via jsp.
+// AC and IO are not preserved.
+    local icyx
+icy0,
+    dap icyx
+    dzm iwm
+    dzm iwt
+    law ZDRWD
+    dac iwn
+icyx,
+    jmp .
+    endloc
+
+// Moves the words iwo up to iwd of user iu's field, iwo 0 for a world, to records ZDHIR on of
+// segment isgs of module isgm (isgw), or from those records to the field (isgr).
+// IDBR records at a time go through idb, by a drum transfer and a disk transfer or two.
+// Called via jsp.
+// AC is 0 when done, else not 0.
+// IO is not preserved.
+    local isg1, isg2, isg3, isg7, isg8, isg9, isgx, isgd, isgb
+isgr,
+    dap isgx
+    dzm isgd
+    jmp isg1
+isgw,
+    dap isgx
+    law 1
+    dac isgd
+isg1,
+    jsp isgt
+    law ZDHIR-1
+    dac iwq
+    lac iwo
+    dac iva
+
+// A buffer's words at a time, or what is left.
+isg2,
+    lac iwd
+    sub iva
+    sza i                       // skip while words are left
+    jmp isgx
+    dac isgb
+    sub [IDBSZ]
+    spa                         // skip when a buffer's or more are left
+    jmp isg3
+    lac [IDBSZ]
+    dac isgb
+isg3,
+    lac isgb
+    dac ivn
+    dac iwn
+    lac [idb]
+    dac ibuf
+    dac iwa
+    lac isgd
+    sza i                       // skip when writing the disk
+    jmp isg7
+    jsp idrd
+    jsp idkw
+    jmp isg8
+isg7,
+    jsp idkr
+isg8,
+    sza                         // skip when done
+    jmp isg9
+    lac iwq
+    add [IDBR]
+    dac iwq
+    lac isgd
+    sza i                       // skip when writing the disk
+    jsp idwr
+    lac iva
+    add isgb
+    dac iva
+    jmp isg2
+isg9,
+    law 1
+isgx,
+    jmp .
+
+isgd, 0                         // 1 when writing the disk
+isgb, 0                         // the buffer's words
+    endloc
+
+// Reads (idkr) or writes (idkw) iwn words at iwa, in the image, from or to record iwq, from 0,
+// counted from track iwt of module iwm on, five records a track.
+// It uses memo 39's bare or the privileged bdsk, a call for each track the words reach.
+// The Interpreter waits in the call meanwhile.
+// iwq, iwn and iwa are preserved.
+// Called via jsp.
+// AC is 0 when done, else the disk's result (ZDE...).
+// IO is not preserved.
+    local idk1, idk2, idk3, idk4, idk6, idkx, idkc, idkm, idkt, idkr0
+    addlocal idkn, idka, idkl, idkq
+idkr,
+    dap idkx
+    lac [ZCBARE]
+    jmp idk1
+idkw,
+    dap idkx
+    lac [ZCBDSK]
+idk1,
+    dac idkc
+    lac iwm
+    dac idkm
+    lac iwt
+    dac idkt
+    lac iwa
+    dac idka
+    lac iwn
+    dac idkl
+    lac iwq
+    dac idkr0
+idk2,
+    lac idkr0
+    sub [ZDRTK]
+    spa                         // skip while the record is past this track
+    jmp idk3
+    dac idkr0
+    idx idkt
+    jmp idk2
+
+// The words to the track's end, or those left.
+idk3,
+    idx idkr0                   // a track's records from 1
+    sub [ZDRTK+1]
+    dac idkq
+    dzm idkn
+idk4,
+    lac idkn
+    add [ZDRWD]
+    dac idkn
+    isp idkq
+    jmp idk4
+    lac idkl
+    sub idkn
+    sma                         // skip when fewer are left
+    jmp idk6
+    lac idkl
+    dac idkn
+    cla
+idk6,
+    dac idkl
+    lio [idkm]
+idkc,
+    0                           // bare or bdsk
+    lai
+    sza                         // skip when done
+    jmp idkx
+    lac idkl
+    sza i                       // skip while words are left
+    jmp idkx
+    lac idka
+    add idkn
+    dac idka
+    dzm idkr0
+    idx idkt
+    jmp idk3
+idkx,
+    jmp .
+
+idkl, 0                         // the words left after this track's
+idkq, 0                         // the track's records left, as a negative count
+
+// bare's and bdsk's five words.
+idkm,
+    0                           // the module
+idkt,
+    0                           // the track
+idkr0,
+    0                           // the record on the track
+idka,
+    0                           // the address
+idkn,
+    0                           // the words
+    endloc
+
+// Writes an accounting entry of user iu after the accounting file's last.
+// The entry has the account's name and charge number, the console minutes iacmn, the run time iacsc
+// and iacms, the date and time, the user's number and the console's memo 39 number iacco.
+// The label's count of entries is then raised.
+// The label is read at each entry, since a program that empties the file, ACCT, writes its count.
+// A full file, or a disk whose label is not Zeus's, is not written to.
+// The entry's record is read into idb.
+// Called via jsp.
+// AC and IO are not preserved.
+    local iat1, iat2, iatx, iak, iae, iar, iep, iaq
+iacnt,
+    dap iatx
+    jsp ilbl
+    jsp idkr
+    sza                         // skip when read
+    jmp iatx
+    lac ilab+ZDLMK
+    sas [ZDLMV]                 // skip for a Zeus disk
+    jmp iatx
+    lac ilab+ZDLNA
+    dac iak
+    sub [ZDAFN*ZDAER]
+    sma                         // skip while the file has room
+    jmp iatx
+
+// The entry's record, the count over ZDAER, and its place, the remainder.
+    dzm iar
+    lac iak
+    dac iae
+iat1,
+    lac iae
+    sub [ZDAER]
+    spa                         // skip while past this record
+    jmp iat2
+    dac iae
+    idx iar
+    jmp iat1
+iat2,
+    jsp icy0
+    lac iar
+    add [ZDAF]
+    dac iwq
+    lac [idb]
+    dac iwa
+    jsp idkr
+    sza                         // skip when read
+    jmp iatx
+    lac iae
+    ral 4s
+    add [IP3(idb)]
+    dac iep
+
+// The entry.
+    jsp inmad
+    dac ipsf
+    lac iep
+    add [ZDANM]
+    dac ipdt
+    lio [ZDACG-ZDANM]
+    jsp iapk
+    jsp icgad
+    dac ipsf
+    lac iep
+    add [ZDACG]
+    dac ipdt
+    lio [ZDAMN-ZDACG]
+    jsp iapk
+    lac iep
+    add [ZDAMN]
+    dac iaq
+    lac iacmn
+    dac i iaq                   // ZDAMN
+    idx iaq
+    lac iacsc
+    dac i iaq                   // ZDASC
+    idx iaq
+    lac iacms
+    dac i iaq                   // ZDAMS
+    idx iaq
+    lac i [IB1(ZDATW)]
+    dac i iaq                   // ZDADT
+    idx iaq
+    lac i [IB1(ZTODW)]
+    dac i iaq                   // ZDATM
+    idx iaq
+    lac iu
+    dac i iaq                   // ZDAUS
+    idx iaq
+    lac iacco
+    dac i iaq                   // ZDACO
+
+// The record, then the label's count.
+    jsp idkw
+    sza                         // skip when written
+    jmp iatx
+    idx ilab+ZDLNA
+    jsp ilbl
+    jsp idkw
+iatx,
+    jmp .
+
+iak, 0                          // the entries written
+iae, 0                          // the entry's place in its record
+iar, 0                          // its record in the file, from 0
+iep, 0                          // its first word, in idb
+iaq, 0                          // a word of it
+    endloc
+
+// Sets up the label's record for idkr and idkw, its ILBSZ words at ilab.
+// Called via jsp.
+// AC and IO are not preserved.
+    local ilbx
+ilbl,
+    dap ilbx
+    jsp icy0
+    dzm iwq
+    lac [ilab]
+    dac iwa
+    law ILBSZ
+    dac iwn
+ilbx,
+    jmp .
+    endloc
+
+// Writes the accounting entry of console ic2, one of user iu's besides the one logged in from, for
+// RELCON and LOGOUT (M39 p32-33).
+// It has the console's minutes, ZCMIN, and no run time.
+// Called via jsp.
+// AC and IO are not preserved.
+    local iaxx
+iaxtr,
+    dap iaxx
+    lac ic2
+    add [ICN(ZCMIN)]
+    dac ip
+    lac i ip
+    dac iacmn
+    dzm iacsc
+    dzm iacms
+    lac ic2
+    sub [ZNTTY]
+    spa                         // skip for a display, its number n
+    add [ZTTY0+ZNTTY]           // a teletype's, ZTTY0 on
+    dac iacco
+    jsp iacnt
+iaxx,
+    jmp .
+    endloc
+
+// Packs IO words at ipdt from the characters at ipsf, a character a word.
+// Two go in a word, the first in bits 0-8, as am1's ascii packs them (zeusdisk.h, the account
+// list).
+// A 0 character packs as 0.
+// Called via jsp.
+// AC and IO are not preserved.
+    local iap1, iap2, iap3, iap4, iapx, iapn, iapw
+iapk,
+    dap iapx
+    lai
+    cma
+    dac iapn
+iap1,
+    lac ipsf
+    dap iap2
+iap2,
+    lac .
+    ral 4s
+    ral 5s
+    dac iapw
+    idx ipsf
+    dap iap3
+iap3,
+    lac .
+    and [0777]
+    ior iapw
+    dac iapw
+    idx ipsf
+    lac ipdt
+    dap iap4
+    lac iapw
+iap4,
+    dac .
+    idx ipdt
+    isp iapn
+    jmp iap1
+iapx,
+    jmp .
+
+iapn, 0                         // words left, as a negative count
+iapw, 0                         // the word
+    endloc
+
+// Copies IO words, from 1, from ipsf to ipdt (icopy), or clears IO words at ipdt (iclr).
+// Both pointers are full addresses, one in the image made by IP3, and each is moved on past its
+// words.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local icp1, icpx, icl1, iclx, icpn
+icopy,
+    dap icpx
+    lai
+    cma
+    dac icpn
+icp1,
+    lac i ipsf
+    dac i ipdt
+    idx ipsf
+    idx ipdt
+    isp icpn
+    jmp icp1
+icpx,
+    jmp .
+iclr,
+    dap iclx
+    lai
+    cma
+    dac icpn
+icl1,
+    dzm i ipdt
+    idx ipdt
+    isp icpn
+    jmp icl1
+iclx,
+    jmp .
+
+icpn, 0                         // words left, as a negative count
+    endloc
+
+// Copies the mailbox, imb, to the in-core section's (imbo), or that back to imb (imbi).
+// Called via jsp.
+// AC and IO are not preserved.
+    local imox, imix
+imbo,
+    dap imox
+    lac [IP3(imb)]
+    dac ipsf
+    lac [IB1(ZIMB)]
+    dac ipdt
+    lio [ZIMSZ]
+    jsp icopy
+imox,
+    jmp .
+imbi,
+    dap imix
+    lac [IB1(ZIMB)]
+    dac ipsf
+    lac [IP3(imb)]
+    dac ipdt
+    lio [ZIMSZ]
+    jsp icopy
+imix,
+    jmp .
+    endloc
+
+// Packs the ASCII characters at ipsf, a character a word, up to the first 0, into IO words at ipdt.
+// Three characters go in a word from the left, each in the system's code without its case, the rest
+// 0, as a file control record keeps a name (zeusdisk.h).
+// Called via jsp.
+// AC and IO are not preserved.
+    local ipk1, ipk2, ipk3, ipk4, ipk5, ipkx, ipkn, ipkc, ipkw, ipkt
+ipak,
+    dap ipkx
+    lai
+    cma
+    dac ipkn
+ipk1,
+    dzm ipkw
+    law i 3
+    dac ipkc
+ipk2,
+    lac ipsf
+    dap ipk3
+ipk3,
+    lac .
+    sza i                       // skip until the characters end
+    jmp ipk4
+    and [177]
+    add [zatp:1]
+    dac ityq
+    idx ipsf
+    lac i ityq
+    and [77]
+ipk4,
+    dac ipkt
+    lac ipkw
+    ral 6s
+    ior ipkt
+    dac ipkw
+    isp ipkc
+    jmp ipk2
+    lac ipdt
+    dap ipk5
+    lac ipkw
+ipk5,
+    dac .
+    idx ipdt
+    isp ipkn
+    jmp ipk1
+ipkx,
+    jmp .
+
+ipkn, 0                         // words left, as a negative count
+ipkc, 0                         // characters left of the word, as a negative count
+ipkw, 0                         // the word
+ipkt, 0                         // a code
+    endloc
+
+// Types the characters of IO words at ipsf, packed as ipak packs them, the letters in upper case.
+// Code 0 is a space.
+// A space within the name is typed, and the spaces that fill the name out are not.
+// Called via jsp.
+// AC and IO are not preserved.
+    local iux1, iux2, iux3, iux4, iux5, iux6, iux7, iux8, iuxx, iuxn, iuxc, iuxw, iuxs, iuxk
+iunsx,
+    dap iuxx
+    lai
+    cma
+    dac iuxn
+    dzm iuxs
+iux1,
+    lac ipsf
+    dap iux2
+iux2,
+    lac .
+    dac iuxw
+    idx ipsf
+    law i 3
+    dac iuxc
+iux3,
+    lac iuxw
+    ral 6s
+    dac iuxw
+    and [77]
+    sza i                       // skip unless a space
+    jmp iux6
+    dac iuxk
+iux7,
+    lac iuxs
+    sza i                       // skip while spaces wait to be typed
+    jmp iux8
+    sub [1]
+    dac iuxs
+    lio [' ']
+    ZCETYP
+    jmp iux7
+iux8,
+    lac iuxk
+    add [zpta:1]
+    dac ityq
+    lac i ityq
+    spa                         // skip when it has an ASCII
+    jmp iux4
+    dac ich
+    sub ['a']
+    spa                         // skip from a on
+    jmp iux5
+    sub [0d26]
+    sma                         // skip through z
+    jmp iux5
+    lac ich
+    sub [040]
+    dac ich
+iux5,
+    lio ich
+    ZCETYP
+    jmp iux4
+iux6,
+    idx iuxs
+iux4,
+    isp iuxc
+    jmp iux3
+    isp iuxn
+    jmp iux1
+iuxx,
+    jmp .
+
+iuxn, 0                         // words left, as a negative count
+iuxc, 0                         // characters left of the word, as a negative count
+iuxw, 0                         // the word, rotated as its characters are taken
+iuxs, 0                         // spaces passed and not yet typed
+iuxk, 0                         // the character's code
+    endloc
+
+// Returns the address of user iu's charge number in AC, a full address.
+// Called via jsp.
+// AC is the address, IO is preserved.
+    local icgx
+icgad,
+    dap icgx
+    lac iu
+    ral 1s
+    dac inq
+    ral 1s
+    add inq
+    add [IP3(icgt)]
+icgx,
+    jmp .
+    endloc
+
+// Types user iu's times as "run time s.mmm sec, console time m min".
+// Called via jsp.
+// AC and IO are not preserved.
+    local itmx
+itime,
+    dap itmx
+    law imrun
+    jda itxt
+    law ZURSC
+    jda iuw
+    dac iov
+    jsp idec0
+    lio ['.']
+    ZCETYP
+    law ZURMS
+    jda iuw
+    dac iov
+    law 1
+    dac idz
+    law 3
+    dac ipi
+    jsp idec
+    law imsec
+    jda itxt
+    law ZUMIN
+    jda iuw
+    dac iov
+    jsp idec0
+    law immin
+    jda itxt
+itmx,
+    jmp .
+    endloc
+
+// Reads (idrd) or writes (idwr) ivn words of user iu's field, from its address iva, into or out of
+// the buffer whose address is in ibuf.
+// The program waits in the dcl until the drum is done.
+// Called via jsp.
+// AC and IO are not preserved.
+    local idrx, idwx
+idrd,
+    dap idrx
+    jsp ifld
+    ior [drmrd]
+    ior iva
+    lia
+    dia
+    lio ivn
+    dwc
+    lio ibuf
+    dcl
+idrx,
+    jmp .
+idwr,
+    dap idwx
+    lio iva
+    dia
+    jsp ifld
+    ior [drmwrt]
+    ior ivn
+    lia
+    dwc
+    lio ibuf
+    dcl
+idwx,
+    jmp .
+    endloc
+
+// Returns user iu's field, in bits 1-5, in AC.
+// Called via jsp.
+// IO is preserved.
+    local iflx
+ifld,
+    dap iflx
+    lac iu
+    add [ZFUSR]
+    ral 6s
+    ral 6s
+iflx,
+    jmp .
+    endloc
+
+// Clears user iu's field by transfers of the first IZBLK words of idb, which are cleared first.
+// Each transfer is IZSTP blocks on from the one before, modulo the field, so each comes under the
+// heads soon after it is asked for.
+// Called via jsp.
+// AC and IO are not preserved.
+    local ifc1, ifcx, ifcf
+ifclr,
+    dap ifcx
+    jsp ifld
+    dac ifcf
+    lac [IP3(idb)]
+    dac ipdt
+    lio [IZBLK]
+    jsp iclr
+    dzm iva
+    law i 010                   // 10000 over IZBLK transfers
+    dac ifn
+ifc1,
+    lio iva
+    dia
+    lac ifcf
+    ior [drmwrt | IZBLK]
+    lia
+    dwc
+    lio [idb]
+    dcl
+    lac iva
+    add [IZSTP*IZBLK]
+    and [07777]
+    dac iva
+    isp ifn
+    jmp ifc1
+ifcx,
+    jmp .
+
+ifcf, 0                         // the field, in bits 1-5
+    endloc
+
+// Returns the next character of the line, upper-cased, in AC, the position moved past it.
+// At the line's end it returns a line feed, the position kept.
+// Called via jsp.
+// IO is preserved.
+    local ig1, ig2, ig3, igx
+igetc,
+    dap igx
+    lac ipos
+    sad ilen                    // skip unless at the end
+    jmp ig2
+    add [ilin]
+    dap ig1
+ig1,
+    lac .
+    dac igc
+    idx ipos
+    lac igc
+    sub ['a']
+    spa                         // skip from a on
+    jmp ig3
+    sub [0d26]
+    sma                         // skip through z
+    jmp ig3
+    lac igc
+    sub [040]
+    jmp igx
+ig3,
+    lac igc
+    jmp igx
+ig2,
+    law 012
+igx,
+    jmp .
+    endloc
+
+// Passes over spaces and tabs, and returns the next character in AC, not taken.
+// Called via jsp.
+// IO is preserved.
+    local is1, iskx
+iskp,
+    dap iskx
+is1,
+    lac ipos
+    dac isv
+    jsp igetc
+    sad [' ']                   // skip unless a space
+    jmp is1
+    sad [011]                   // skip unless a tab
+    jmp is1
+    dac igc
+    lac isv
+    dac ipos
+    lac igc
+iskx,
+    jmp .
+    endloc
+
+// Reads the rest of the command, to its delimiter, ';' or the line's end, into itk as itok gives a
+// token, a character a word.
+// Its length, without the spaces and tabs that end it, goes into itkn.
+// Past INMAX characters the rest are read and dropped.
+// The position is left on the delimiter.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local itd1, itd2, itd9, itdx, itdl
+itdel,
+    dap itdx
+    dzm itkn
+    dzm itdl
+itd1,
+    lac ipos
+    dac isv
+    jsp igetc
+    dac igc
+    sad [';']                   // skip unless the command's end
+    jmp itd9
+    sad [012]                   // skip unless the line's end
+    jmp itd9
+    lac itkn
+    sad [INMAX]                 // skip while there is room
+    jmp itd1
+    add [itk]
+    dap itd2
+    lac igc
+itd2,
+    dac .
+    idx itkn
+    lac igc
+    sad [' ']                   // skip unless a space
+    jmp itd1
+    sad [011]                   // skip unless a tab
+    jmp itd1
+    lac itkn
+    dac itdl
+    jmp itd1
+itd9,
+    lac isv
+    dac ipos
+    lac itdl
+    dac itkn
+    jsp itcl
+itdx,
+    jmp .
+
+itdl, 0                         // the length through the last character not a space or tab
+    endloc
+
+// Reads a token, letters and digits, into itk, a character a word, and its length into itkn.
+// Past INMAX characters the rest are read and dropped.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local it1, it2, it3, it9, itkx
+itok,
+    dap itkx
+    dzm itkn
+it1,
+    lac ipos
+    dac isv
+    jsp igetc
+    dac igc
+    sub ['0']
+    spa                         // skip from 0 on
+    jmp it9
+    sub [0d10]
+    spa                         // skip past 9
+    jmp it2
+    lac igc
+    sub ['A']
+    spa                         // skip from A on
+    jmp it9
+    sub [0d26]
+    sma                         // skip through Z
+    jmp it9
+it2,
+    lac itkn
+    sad [INMAX]                 // skip while there is room
+    jmp it1
+    add [itk]
+    dap it3
+    lac igc
+it3,
+    dac .
+    idx itkn
+    jmp it1
+it9,
+    lac isv
+    dac ipos
+    jsp itcl
+itkx,
+    jmp .
+    endloc
+
+// Clears itk past the token's length, itkn, for what keeps a token a character a word.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local icl2, icl3
+itcl,
+    dap icl3
+    lac itkn
+    add [IP3(itk)]
+    dac ipdt
+icl2,
+    lac ipdt
+    sad [IP3(itk+INMAX)]        // skip until the token's room is done
+icl3,
+    jmp .
+    dzm i ipdt
+    idx ipdt
+    jmp icl2
+    endloc
+
+// Reads an octal number, after any spaces, into iov, and its digit count into iodn.
+// With no digit the position is kept.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local io1, io9, iox
+ioct,
+    dap iox
+    jsp iskp
+    dzm iov
+    dzm iodn
+io1,
+    lac ipos
+    dac isv
+    jsp igetc
+    sub ['0']
+    spa                         // skip from 0 on
+    jmp io9
+    dac igc                     // the digit's value
+    sub [010]
+    sma                         // skip through 7
+    jmp io9
+    lac iov
+    ral 3s
+    and [0777770]
+    ior igc                     // or, not add, since 777770 plus a character code would overflow
+    dac iov
+    idx iodn
+    jmp io1
+io9,
+    lac isv
+    dac ipos
+iox,
+    jmp .
+    endloc
+
+// Returns the routine of the command whose complete name is the token in itk, in AC, or 0.
+// A prefix is not a name.
+// Called via jsp.
+// IO is not preserved.
+    local ilk1, ilk2, ilk3, ilkx
+ilook,
+    dap ilkx
+    lac [ictab]
+    dac ispt
+    lac [itk]
+    dac isbf
+    lac itkn
+    dac isnn
+ilk1,
+    lac ispt
+    dap ilk2
+ilk2,
+    lac .
+    sza i                       // skip until the table's end, AC 0
+    jmp ilkx
+    jsp ipfx
+    dac ilkr
+    lac ispt
+    dap ilk3
+ilk3,
+    lac .
+    dac ilkw
+    idx ispt
+    lac ilkr
+    sas [2]                     // skip on the complete name
+    jmp ilk1
+    lac ilkw
+ilkx,
+    jmp .
+    endloc
+
+// Compares the isnn characters at isbf, a character a word, with the ascii string at ispt.
+// AC is 2 when they are the entire string, 1 when they are a part of it from its start, else 0.
+// ispt is moved past the string.
+// Called via jsp.
+// IO is not preserved.
+    local ipf1, ipf2, ipf3, ipf4, ipf5, ipf6, ipfxx
+ipfx,
+    dap ipfxx
+    dzm isk
+    law 2
+    dac iseq
+ipf1,
+    jsp isch
+    dac isc
+    lac isk
+    sad isnn                    // skip until the characters are done
+    jmp ipf3
+    lac isc
+    sza i                       // skip unless the string has ended
+    jmp ipf4
+    lac isbf
+    add isk
+    dap ipf2
+ipf2,
+    lac .
+    sas isc                     // skip when they are the same
+    dzm iseq
+    idx isk
+    jmp ipf1
+ipf3,
+    lac isc
+    sza i                       // skip when the string goes on
+    jmp ipf5
+    lac iseq
+    sza i                       // skip unless already different
+    jmp ipf5
+    law 1
+    dac iseq
+    jmp ipf5
+ipf4,
+    dzm iseq
+
+// On to the string's end.
+ipf5,
+    lac isc
+    sza i                       // skip until its end
+    jmp ipf6
+    idx isk
+    jsp isch
+    dac isc
+    jmp ipf5
+ipf6,
+    lac isk
+    sar 1s
+    add ispt
+    add [1]
+    dac ispt
+    lac iseq
+ipfxx,
+    jmp .
+    endloc
+
+// Returns character isk of the ascii string at ispt, two to a word, in AC.
+// Called via jsp.
+// IO is preserved.
+    local isc1, isc2, ischx
+isch,
+    dap ischx
+    lac isk
+    sar 1s
+    add ispt
+    dap isc1
+isc1,
+    lac .
+    dac iscw
+    lac isk
+    and [1]
+    sza i                       // skip for the second of the word
+    jmp isc2
+    lac iscw
+    and [0777]
+    jmp ischx
+isc2,
+    lac iscw
+    sar 9s
+    and [0777]
+ischx,
+    jmp .
+    endloc
+
+// Types the ascii string whose address arrives in AC, kept at ispt.
+// Called via jda, the address in its first word.
+// AC and IO are not preserved.
+    local itx1, itxx
+itxt,
+    0
+    dap itxx
+    lac itxt
+    dac ispt
+    dzm isk
+itx1,
+    jsp isch
+    sza i                       // skip until its end
+    jmp itxx
+    lia
+    ZCETYP
+    idx isk
+    jmp itx1
+itxx,
+    jmp .
+    endloc
+
+// Types iov in decimal, from the power at ipi in ipow on.
+// Leading zeros are typed only when idz is set, and the last digit always.
+// idec0 begins at the first power with no zeros.
+// Called via jsp.
+// AC and IO are not preserved.
+    local idc1, idc2, idc3, idc4, idc5, idc6, idcx
+idec0,
+    dap idcx
+    dzm idz
+    dzm ipi
+    jmp idc1
+idec,
+    dap idcx
+idc1,
+    lac ipi
+    add [ipow]
+    dap idc2
+idc2,
+    lac .
+    dac iw10
+    dzm idd
+idc3,
+    lac iov
+    sub iw10
+    spa                         // skip while the power goes in
+    jmp idc4
+    dac iov
+    idx idd
+    jmp idc3
+idc4,
+    lac idd
+    sza                         // skip on a zero
+    jmp idc5
+    lac idz
+    sza                         // skip unless zeros are typed
+    jmp idc5
+    lac ipi
+    sad [5]                     // skip unless the last digit
+    jmp idc5
+    jmp idc6
+idc5,
+    law 1
+    dac idz
+    lac idd
+    add ['0']
+    lia
+    ZCETYP
+idc6,
+    lac ipi
+    sad [5]                     // skip unless the last digit
+    jmp idcx
+    idx ipi
+    jmp idc1
+idcx,
+    jmp .
+    endloc
+
+ipow,
+    0d100000; 0d10000; 0d1000; 0d100; 0d10; 1
+
+// Types iov's idig low octal digits.
+// Called via jsp.
+// AC and IO are not preserved.
+    local iop1, iop2, iop3, iopx
+ioctp,
+    dap iopx
+    lac iov
+    dac iow
+    lac idig
+    sub [6]
+    dac ion
+iop1,
+    lac ion
+    sza i                       // skip while digits remain to pass
+    jmp iop2
+    lac iow
+    ral 3s
+    dac iow
+    idx ion
+    jmp iop1
+iop2,
+    lac idig
+    cma
+    dac ion
+iop3,
+    lac iow
+    ral 3s
+    dac iow
+    and [7]
+    add ['0']
+    lia
+    ZCETYP
+    isp ion
+    jmp iop3
+iopx,
+    jmp .
+    endloc
+
+// Finds LOGIN's name, in itk, and charge number, in ichk, on the account list that iacrd read into
+// idb.
+// AC is 1 when they are an account, and iacn is its place in the list, from 0.
+// Otherwise AC is 0.
+// Called via jsp.
+// IO is not preserved.
+    local iac1, iac2, iac3, iac9, iacx
+iacck,
+    dap iacx
+    lac [idb]
+    dac ispt
+    dzm iacn
+    jmp iac1
+iac3,
+    idx iacn
+iac1,
+    lac ispt
+    dap iac2
+iac2,
+    lac .
+    sza i                       // skip until the list's end
+    jmp iac9
+    lac [itk]
+    dac isbf
+    lac itkn
+    dac isnn
+    jsp ipfx
+    dac iacr
+    lac [ichk]
+    dac isbf
+    lac ichn
+    dac isnn
+    jsp ipfx
+    sas [2]                     // skip when the charge number is the entry's
+    jmp iac3
+    lac iacr
+    sas [2]                     // skip when the name is the entry's
+    jmp iac3
+    law 1
+    jmp iacx
+iac9,
+    cla
+iacx,
+    jmp .
+    endloc
+
+// Returns the address of user iu's name in AC, a full address.
+// Called via jsp.
+// AC is the address, IO is preserved.
+    local inmx
+inmad,
+    dap inmx
+    lac iu
+    ral 2s
+    dac inq
+    ral 1s
+    add inq
+    add [IP3(inam)]
+inmx,
+    jmp .
+    endloc
+
+// The commands (M39 p31-48), each name followed by its routine.
+// A routine ends at inext, or at a message.
+// LIST90 is not on the disk, so it is illegal request.
+ictab,
+    ascii "LOGIN"
+    ilogi
+    ascii "LOGOUT"
+    ilogo
+    ascii "TIME"
+    itimc
+    ascii "USER"
+    iuser
+    ascii "START"
+    istrt
+    ascii "T"
+    istrt
+    ascii "STOP"
+    istop
+    ascii "S"
+    istop
+    ascii "WHERE"
+    iwher
+    ascii "W"
+    iwher
+    ascii "CORE"
+    icore
+    ascii "CREATE"
+    icre
+    ascii "KILL"
+    ikil
+    ascii "OPEN"
+    iopn
+    ascii "A"
+    iopa
+    ascii "CLOSE"
+    icls
+    ascii "C"
+    icls
+    ascii "RENAME"
+    iren
+    ascii "PROTECT"
+    ipro
+    ascii "PERMIT"
+    iper
+    ascii "EXTEND"
+    iext
+    ascii "REDUCE"
+    ired
+    ascii "F"
+    ifin
+    ascii "FILES"
+    ifls
+    ascii "LOAD"
+    ilod
+    ascii "R"
+    ilod
+    ascii "SAVE"
+    isav
+    ascii "V"
+    isav
+    ascii "ATE"
+    iate
+    ascii "PASS"
+    ipass
+    ascii "RAID5"
+    iraid
+    ascii "EDIT"
+    iedit
+    ascii "RAID6"
+    irad6
+    ascii "WISE"
+    iwise
+    ascii "TXCOPY"
+    itxcp
+    ascii "MERGE"
+    imrge
+    ascii "LIST"
+    ilist
+    ascii "LIST90"
+    iilr
+    ascii "READER"
+    irdr
+    ascii "PUNCH"
+    ipch
+    ascii "SET"
+    iset
+    ascii "RESET"
+    irst
+    ascii "READ"
+    iread
+    ascii "DUPLEX"
+    idupl
+    ascii "ALLOW"
+    iallw
+    ascii "LINK"
+    ilink
+    ascii "NEWCON"
+    inewc
+    ascii "RELCON"
+    irelc
+    ascii "ASSIGN"
+    iasgn
+    ascii "RELEASE"
+    irels
+    ascii "SLAVE"
+    islav
+    ascii "UNSLAVE"
+    iunsl
+    0
+
+// The messages (M39 p118-123), in memo 39's case, and the replies' words.
+imqm,
+    ascii "?\n"
+imilr,
+    ascii "illegal request\n"
+imlgp,
+    ascii "Login please\n"
+imuna,
+    ascii "Unauthorized account\n"
+imful,
+    ascii "No drum track available\nfor this console.\n"
+imswe,
+    ascii "switchboard error\n"
+imciu,
+    ascii "Console logged in\nLogout to release.\n"
+imich,
+    ascii "ich\n"
+imrdb,
+    ascii "reader busy\n"
+impcb,
+    ascii "punch busy\n"
+imsvf,
+    ascii "save format error\n"
+imsvl,
+    ascii "save limit error\n"
+imbif,
+    ascii "bad internal file number\n"
+imrun,
+    ascii "run time "
+imsec,
+    ascii " sec, console time "
+immin,
+    ascii " min\n"
+imtrk,
+    ascii "track "
+imcon,
+    ascii "   consoles"
+impc,
+    ascii "pc = "
+imac,
+    ascii "   ac = "
+imio,
+    ascii "   io = "
+imflg,
+    ascii "   flags = "
+immag,
+    ascii " is the magic number\n"
+
+// The Interpreter's words.
+iwrk, 0                         // the work call's answer
+ilen, 0                         // the line's length
+icon, 0                         // the console whose line it is
+iusr, 0                         // the user bound to that console, ZNIL when none
+ipos, 0                         // the next character of the line
+istd, 0                         // 1 once the line has started the program, so no dot follows it
+iu, 0                           // the user a command acts on
+ip, 0                           // a pointer into bank 1 or the console bank
+iva, 0                          // the octal debugger's register, its address
+irk, 0                          // and its core
+irch, 0                         // the character that ended its entry
+irpt, 0                         // its full address
+irvl, 0                         // its contents
+ivn, 0                          // the words idrd and idwr move
+ichn, 0                         // LOGIN's charge number, its length
+ic2, 0                          // a console, its index
+iuk, 0                          // a console, as USER's and LOGOUT's loops count them
+iucm, 0                         // USER's first console
+iacmn, 0                        // an accounting entry's console minutes,
+iacsc, 0                        // run time,
+iacms, 0
+iacco, 0                        // and console
+ifn, 0
+igc, 0
+isv, 0
+itkn, 0
+iov, 0                          // a number read or typed
+iodn, 0
+iow, 0
+ion, 0
+idig, 0
+ich, 0
+idz, 0
+ipi, 0
+iw10, 0
+idd, 0
+ispt, 0                         // a string
+isbf, 0                         // characters to compare with it
+isnn, 0
+isk, 0
+isc, 0
+iscw, 0
+iseq, 0
+ilkr, 0
+ilkw, 0
+iacr, 0
+inq, 0
+ibuf, 0                         // the buffer idrd and idwr use
+ityq, 0                         // a pointer into a table of bank 1
+ipsf, 0                         // ipak's and iunsx's characters
+ipdt, 0                         // ipak's words
+iacn, 0                         // LOGIN's account, its place in the list
+iwm, 0                          // idkr's and idkw's module, first track, record from it,
+iwt, 0                          // words and address
+iwq, 0
+iwn, 0
+iwa, 0
+isgm, 0                         // a binary's or a world's module and segment
+isgs, 0
+iwo, 0                          // the first word isgr and isgw move, a block's o1 or a world's 0
+iwd, 0                          // and the word past their last
+ilgo, 0                         // 1 when LOAD starts the program, as for RAID5
+iutp, 0                         // a utility command's file, its name and magic number
+isop, 0                         // a switchboard command's operation, ZSW..., for the call's AC
+isrc, 0                         // its source and sink, as the call names them
+isnk, 0
+isio, 0                         // the call's IO
+isbt, 0                         // READ's bit
+
+constants
+
+ilin,
+    table ZLBSZ, 0
+itk,
+    table INMAX, 0
+iwds,
+    table 1, 0                  // the octal debugger's word, through the drum
+ichk,
+    table INMAX, 0              // LOGIN's charge number, while its name is read
+inam,
+    table ZNUSER*INMAX, 0
+icgt,
+    table ZNUSER*ZDACCH, 0      // the users' charge numbers, a character a word
+imb,
+    table ZIMSZ, 0              // the Iceberg's mailbox, copied out and in
+iacx,
+    table ZNUSER, 0             // the consoles they logged in from, or those that took their place
+iulc,
+    table ZNUSER, 0             // the consoles they logged in from, or took its place
+icor,
+    table ZNUSER, 0             // their cores, CORE's
+ihd,
+    table IHDN, 0               // a binary's directory or a world's header
+ilab,
+    table ILBSZ, 0              // the disk's label, as iacnt last read it
+
+// The utility commands' files.
+// Each is the name, three codes a word, as the mailbox's ZIMNM, then the magic number, as its
+// ZIMMG.
+iuate,
+    0224526; 0; 0; 0; 0d388     // ate
+iupas,
+    0412244; 0440000; 0; 0; 0d34 // pass
+iurad,
+    0514322; 0322500; 0; 0; 0d383 // xraid
+iurd6,
+    0432232; 0250000; 0; 0; 0d381 // raid (M39 p44)
+iutv,
+    0514547; 0; 0; 0; 0d378     // xtv (M39 p44)
+iuli,
+    0353244; 0450000; 0; 0; 0d340 // list (M39 p45)
+iume,
+    0362643; 0302600; 0; 0; 0d77 // merge (M39 p45)
+iutx,
+    0514551; 0244041; 0520000; 0; 0d387 // xtxcopy (M39 p45)
+iuwi,
+    0503244; 0260000; 0; 0; 0d703 // wise (M39 p44)
+
+// A memo 39 file command's class 15 call.
+// icb is its block, finf's eight words at most, and icio its IO.
+// iexc keeps the call for EXTEND, REDUCE, PROTECT and PERMIT.
+icb,
+    table 010, 0
+icio, 0
+iexc, 0
+
+// The disk's buffer, for the account list, an accounting record, a binary's or a world's records,
+// and the zeros a field is cleared from.
+// It is set before each use, and is not on the tape.
+idb,
+    table IDBSZ+1                // and the 0 word after the account list

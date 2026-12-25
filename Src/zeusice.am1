@@ -1,0 +1,2369 @@
+// The Iceberg phantom of Zeus is privileged and swapped from drum field ZFICE.
+// It is the one program that changes the master file and the allotment arrays on the 1301 (THOR
+// p6), and the one writer of the open files' pool and the users' internal file words.
+// A request comes in three ways.
+// The Interpreter puts one in the mailbox (zeus.ah, ZIMB) and gives ZCICE, which orders the Iceberg
+// (ZOICE) and makes the Interpreter wait.
+// The Iceberg writes the result in the mailbox and gives ZCIDN.
+// The Interpreter's class 15 file call puts one in the mailbox the same way, marked by ZIMST.
+// A program's file call puts one in the user's area in core 6 (ZFRQ) and orders ZOFIL.
+// For those two the result goes back where the request came from, with ZIMST 2, and ZCIFD wakes the
+// caller to give its call again and collect the result.
+// The requests are memo 39's file calls and commands and the file parts of LOAD and SAVE, each
+// finding a file by its magic number and name, and FILES's.
+// The disk's layout is memo 16's as zeusdisk.h gives it.
+// A file's creation and last access carry the date the in-core section keeps (ZDATW, ZTODW).
+// The Iceberg types memo 39's refusals (M39 p120-121), on the console of the user it serves, and
+// answers ZIEMSG.
+// At its start it reads the allotment arrays and the master file's records in use (zeusdisk.h,
+// ZDALM).
+// It keeps in its image the arrays, which magic numbers are in use, and each file's name, owner's
+// charge number and magic number, so a file is found without reading the disk.
+// A read that fails there leaves every request refused.
+// The Iceberg reaches the disk through memo 39's bare and the privileged bdsk, on cylinder 0 of
+// module 0 but for a new file's record 1 (kclr).
+// 15-Dec-2026, Claude, the build's CREATE, OPEN and SETTYPE gone, LOAD and SAVE by magic number
+// and name.
+// 15-Dec-2026, Claude, the messages in memo 39's lower case.
+// 22-Dec-2026, Claude, the start reads the master file's records in use alone, and F no disk.
+// Included by a tape that carries the in-core section, which writes the image of bank ZKBANK to
+// field ZFICE.
+// It runs in the user bank, from kbeg, with extend mode on and no bank protected.
+// Its data past the constants is not on the tape.
+// The Iceberg sets every word before using it.
+
+#ifndef IB1
+#define IB1(x) (010000 | (x))     // a bank 1 address, for the in-core section's tables
+#endif
+
+#ifndef ZKBANK
+#define ZKBANK 7
+#endif
+
+// An address in the image as the Iceberg runs it, in the user bank, for an indirect reference.
+#define KP(x) (((x) & 07777) | (ZBUSER<<0d12))
+
+#define KDW 7                   // a file's words in kdir, its name, 4, its owner's charge, 2,
+#define KDMG 6                  // and its magic number, 0 for a free file
+#define KMGW 0100               // kmgb's words, a bit for each magic number, 16 a word
+
+bank ZKBANK
+0100/
+
+// At the start no entry of the pool is in use and the disk is read.
+// Then requests are taken one at a time.
+kbeg,
+    dzm kbad
+    lac [KP(kref)]
+    dac kct
+    lio [ZOFN]
+    jsp kzero
+    lac [KP(kzr)]
+    dac kct
+    lio [ZDRWD]
+    jsp kzero
+    jsp kload
+kmain,
+    cla
+    ZCWRK
+    dio kw
+    lac kw
+    and [07700]
+    sad [ZOICE]                 // skip unless a request in the mailbox
+    jmp km3
+    sas [ZOFIL]                 // skip on a program's file call
+    jmp kmain
+
+// A program's file call has its area copied into the mailbox's image, the rest cleared.
+// A call no longer under way, ended by a CLOSE of all its files, is passed by.
+    lac kw
+    and [ZOARG]
+    dac kou
+    jsp karea
+    dac kcf
+    lac [KP(kmb)]
+    dac kct
+    lio [ZFRQW]
+    jsp kcopy
+    lio [ZIMSZ-ZFRQW]
+    jsp kzero
+    lac kmb+ZIMST
+    sas [1]                     // skip when under way
+    jmp kmain
+    lac kw                      // the user it is for, a slave call's slave, its track plus one
+    rar 6s                      // in the order's bits 0-5 (zfslv), else the caller
+    rar 6s
+    and [ZOARG]
+    sub [1]
+    spa                         // skip for a slave call
+    lac kou
+    dac kmb+ZIMUS
+    jmp km4
+km3,
+    lac [IB1(ZIMB)]
+    dac kcf
+    lac [KP(kmb)]
+    dac kct
+    lio [ZIMSZ]
+    jsp kcopy
+    lac kmb+ZIMST
+    sza                         // skip for ZCICE's request, whose words the Interpreter set
+km4,
+    jsp kid
+
+// The request's routine, by its number.
+// Numbers 1 and 3 are refused.
+// Each routine ends at kok, kill, kful or a memo 39 refusal.
+    lac kbad
+    sza                         // skip when the disk was read
+    jmp kill
+    lac kmb+ZIMOP
+    sub [1]
+    spa                         // skip from 1
+    jmp kill
+    sub [ZIOMAX]
+    sma                         // skip through ZIOMAX
+    jmp kill
+    lac kmb+ZIMOP
+    add [kops-1]
+    dap km1
+km1,
+    lac .
+    dap km2
+km2,
+    jmp .
+
+kops,
+    kill; kdes; kill; kcls; kren; kpro; kext; kred; kinf; klod; ksav; klst; kmop; kmak
+
+// The result goes back where the request came from.
+// A program's goes to its area, and ZCIFD wakes the program.
+// The mailbox's goes to the mailbox, and the Interpreter is woken, by ZCIDN for ZCICE's request and
+// by ZCIFD for its file call's (ZIMST).
+kok,
+    law ZIEOK
+    jmp kend
+kill,
+    law ZIEILL
+    jmp kend
+kful,
+    law ZIEFUL
+kend,
+    dac kmb+ZIMRS
+    lac kw
+    and [07700]
+    sas [ZOFIL]                 // skip for a program's file call
+    jmp ke1
+    law 2
+    dac kmb+ZIMST
+    lac kw
+    and [ZOARG]
+    dac kou
+    jsp karea
+    dac kct
+    lac [KP(kmb)]
+    dac kcf
+    lio [ZFRQW]
+    jsp kcopy
+    jmp ke3
+ke1,
+    lac kmb+ZIMST
+    sza                         // skip for ZCICE's request
+    law 2
+    dac kmb+ZIMST
+    lac [KP(kmb)]
+    dac kcf
+    lac [IB1(ZIMB)]
+    dac kct
+    lio [ZIMSZ]
+    jsp kcopy
+    lac kmb+ZIMST
+    sza                         // skip for ZCICE's request
+    jmp ke2
+    ZCIDN
+    nop
+    jmp kmain
+ke2,
+    law ZINTP
+    dac kou
+ke3,
+    lio kou
+    ZCIFD
+    nop
+    jmp kmain
+
+// Memo 39's refusals (M39 p120-121), typed on the console of the user served, which the work call
+// set.
+// The request answers ZIEMSG.
+kbmg,
+    lac [kmbmg]
+    jmp kmsg
+knex,
+    lac [kmnex]
+    jmp kmsg
+ksbig,
+    lac [kmsbg]
+    jmp kmsg
+knsp,
+    lac [kmnsp]
+    jmp kmsg
+kbmod,
+    lac [kmbmd]
+    jmp kmsg
+kcrer,
+    lac [kmcre]
+kmsg,
+    dac kcp
+    jsp ktx
+    law ZIEMSG
+    jmp kend
+
+// Types the ASCII string at kcp, two characters a word, and a line feed, on the caller's console
+// (ZCETYP).
+// Called via jsp.
+// AC and IO are not preserved.
+    local ktx1, ktx2, ktx3, ktx4, ktxx, ktxk, ktxw
+ktx,
+    dap ktxx
+    dzm ktxk
+ktx1,
+    lac ktxk
+    sar 1s
+    add kcp
+    dap ktx2
+ktx2,
+    lac .
+    dac ktxw
+    lac ktxk
+    and [1]
+    sza                         // skip for the first of the word
+    jmp ktx3
+    lac ktxw
+    sar 9s
+    dac ktxw
+ktx3,
+    lac ktxw
+    and [0777]
+    sza i                       // skip until the string's end
+    jmp ktx4
+    dac ktxw
+    lio ktxw
+    ZCETYP
+    idx ktxk
+    jmp ktx1
+ktx4,
+    lio [012]
+    ZCETYP
+ktxx,
+    jmp .
+
+ktxk, 0                         // the character typed, from 0
+ktxw, 0
+    endloc
+
+kmbmg,
+    ascii "bad magic number"
+kmnex,
+    ascii "file does not exist"
+kmsbg,
+    ascii "segment number too big"
+kmnsp,
+    ascii "no disk space"
+kmbmd,
+    ascii "bad module number"
+kmcre,
+    ascii "create error"
+
+// Returns the address of user kou's request area in core 6 (ZFRQ), in AC.
+// Called via jsp.
+// AC is the address, IO is not preserved.
+    local kar1, kar2, karx, karn
+karea,
+    dap karx
+    lac kou
+    sza i                       // skip past user 0
+    jmp kar2
+    cma
+    dac karn
+    cla
+kar1,
+    add [ZFRQW]
+    isp karn
+    jmp kar1
+kar2,
+    add [ZFRQ]
+karx,
+    jmp .
+
+karn, 0                         // users left, as a negative count
+    endloc
+
+// Puts the charge number and account name of user ZIMUS, from its login words in core 6 (ZFLOG),
+// into the mailbox image's ZIMCG and ZIMCN.
+// A number past the users gets nothing.
+// Called via jsp.
+// AC and IO are not preserved.
+    local kidx, kidq
+kid,
+    dap kidx
+    lac kmb+ZIMUS
+    sub [ZNUSER]
+    sma                         // skip for a user
+    jmp kidx
+    lac kmb+ZIMUS
+    ral 1s
+    dac kidq
+    ral 1s
+    add kidq                    // ZFLGW, 6, a user
+    add [ZFLOG]
+    dac kcf
+    lac [KP(kmb+ZIMCG)]
+    dac kct
+    lio [2]
+    jsp kcopy
+    lac [KP(kmb+ZIMCN)]
+    dac kct
+    lio [4]
+    jsp kcopy
+kidx,
+    jmp .
+
+kidq, 0
+    endloc
+
+// Makes an empty file of the user's charge number ZIMCG, named ZIMNM, in the first free control
+// record, with the lowest free magic number, answered in ZIMMG.
+// The name may be any.
+// The file has no blocks, module 0, the user as its job, the account's name as its creator and no
+// protection, and is created and accessed now.
+// Its number goes into kfno, and its record is read into krec, the control record at kfp.
+// A file past the master file's records in use raises ZDALM on the disk first, so no start misses
+// it.
+// Called via jsp.
+// AC is the result, ZIEOK, ZIEILL or ZIEFUL.
+// IO is not preserved.
+    local kn8, kn9, knx, kn7
+knew,
+    dap knx
+    jsp kfmg
+    sza i                       // skip when a magic number is free
+    jmp kn8
+    dac kmb+ZIMMG
+    jsp kfree
+    sza i                       // skip when the master file has room
+    jmp kn8
+    dac kfno
+    jsp krdf
+    sza                         // skip when read
+    jmp kn9
+    lac kfp
+    dac kct
+    lio [ZDFCW]
+    jsp kzero
+    lac [KP(kmb+ZIMNM)]
+    dac kcf
+    lac kfp
+    add [ZDFNM]
+    dac kct
+    lio [4]
+    jsp kcopy
+    law ZDFUS
+    jda kfld
+    lac [ZDFMK<<0d12]
+    dac i kcp
+    law ZDFJB
+    jda kfld
+    lac kmb+ZIMUS
+    dac i kcp
+    lac [KP(kmb+ZIMCN)]
+    dac kcf
+    lac kfp
+    add [ZDFCN]
+    dac kct
+    lio [4]
+    jsp kcopy
+    lac [KP(kmb+ZIMCG)]
+    dac kcf
+    lac kfp
+    add [ZDFCG]
+    dac kct
+    lio [2]
+    jsp kcopy
+    law ZDFMG
+    jda kfld
+    lac kmb+ZIMMG
+    dac i kcp
+    jsp kdtc
+
+// The file's record is counted among the master file's in use, ZDALM, before it is written.
+    lac kfrn
+    sub [ZDMF]
+    ior [ZDALR-1]
+    add [1]
+    dac kcq
+    lac kal+ZDALM
+    sub kcq
+    sma                         // skip when it is past them
+    jmp kn7
+    lac kcq
+    dac kal+ZDALM
+    lac kmod
+    dac kcq
+    dzm kmod
+    jsp kwal
+    lio kcq
+    dio kmod
+    sza                         // skip when written
+    jmp kn9
+kn7,
+    jsp kwrf
+    sza                         // skip when written
+    jmp kn9
+    lio kfno
+    jsp kdent
+    dac kct
+    lac [KP(kmb+ZIMNM)]
+    dac kcf
+    lio [4]
+    jsp kcopy
+    lac [KP(kmb+ZIMCG)]
+    dac kcf
+    lio [2]
+    jsp kcopy
+    lac kmb+ZIMMG
+    dac i kct
+    lio kmb+ZIMMG
+    jsp kmbt
+    lac i kbp
+    ior kbm
+    dac i kbp
+    law ZIEOK
+    jmp knx
+kn8,
+    law ZIEFUL
+    jmp knx
+kn9,
+    law ZIEILL
+knx,
+    jmp .
+    endloc
+
+// Sets the last access of the control record at kfp to the date and time now (kdta), and its
+// creation also (kdtc), from the words the in-core section keeps.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local kdt1, kdtx
+kdtc,
+    dap kdtx
+    law ZDFCD
+    jda kfld
+    lac i [IB1(ZDATW)]
+    dac i kcp
+    idx kcp
+    lac i [IB1(ZTODW)]
+    dac i kcp
+    jmp kdt1
+kdta,
+    dap kdtx
+kdt1,
+    law ZDFAD
+    jda kfld
+    lac i [IB1(ZDATW)]
+    dac i kcp
+    idx kcp
+    lac i [IB1(ZTODW)]
+    dac i kcp
+kdtx,
+    jmp .
+    endloc
+
+// LOAD finds the file of magic number ZIMMG named ZIMNM (kmfnd, M39 p38), which anyone may read,
+// typing memo 39's messages when there is none.
+// It answers with the file's module in ZIMMD and its first segment in ZIMFS (kbin), and refuses a
+// file with no blocks.
+// The file is accessed now.
+// The Interpreter reads its directory and block after.
+klod,
+    jsp kmfnd
+    dac kfno
+    jsp krdk
+    jsp kbin
+    sza                         // skip when it has its segment
+    jmp kill
+    jsp kdta
+    jsp kwrk
+    jmp kok
+
+// SAVE finds the file of magic number ZIMMG named ZIMNM (kmfnd, M39 p38), typing memo 39's messages
+// when there is none.
+// A protected file is refused.
+// A file with no blocks is given one segment, the first free on module 0, or on module 1 when
+// module 0 has none, the array written before the record.
+// With none free, no disk space is typed.
+// One segment holds any block up to 7717 and its directory.
+// SAVE answers as LOAD does, and the file is accessed now.
+// An open file's entry is made again.
+// The Interpreter writes the directory and block after.
+    local ksv5
+ksav,
+    jsp kmfnd
+    dac kfno
+    jsp krdk
+    law ZDFPR
+    jda kfld
+    and [ZDFPW]
+    sza                         // skip unless protected
+    jmp kill
+    jsp kbin
+    sza i                       // skip when it has no block
+    jmp ksv5
+
+// Its segment, on module 0 or module 1.
+    jsp kseg1
+    sad [ZIEFUL]                // skip unless no room
+    jmp knsp
+    sza                         // skip when it has its segment
+    jmp kill
+    jsp kbin
+
+// Accessed now.
+ksv5,
+    jsp kdta
+    jsp kwrk
+    jsp kslot
+    sza                         // skip when no one has it open
+    jsp kpool
+    jmp kok
+    endloc
+
+// make, and memo 39's CREATE (M39 p97, p35), give a file of the user's charge number named ZIMNM,
+// with one segment and the lowest free magic number (knew), answered in ZIMMG.
+// With no segment free, no disk space is typed.
+// With the master file or the magic numbers full, create error is typed.
+// Either way nothing is made.
+kmak,
+    jsp kfsg
+    spa                         // skip when a segment is free
+    jmp knsp
+    jsp knew
+    sza                         // skip when made
+    jmp kcrer
+    jsp kseg1
+    sza                         // skip when it has its segment
+    jmp kill
+    jsp kwrk
+    jmp kok
+
+// Gives the file whose control record is at kfp, which has no blocks, one segment (kseg1).
+// It is the first free on module 0, or on module 1 when module 0 has none.
+// Its record 1 is cleared (kclr), and the array is written before the record's words are set
+// (kfus).
+// kfsg only looks for a segment, and returns it in AC, -1 for none.
+// Called via jsp.
+// kseg1's AC is ZIEOK, ZIEFUL with no segment free, or ZIEILL when record 1 was not cleared or the
+// array not written.
+// IO is not preserved.
+    local ks14, ks19, ks1x, kfsx
+kseg1,
+    dap ks1x
+    dzm kmod
+    law 1
+    dac krw
+    jsp krun
+    sma                         // skip when module 0 has none free
+    jmp ks14
+    law 1
+    dac kmod
+    jsp krun
+    sma                         // skip when module 1 has none either
+    jmp ks14
+    law ZIEFUL
+    jmp ks1x
+ks14,
+    dac kxt
+    lio kxt
+    jsp kclr
+    sza                         // skip when cleared
+    jmp ks19
+    lio kxt
+    jsp kuse
+    jsp kwal
+    sza                         // skip when written
+    jmp ks19
+    law ZDFBK
+    jda kfld
+    lac kxt
+    ral 6s
+    ior [1]
+    dac i kcp
+    lac kfp
+    add [ZDFUS]
+    dac kxu
+    law 1
+    dac kxb
+    jsp kfus
+    cla
+    jmp ks1x
+ks19,
+    law ZIEILL
+ks1x,
+    jmp .
+kfsg,
+    dap kfsx
+    dzm kmod
+    law 1
+    dac krw
+    jsp krun
+    sma                         // skip when module 0 has none free
+    jmp kfsx
+    law 1
+    dac kmod
+    jsp krun
+kfsx,
+    jmp .
+    endloc
+
+// Puts the module and first segment of the file whose control record is at kfp into the mailbox's
+// ZIMMD and ZIMFS.
+// Called via jsp.
+// AC is 0 when the file has a block, else 1.
+// IO is not preserved.
+    local kbn9, kbnx
+kbin,
+    dap kbnx
+    law ZDFUS
+    jda kfld
+    and [77]
+    sza i                       // skip when it has a block
+    jmp kbn9
+    lac i kcp
+    sar 6s
+    and [77]
+    dac kmb+ZIMMD
+    law ZDFBK
+    jda kfld
+    sar 6s
+    and [7777]
+    dac kmb+ZIMFS
+    cla
+    jmp kbnx
+kbn9,
+    law 1
+kbnx,
+    jmp .
+    endloc
+
+// KILL destroys the file of magic number ZIMMG named ZIMNM (kmfnd, M39 p36), when it is not
+// protected and no one has it open.
+// The control record is cleared first, so a failure leaves segments in use, never a file whose
+// segments are free.
+// Its magic number is free after.
+    local kd5, kd9, kdbn, kdbp, kdus
+kdes,
+    jsp kmfnd
+    dac kfno
+    jsp kslot
+    sza                         // skip when no one has it open
+    jmp kill
+    jsp krdk
+    law ZDFPR
+    jda kfld
+    and [ZDFPW]
+    sza                         // skip unless protected
+    jmp kill
+
+// Its module and blocks kept, the record cleared and written, its name forgotten.
+    law ZDFUS
+    jda kfld
+    dac kdus
+    sar 6s
+    and [77]
+    dac kmod
+    lac kfp
+    add [ZDFBK]
+    dac kcf
+    lac [KP(kblk)]
+    dac kct
+    lio [ZDFMXB]
+    jsp kcopy
+    lac kfp
+    dac kct
+    lio [ZDFCW]
+    jsp kzero
+    jsp kwrk
+    lio kfno
+    jsp kdent
+    dac kct
+    lio [KDW]
+    jsp kzero
+    lio kmb+ZIMMG
+    jsp kmbt
+    lac kbm
+    cma
+    and i kbp
+    dac i kbp
+
+// Its segments freed, and the array written.
+    lac kdus
+    and [77]
+    sza i                       // skip when it has blocks
+    jmp kd9
+    cma
+    dac kdbn
+    lac [KP(kblk)]
+    dac kdbp
+kd5,
+    lio i kdbp
+    jsp kfrbk
+    idx kdbp
+    isp kdbn
+    jmp kd5
+kd9,
+    jsp kwal
+    sza                         // skip when written
+    jmp kill
+    jmp kok
+
+kdbn, 0                         // blocks left, as a negative count
+kdbp, 0                         // the next block's word
+kdus, 0                         // the file's ZDFUS word
+    endloc
+
+// OPEN opens a file as the user's internal file ZIMIF, closing the file open there first (M39 p75).
+// The file is that of magic number ZIMMG named ZIMNM (kmfnd).
+// Anyone may open a file, and write it unless it is protected.
+// The file's entry in the pool is shared by all who have it open, and made when the first opens it.
+// The file is accessed now.
+    local ko2, ko3, kqw
+kmop,
+    jsp kgif
+    jsp kmfnd
+    dac kfno
+    jsp kcl
+    jsp krdk
+    lac [ZIFWR]
+    dac kqw
+    law ZDFPR
+    jda kfld
+    and [ZDFPW]
+    sza                         // skip unless protected
+    dzm kqw
+
+// The access is recorded, then the file's entry is found, or a free one filled.
+ko2,
+    jsp kdta
+    jsp kwrk
+    jsp kslot
+    sza                         // skip when no entry has the file
+    jmp ko3
+    jsp kfslt
+    sza i                       // skip when an entry is free
+    jmp kful
+    jsp kpool
+ko3,
+    lac ksi
+    add [KP(kref)]
+    dac kcp
+    idx i kcp
+    lac kofp
+    and [7777]
+    ior kqw
+    dac i kifp
+    jmp kok
+
+kqw, 0                          // ZIFWR when the user may write it
+    endloc
+
+// CLOSE closes the user's internal file ZIMIF, or all three for 0.
+// A file not open is no error.
+// With all three closed, as at a logout, the program's file call is no longer under way.
+// Its area's ZIMST is cleared, so its order, if still to come, is passed by.
+    local kcs1, kcs2, kcs3
+kcls,
+    lac kmb+ZIMIF
+    sza                         // skip for all three
+    jmp kcs2
+    lac kmb+ZIMUS
+    sub [ZNUSER]
+    sma                         // skip for a user
+    jmp kcs3
+    lac kmb+ZIMUS
+    dac kou
+    jsp karea
+    add [ZIMST]
+    dac kcp
+    dzm i kcp
+kcs3,
+    law 1
+    dac kmb+ZIMIF
+kcs1,
+    jsp kcl
+    idx kmb+ZIMIF
+    sas [4]                     // skip past file 3
+    jmp kcs1
+    jmp kok
+kcs2,
+    jsp kcl
+    jmp kok
+    endloc
+
+// Closes internal file ZIMIF of user ZIMUS, when open.
+// Its word is cleared first, so no call reaches the entry after, then the entry's count of users is
+// dropped.
+// Called via jsp.
+// AC and IO are not preserved.
+    local kclx
+kcl,
+    dap kclx
+    jsp kgif
+    sza i                       // skip when open
+    jmp kclx
+    dac kifv
+    dzm i kifp
+    jsp kvsl
+    lac ksi
+    add [KP(kref)]
+    dac kcp
+    lac i kcp
+    sub [1]
+    dac i kcp
+kclx,
+    jmp .
+    endloc
+
+// RENAME gives the file open as ZIMIF, of magic number ZIMMG (kmgck), the name ZIMNM, which may be
+// any name.
+kren,
+    jsp kgof
+    jsp kmgck
+    lac [KP(kmb+ZIMNM)]
+    dac kcf
+    lac kfp
+    add [ZDFNM]
+    dac kct
+    lio [4]
+    jsp kcopy
+    jsp kwrk
+    lio kfno
+    jsp kdent
+    dac kct
+    lac [KP(kmb+ZIMNM)]
+    dac kcf
+    lio [4]
+    jsp kcopy
+    jmp kok
+
+// PROTECT (ZIMN ZDFPW) and PERMIT (ZIMN 0) act on the file open as ZIMIF, for its owner's charge
+// number only (M39 p76-77).
+// Every internal file word that names the file's entry loses ZIFWR for PROTECT, so no one writes
+// the file, and gains it for PERMIT, so whoever has the file open may.
+    local kpr1, kpr2
+kpro,
+    jsp kgof
+    lac kmb+ZIMN
+    and [0777776]
+    sza                         // skip for ZDFPW or 0
+    jmp kill
+    lac kfp
+    add [ZDFCG]
+    dac kcf
+    lac [KP(kmb+ZIMCG)]
+    dac kct
+    lio [2]
+    jsp kcmp
+    sza                         // skip for the owner
+    jmp kill
+    law ZDFPR
+    jda kfld
+    lac kmb+ZIMN
+    dac i kcp
+    jsp kwrk
+    lac [IB1(ZUIF1)]
+    dac kcp
+    law i 3*ZUSERS
+    dac kcn
+kpr1,
+    lac i kcp
+    xor kofp
+    and [7777]
+    sza                         // skip when the word names the entry
+    jmp kpr2
+    lac i kcp
+    and [0777777-ZIFWR]
+    dac i kcp
+    lac kmb+ZIMN
+    sza                         // skip for PERMIT
+    jmp kpr2
+    lac i kcp
+    ior [ZIFWR]
+    dac i kcp
+kpr2,
+    idx kcp
+    isp kcn
+    jmp kpr1
+    jmp kok
+    endloc
+
+// EXTEND adds ZIMN segments, 1-0d10, to the end of the file open as ZIMIF, of magic number ZIMMG
+// (kmgck, kxck).
+// The last block grows in its cylinder first.
+// Then new blocks of up to 8 segments go where the first run of that many is free, or a shorter run
+// when none is, up to ZDFMXB blocks.
+// A file with no blocks takes module 0, or module 1 when module 0 has no room.
+// A file with no blocks has record 1 cleared (kclr) before its first segment is marked in use.
+// No other segment is written.
+// The array is written, then the control record, then the entry.
+// With no room, nothing changes and no disk space is typed.
+// With record 1 not cleared, nothing changes and the request is illegal.
+    local kx0, kx1, kx2, kx3, kx4, kx5, kx6, kx7, kx8, kx9, kxa, kxe, kxf, kxb0, kxn
+    addlocal kxrs, kxrx
+kext,
+    jsp kgof
+    jsp kmgck
+    jsp kxck
+    lac kfp
+    add [ZDFUS]
+    dac kxu
+    lac i kxu
+    sar 6s
+    and [77]
+    dac kmod
+    lac i kxu
+    and [77]
+    dac kxb0
+kx0,
+    lac kxb0
+    dac kxb
+    lac kmb+ZIMN
+    dac kxl
+    jsp kalp
+    dac kcf
+    lac [KP(kalsv)]
+    dac kct
+    lio [ZDALW]
+    jsp kcopy
+    lac kxb
+    sza i                       // skip when the file has blocks
+    jmp kx3
+
+// The last block, grown while the next segment of its cylinder is free.
+    lac kfp
+    add [ZDFBK-1]
+    add kxb
+    dac kxp
+    lac i kxp
+    and [77]
+    dac kxc
+    lac i kxp
+    sar 6s
+    and [7777]
+    dac kxs
+kx1,
+    lac kxl
+    sza i                       // skip while segments are wanted
+    jmp kx2
+    lac kxc
+    sad [ZDSGC]                 // skip while the block has room
+    jmp kx2
+    lac kxs
+    and [7]
+    add kxc
+    sad [ZDSGC]                 // skip while the next segment is in the cylinder
+    jmp kx2
+    lac kxs
+    add kxc
+    dac kxt
+    lio kxt
+    jsp kbit
+    lac i kbp
+    and kbm
+    sza                         // skip when the next segment is free
+    jmp kx2
+    lio kxt
+    jsp kuse
+    idx kxc
+    lac kxl
+    sub [1]
+    dac kxl
+    jmp kx1
+kx2,
+    lac kxs
+    ral 6s
+    ior kxc
+    dac i kxp
+
+// New blocks, while segments are wanted.
+kx3,
+    lac kxl
+    sza i                       // skip while segments are wanted
+    jmp kx8
+    lac kxb
+    sad [ZDFMXB]                // skip while a block may be added
+    jmp kx9
+    lac kxl
+    sub [ZDSGC]
+    spa                         // skip when a complete block is wanted
+    jmp kx4
+    law ZDSGC
+    jmp kx5
+kx4,
+    lac kxl
+kx5,
+    dac krw
+kx6,
+    jsp krun
+    sma                         // skip when there is no such run
+    jmp kx7
+    lac krw
+    sub [1]
+    dac krw
+    sza                         // skip when no run is left to try
+    jmp kx6
+    jmp kx9
+kx7,
+    dac kxs
+    dac kxt
+    lac krw
+    cma
+    dac kxn
+    lac kxb
+    sza                         // skip for the file's first segment
+    jmp kxa
+    lio kxt
+    jsp kclr
+    sza                         // skip when cleared
+    jmp kxe
+kxa,
+    lio kxt
+    jsp kuse
+    idx kxt
+    isp kxn
+    jmp kxa
+    lac kfp
+    add [ZDFBK]
+    add kxb
+    dac kxp
+    lac kxs
+    ral 6s
+    ior krw
+    dac i kxp
+    idx kxb
+    lac kxl
+    sub krw
+    dac kxl
+    jmp kx3
+
+// Done, so the record's words are set, and the array, the record and the entry are written.
+kx8,
+    jsp kfus
+    jsp kwal
+    sza                         // skip when written
+    jmp kill
+    jsp kwrk
+    jsp kpool
+    jmp kok
+
+// Record 1 not cleared, so the array is put back and nothing changes.
+kxe,
+    jsp kxrs
+    jmp kill
+
+// No room, so the array is put back.
+// A file with no blocks tries module 1.
+kx9,
+    jsp kxrs
+    lac kxb0
+    sza                         // skip for a file with no blocks
+    jmp kxf
+    lac kmod
+    sza                         // skip after module 0
+    jmp kxf
+    law 1
+    dac kmod
+    lac kfp
+    add [ZDFBK]
+    dac kct
+    lio [ZDFMXB]
+    jsp kzero
+    jmp kx0
+kxf,
+    lac kmb+ZIMMG
+    sza i                       // skip when a magic number is given
+    jmp kful
+    jmp knsp
+
+// Module kmod's array put back from kalsv, as it was before EXTEND.
+// Called via jsp.
+// AC and IO are not preserved.
+kxrs,
+    dap kxrx
+    lac [KP(kalsv)]
+    dac kcf
+    jsp kalp
+    dac kct
+    lio [ZDALW]
+    jsp kcopy
+kxrx,
+    jmp .
+
+kxb0, 0                         // the file's blocks before
+kxn, 0                          // segments left to mark, as a negative count
+    endloc
+
+// REDUCE takes ZIMN segments from the end of the file open as ZIMIF, as EXTEND allows (kmgck,
+// kxck), and a block that empties goes.
+// With ZIMN at or past the file's segments the file is left with none.
+// It is not destroyed, since KILL does that (M39 p98).
+// The record is written first, then the array, then the entry.
+    local kr1, kr2, kr3, kr4
+kred,
+    jsp kgof
+    jsp kmgck
+    jsp kxck
+    lac kfp
+    add [ZDFUS]
+    dac kxu
+    lac i kxu
+    sar 6s
+    and [77]
+    dac kmod
+    lac i kxu
+    and [77]
+    dac kxb
+    lac kmb+ZIMN
+    dac kxl
+kr1,
+    lac kxl
+    sza i                       // skip while segments are to go
+    jmp kr4
+    lac kxb
+    sza i                       // skip while the file has blocks
+    jmp kr4
+    lac kfp
+    add [ZDFBK-1]
+    add kxb
+    dac kxp
+    lac i kxp
+    and [77]
+    sub [1]
+    dac kxc
+    lac i kxp
+    sar 6s
+    and [7777]
+    dac kxs
+    add kxc
+    dac kxt
+    lio kxt
+    jsp kunu
+    lac kxc
+    sza                         // skip when the block is empty now
+    jmp kr2
+    dzm i kxp
+    lac kxb
+    sub [1]
+    dac kxb
+    jmp kr3
+kr2,
+    lac kxs
+    ral 6s
+    ior kxc
+    dac i kxp
+kr3,
+    lac kxl
+    sub [1]
+    dac kxl
+    jmp kr1
+kr4,
+    jsp kfus
+    jsp kwrk
+    jsp kwal
+    sza                         // skip when written
+    jmp kill
+    jsp kpool
+    jmp kok
+    endloc
+
+// F answers with the file open as ZIMIF.
+// It gives the magic number in ZIMMG, the name in ZIMNM, the owner's charge number in ZIMOC, the
+// protection in ZIMPR and the records in ZIMN, all from core.
+// They come from kdir, the internal file word, whose ZIFWR PROTECT and PERMIT keep, and the entry's
+// blocks.
+    local kin1
+kinf,
+    jsp kgoe
+    lio kfno
+    jsp kfnm
+    lac kifv
+    cma
+    and [ZIFWR]
+    sza                         // skip when it may be written
+    law ZDFPW
+    dac kmb+ZIMPR
+
+// Its records, from its blocks' segments.
+// The word of a block it does not have is 0.
+    lac kofp
+    add [ZOFBK]
+    dac kcp
+    dzm kcq
+    law i ZDFMXB
+    dac kcn
+kin1,
+    lac i kcp
+    ral 6s
+    and [77]
+    add kcq
+    dac kcq
+    idx kcp
+    isp kcn
+    jmp kin1
+    lac kcq
+    jda krseg
+    dac kmb+ZIMN
+    jmp kok
+    endloc
+
+// FILES (M39 p37) answers with the next file after file ZIMN, from 0, whose owner's charge number
+// is ZIMCG.
+// It gives the file's number in ZIMN, its magic number in ZIMMG and its name in ZIMNM, from kdir
+// alone.
+// With none left ZIMN is past the last file.
+// A free file's charge number is 0, no user's.
+klst,
+    idx kmb+ZIMN
+    sad [ZDNFIL+1]              // skip unless past the last file
+    jmp kok
+    lia
+    jsp kfnm
+    lac kmb+ZIMOC
+    sas kmb+ZIMCG               // skip when its first word is the user's
+    jmp klst
+    lac kmb+ZIMOC+1
+    sas kmb+ZIMCG+1             // skip when its second is too
+    jmp klst
+    jmp kok
+
+// Puts file IO's name, owner's charge number and magic number, from kdir, into the mailbox's ZIMNM,
+// ZIMOC and ZIMMG, each 0 for a free file.
+// Called via jsp.
+// AC and IO are not preserved.
+    local kfnx
+kfnm,
+    dap kfnx
+    jsp kdent
+    dac kcf
+    lac [KP(kmb+ZIMNM)]
+    dac kct
+    lio [4]
+    jsp kcopy
+    lac [KP(kmb+ZIMOC)]
+    dac kct
+    lio [2]
+    jsp kcopy
+    lac i kcf
+    dac kmb+ZIMMG
+kfnx,
+    jmp .
+    endloc
+
+// Ends the request with bad magic number (kbmg) unless the mailbox's ZIMMG is the magic number of
+// the file at kfp.
+// Called via jsp.
+// AC and IO are not preserved.
+    local kmcx
+kmgck,
+    dap kmcx
+    law ZDFMG
+    jda kfld
+    sas kmb+ZIMMG               // skip when it is the file's
+    jmp kbmg
+kmcx,
+    jmp .
+    endloc
+
+// Checks EXTEND's and REDUCE's segments, ZIMN.
+// More than 0d10 ends the request with segment number too big (ksbig, M39 p121).
+// Fewer than 1 is refused (kill).
+// Called via jsp.
+// AC and IO are not preserved.
+    local kxkx
+kxck,
+    dap kxkx
+    lac kmb+ZIMN
+    sub [1]
+    spa                         // skip from 1
+    jmp kill
+    lac kmb+ZIMN
+    sub [0d11]
+    sma                         // skip through 0d10
+    jmp ksbig
+kxkx,
+    jmp .
+    endloc
+
+// Returns the number of the file whose magic number is the mailbox's ZIMMG, in AC.
+// With no such file, bad magic number ends the request (kbmg).
+// When the file's name is not ZIMNM, file does not exist ends it (knex, M39 p121).
+// Called via jsp.
+// AC is the file, IO is not preserved.
+    local kmf1, kmf2, kmfx, kmfn, kmfe
+kmfnd,
+    dap kmfx
+    lac kmb+ZIMMG
+    sza i                       // skip when a number is given
+    jmp kbmg
+    law 1
+    dac kmfn
+    lac [KP(kdir+KDMG)]
+    dac kmfe
+kmf1,
+    lac i kmfe
+    sad kmb+ZIMMG               // skip unless this file's
+    jmp kmf2
+    lac kmfe
+    add [KDW]
+    dac kmfe
+    idx kmfn
+    sas [ZDNFIL+1]              // skip past the last file
+    jmp kmf1
+    jmp kbmg
+kmf2,
+    lac kmfe
+    sub [KDMG]
+    dac kcf
+    lac [KP(kmb+ZIMNM)]
+    dac kct
+    lio [4]
+    jsp kcmp
+    sza                         // skip when the names are the same
+    jmp knex
+    lac kmfn
+kmfx,
+    jmp .
+
+kmfn, 0                         // the file looked at
+kmfe, 0                         // its magic number in kdir
+    endloc
+
+// Returns the lowest magic number no file has, 1-ZDMGMX, in AC, 0 when every one is taken.
+// Called via jsp.
+// AC is the result, IO is not preserved.
+    local kfm1, kfm2, kfmx, kfmn, kfm3
+kfmg,
+    dap kfmx
+    law 1
+    dac kfmn
+kfm1,
+    lio kfmn
+    jsp kmbt
+    lac i kbp
+    sad [0777774]               // skip unless its word's sixteen, it the first, are taken
+    jmp kfm3
+    and kbm
+    sza i                       // skip when the number is taken
+    jmp kfm2
+    idx kfmn
+    sas [ZDMGMX+1]              // skip past the last
+    jmp kfm1
+    cla
+    jmp kfmx
+kfm3,
+    lac kfmn
+    add [020]
+    dac kfmn
+    jmp kfm1
+kfm2,
+    lac kfmn
+kfmx,
+    jmp .
+
+kfmn, 0                         // the number looked at
+    endloc
+
+// Finds magic number IO's bit in kmgb, the magic numbers in use, sixteen a word.
+// kbp is its word's address and kbm its bit.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local kmt1, kmtx, kmtq
+kmbt,
+    dap kmtx
+    dio kmtq
+    lac kmtq
+    and [01777]
+    sar 4s
+    add [KP(kmgb)]
+    dac kbp
+    lac kmtq
+    and [17]
+    add [kbits]
+    dap kmt1
+kmt1,
+    lac .
+    dac kbm
+kmtx,
+    jmp .
+
+kmtq, 0
+    endloc
+
+// Returns internal file ZIMIF of user ZIMUS, its word's address in kifp and the word in AC.
+// A file not 1-3 refuses the request (kill).
+// Called via jsp.
+// AC is the word, IO is not preserved.
+    local kg1, kgx
+kgif,
+    dap kgx
+    lac kmb+ZIMIF
+    sub [1]
+    spa                         // skip from file 1
+    jmp kill
+    sub [3]
+    sma                         // skip through file 3
+    jmp kill
+    lac kmb+ZIMIF
+    add [kift-1]
+    dap kg1
+kg1,
+    lac .
+    add kmb+ZIMUS
+    dac kifp
+    lac i kifp
+kgx,
+    jmp .
+    endloc
+
+// Returns the open file named by internal file ZIMIF (kgoe), its entry in kofp and ksi, its number
+// in kfno, and the internal file word in AC and kifv.
+// kgof also reads its control record (krdk).
+// A file not open refuses the request (kill).
+// Called via jsp.
+// AC is the word, IO is not preserved.
+    local kgox, kgex
+kgof,
+    dap kgox
+    jsp kgoe
+    jsp krdk
+    lac kifv
+kgox,
+    jmp .
+kgoe,
+    dap kgex
+    jsp kgif
+    sza i                       // skip when the file is open
+    jmp kill
+    dac kifv
+    jsp kvsl
+    lac kofp
+    add [ZOFNO]
+    dac kcp
+    lac i kcp
+    dac kfno
+    lac kifv
+kgex,
+    jmp .
+    endloc
+
+// Returns the pool's entry that the internal file word kifv names, its address in kofp and AC, its
+// place in ksi.
+// A word that names none refuses the request (kill).
+// Called via jsp.
+// AC is the address, IO is not preserved.
+    local kv1, kv2, kvx
+kvsl,
+    dap kvx
+    dzm ksi
+    lac [IB1(ZOFP)]
+    dac kofp
+kv1,
+    lac kofp
+    xor kifv
+    and [7777]
+    sza                         // skip when the word names this entry
+    jmp kv2
+    lac kofp
+    jmp kvx
+kv2,
+    lac kofp
+    add [ZOFES]
+    dac kofp
+    idx ksi
+    sas [ZOFN]                  // skip past the last entry
+    jmp kv1
+    jmp kill
+kvx,
+    jmp .
+    endloc
+
+// Returns the pool's entry in use for file kfno (kslot), or the first entry not in use (kfslt), its
+// address in kofp and AC, its place in ksi.
+// AC is 0 when there is none.
+// Called via jsp.
+// AC is the address, IO is not preserved.
+    local ks1, ks2, ks4, ks5, ks9, ksx, ksm
+kslot,
+    dap ksx
+    law 1
+    dac ksm
+    jmp ks1
+kfslt,
+    dap ksx
+    dzm ksm
+ks1,
+    dzm ksi
+    lac [IB1(ZOFP)]
+    dac kofp
+ks2,
+    lac ksi
+    add [KP(kref)]
+    dac kcp
+    lac i kcp
+    sza i                       // skip when the entry is in use
+    jmp ks5
+    lac ksm
+    sza i                       // skip when looking for kfno's
+    jmp ks4
+    lac i kofp
+    sas kfno                    // skip when it is kfno's
+    jmp ks4
+    jmp ks9
+ks5,
+    lac ksm
+    sza                         // skip when looking for a free entry
+    jmp ks4
+    jmp ks9
+ks4,
+    lac kofp
+    add [ZOFES]
+    dac kofp
+    idx ksi
+    sas [ZOFN]                  // skip past the last entry
+    jmp ks2
+    cla
+    jmp ksx
+ks9,
+    lac kofp
+ksx,
+    jmp .
+
+ksm, 0                          // 1 when looking for kfno's entry, 0 for a free one
+    endloc
+
+// Makes the entry at kofp file kfno's, from its control record at kfp, with its number, its module,
+// its magic number and its blocks in the entry's form, words past them 0.
+// The count goes in first as the lesser of the entry's old count and the new one, and last as the
+// new one.
+// A disk call checking its words meanwhile therefore sees only blocks that are in both.
+// Called via jsp.
+// AC and IO are not preserved.
+    local kq1, kq2, kq3, kq4, kqx, kqb, kqn, kqi, kqt, kqu, kqv
+kpool,
+    dap kqx
+    lac kfp
+    add [ZDFUS]
+    dac kcq
+    lac i kcq
+    dac kqu
+    and [77]
+    dac kqn
+    lac kofp
+    add [ZOFNB]
+    dac kqb
+    lac i kqb
+    sub kqn
+    spa                         // skip when the new count is the lesser or the same
+    jmp kq1
+    lac kqn
+    dac i kqb
+kq1,
+    lac kofp
+    dac kcp
+    lac kfno
+    dac i kcp
+    idx kcp
+    lac kqu
+    sar 6s
+    and [77]
+    dac i kcp
+    lac kofp
+    add [ZOFMG]
+    dac kcp
+    lac kfp
+    add [ZDFMG]
+    dac kcq
+    lac i kcq
+    dac i kcp
+
+// The blocks, the segment count in bits 0-5 and the first segment in bits 6-17.
+    lac kofp
+    add [ZOFBK]
+    dac kcp
+    lac kfp
+    add [ZDFBK]
+    dac kcq
+    law i ZDFMXB
+    dac kcn
+    lac kqn
+    dac kqi
+kq2,
+    lac kqi
+    sza i                       // skip while the file's blocks remain
+    jmp kq3
+    lac i kcq
+    and [77]
+    dac kqt
+    lac i kcq
+    sar 6s
+    and [7777]
+    dac kqv
+    lac kqt
+    ral 6s
+    ral 6s
+    ior kqv
+    dac i kcp
+    lac kqi
+    sub [1]
+    dac kqi
+    jmp kq4
+kq3,
+    dzm i kcp
+kq4,
+    idx kcp
+    idx kcq
+    isp kcn
+    jmp kq2
+    lac kqn
+    dac i kqb
+kqx,
+    jmp .
+
+kqb, 0                          // the entry's count's address
+kqn, 0                          // the new count
+kqi, 0                          // blocks left to put
+kqt, 0
+kqu, 0                          // the control record's ZDFUS
+kqv, 0
+    endloc
+
+// Makes the control record's ZDFUS, at kxu, module kmod with kxb blocks, and sets its records,
+// ZDFNR, to ZDSGR for each segment of them.
+// Called via jsp.
+// AC and IO are not preserved.
+    local kfux
+kfus,
+    dap kfux
+    lac kmod
+    ral 6s
+    ior kxb
+    ior [ZDFMK<<0d12]
+    dac i kxu
+    jsp ksegs
+    jda krseg
+    dac kxv
+    law ZDFNR
+    jda kfld
+    lac kxv
+    dac i kcp
+kfux,
+    jmp .
+    endloc
+
+// Returns the records of the segments that arrive in AC, ZDSGR, 25, for each.
+// Called via jda, the segments in its first word.
+// AC is the records, IO is preserved.
+    local kr5x, kr5t
+krseg,
+    0
+    dap kr5x
+    lac krseg
+    ral 3s
+    dac kr5t
+    ral 1s
+    add kr5t
+    add krseg                   // 16, 8 and 1
+kr5x,
+    jmp .
+
+kr5t, 0
+    endloc
+
+// Returns the count of segments of the file whose control record is at kfp, in AC.
+// Called via jsp.
+// AC is the count, IO is not preserved.
+    local ksg1, ksg2, ksgx, ksgn, ksgt
+ksegs,
+    dap ksgx
+    dzm ksgt
+    law ZDFUS
+    jda kfld
+    and [77]
+    sza i                       // skip when it has blocks
+    jmp ksg2
+    cma
+    dac ksgn
+    law ZDFBK
+    jda kfld
+ksg1,
+    lac i kcp
+    and [77]
+    add ksgt
+    dac ksgt
+    idx kcp
+    isp ksgn
+    jmp ksg1
+ksg2,
+    lac ksgt
+ksgx,
+    jmp .
+
+ksgn, 0                         // blocks left, as a negative count
+ksgt, 0                         // the segments
+    endloc
+
+// Returns the first run of krw free segments within one cylinder of module kmod, its first segment
+// in AC, or -1 when there is none.
+// Called via jsp.
+// AC is the result, IO is not preserved.
+    local ku1, ku2, ku3, ku4, kux, kus, kun
+krun,
+    dap kux
+    dzm kus
+    dzm kun
+ku1,
+    lac kus
+    and [7]
+    sza                         // skip at a cylinder's first segment
+    jmp ku2
+    dzm kun
+    lio kus
+    jsp kbit
+    lac i kbp
+    sas [0777777]               // skip when its word's two cylinders are full
+    jmp ku2
+    lac kus
+    add [7]
+    dac kus
+    jmp ku4
+ku2,
+    lio kus
+    jsp kbit
+    lac i kbp
+    and kbm
+    sza                         // skip when the segment is free
+    jmp ku3
+    idx kun
+    sas krw                     // skip when the run is long enough
+    jmp ku4
+    lac kus
+    sub krw
+    add [1]
+    jmp kux
+ku3,
+    dzm kun
+ku4,
+    idx kus
+    sas [ZDSGM]                 // skip past the module's last segment
+    jmp ku1
+    law i 1
+kux,
+    jmp .
+
+kus, 0                          // the segment looked at
+kun, 0                          // free segments in a row, ending there
+    endloc
+
+// Frees the segments of the block word in IO, in a control record's form, on module kmod.
+// Called via jsp.
+// AC and IO are not preserved.
+    local kfb1, kfbx, kfbn, kfbs
+kfrbk,
+    dap kfbx
+    lai
+    dac kfbs
+    and [77]
+    cma
+    dac kfbn
+    lac kfbs
+    sar 6s
+    and [7777]
+    dac kfbs
+kfb1,
+    lio kfbs
+    jsp kunu
+    idx kfbs
+    isp kfbn
+    jmp kfb1
+kfbx,
+    jmp .
+
+kfbn, 0                         // segments left, as a negative count
+kfbs, 0                         // the next segment
+    endloc
+
+// Marks segment IO of module kmod in use (kuse) or free (kunu) in the array in the image.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local kusx, kunx
+kuse,
+    dap kusx
+    jsp kbit
+    lac i kbp
+    ior kbm
+    dac i kbp
+kusx,
+    jmp .
+kunu,
+    dap kunx
+    jsp kbit
+    lac kbm
+    cma
+    and i kbp
+    dac i kbp
+kunx,
+    jmp .
+    endloc
+
+// Clears the first record of segment IO of module kmod, a new file's record 1.
+// It is written from kzr, all zero, through bdsk.
+// The segment's other records keep the words they last held.
+// Every program that is given a file judges the file by record 1.
+// ATE takes a record 1 all 0 as a new text, LOAD, PASS and TVEDIT look there for their mark, and
+// the DDT finds no symbols in it.
+// Called via jsp.
+// AC is 0 when cleared, else the disk's result (ZDE...).
+// IO is not preserved.
+    local kclx, kclm
+kclr,
+    dap kclx
+    lac kmod
+    dac kclm
+    dio kclm+1
+    lac kclm+1
+    ral 2s
+    add kclm+1                  // the segment's first track, the segment times 5
+    dac kclm+1
+    law 1
+    dac kclm+2
+    lac [KP(kzr)]
+    dac kclm+3
+    law ZDRWD
+    dac kclm+4
+    lio [kclm]
+    ZCBDSK
+    lai
+kclx,
+    jmp .
+
+kclm,
+    0                           // bdsk's five words, the module, the track, the record,
+    0                           // the address and the count
+    0
+    0
+    0
+    endloc
+
+// Finds segment IO of module kmod in the array, its word's address in kbp and its bit in kbm.
+// A word holds two cylinders, nine bits each, a cylinder's eight segments first.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local kb1, kbx, kbs, kbq
+kbit,
+    dap kbx
+    dio kbs
+    jsp kalp
+    dac kbp
+    lac kbs
+    sar 4s
+    add kbp
+    dac kbp
+    lac kbs
+    sar 3s
+    and [1]
+    dac kbq
+    ral 3s
+    add kbq                     // 9 for the word's second cylinder
+    dac kbq
+    lac kbs
+    and [7]
+    add kbq
+    add [kbits]
+    dap kb1
+kb1,
+    lac .
+    dac kbm
+kbx,
+    jmp .
+
+kbs, 0                          // the segment
+kbq, 0
+    endloc
+
+kbits,
+    0400000; 0200000; 0100000; 0040000; 0020000; 0010000; 0004000; 0002000; 0001000
+    0000400; 0000200; 0000100; 0000040; 0000020; 0000010; 0000004; 0000002
+
+// Returns the address of module kmod's allotment array in the image, in AC.
+// Called via jsp.
+// AC is the address, IO is not preserved.
+    local kalx
+kalp,
+    dap kalx
+    lac kmod
+    sza                         // skip for module 0
+    law ZDALM+1
+    add [KP(kal)]
+kalx,
+    jmp .
+    endloc
+
+// Writes module kmod's allotment array, module 0's with ZDALM, from the image to its record.
+// Called via jsp.
+// AC is 0 when written, else not 0.
+// IO is not preserved.
+    local kwax
+kwal,
+    dap kwax
+    lac kmod
+    add [ZDAL]
+    dac kdr
+    jsp kalp
+    dac kda
+    law ZDALM+1
+    dac kdn
+    jsp kdwr
+kwax,
+    jmp .
+    endloc
+
+// Returns the number of the first free file in AC, 0 when there is none.
+// A file is in use when it has a magic number, since a name may be all spaces, 0.
+// Called via jsp.
+// AC is the result, IO is not preserved.
+    local kf3, kf4, kfx, kfn, kfe, kfq
+kfree,
+    dap kfx
+    law 1
+    dac kfn
+    lac [KP(kdir)]
+    dac kfe
+kf4,
+    lac kfe
+    add [KDMG]
+    dac kfq
+    lac i kfq
+    sza i                       // skip when the file is in use
+    jmp kf3
+    lac kfe
+    add [KDW]
+    dac kfe
+    idx kfn
+    sas [ZDNFIL+1]              // skip past the last file
+    jmp kf4
+    cla
+    jmp kfx
+kf3,
+    lac kfn
+kfx,
+    jmp .
+
+kfn, 0                          // the file looked at
+kfe, 0                          // its entry in kdir
+kfq, 0                          // its magic number's
+    endloc
+
+// Returns the address of file IO's entry in kdir, in AC.
+// Called via jsp.
+// AC is the address, IO is preserved.
+    local kdex, kdeq
+kdent,
+    dap kdex
+    lai
+    sub [1]
+    dac kdeq
+    ral 3s
+    sub kdeq                    // KDW, 7, a file
+    add [KP(kdir)]
+kdex,
+    jmp .
+
+kdeq, 0
+    endloc
+
+// Reads file kfno's master file record into krec (krdf), its control record's address into kfp and
+// the record's place into kfrn.
+// Writes krec back there (kwrf).
+// Called via jsp.
+// AC is 0 when done, else not 0.
+// IO is not preserved.
+    local krd1, krdx, krdq, kwrx
+krdf,
+    dap krdx
+    lac kfno
+    sub [1]
+    dac krdq
+    sar 1s
+    add [ZDMF]
+    dac kfrn
+    lac krdq
+    and [1]
+    sza i                       // skip for the record's second
+    jmp krd1
+    law ZDFCW
+krd1,
+    add [KP(krec)]
+    dac kfp
+    lac kfrn
+    dac kdr
+    lac [KP(krec)]
+    dac kda
+    law ZDRWD
+    dac kdn
+    jsp kdrd
+krdx,
+    jmp .
+kwrf,
+    dap kwrx
+    lac kfrn
+    dac kdr
+    lac [KP(krec)]
+    dac kda
+    law ZDRWD
+    dac kdn
+    jsp kdwr
+kwrx,
+    jmp .
+
+krdq, 0
+    endloc
+
+// Reads file kfno's record as krdf does (krdk), or writes it as kwrf does (kwrk), refusing the
+// request (kill) when the disk fails.
+// krdk also ends the request with bad module number (kbmod, M39 p121) when the control record names
+// a module the disk lacks, before anything uses the module.
+// Called via jsp.
+// AC is not preserved after krdk, and is 0 after kwrk.
+// IO is not preserved.
+    local krkx, kwkx
+krdk,
+    dap krkx
+    jsp krdf
+    sza                         // skip when read
+    jmp kill
+    law ZDFUS
+    jda kfld
+    sar 6s
+    and [77]
+    sub [ZDMODS]
+    sma                         // skip for a module there is
+    jmp kbmod
+krkx,
+    jmp .
+kwrk,
+    dap kwkx
+    jsp kwrf
+    sza                         // skip when written
+    jmp kill
+kwkx,
+    jmp .
+    endloc
+
+// Returns the word of the control record at kfp whose place in the record (ZDF...) arrives in AC.
+// AC is the word, and kcp its address.
+// Called via jda, the place in its first word.
+// IO is preserved.
+    local kfdx
+kfld,
+    0
+    dap kfdx
+    lac kfld
+    add kfp
+    dac kcp
+    lac i kcp
+kfdx,
+    jmp .
+    endloc
+
+// Reads the allotment arrays and the master file's records in use at the start, or all of the
+// records when ZDALM is 0.
+// The arrays go into kal, and each file's name, owner's charge number and magic number into its
+// entry in kdir, 0 for a free file.
+// Each file's magic number is marked in use in kmgb.
+// ZDALM is then what the files found need.
+// A read that fails sets kbad.
+// Called via jsp.
+// AC and IO are not preserved.
+    local kl1, kl2, kln, kl4, kl5, kl6, klx, klr, klh, klp
+kload,
+    dap klx
+    law ZDAL
+    dac kdr
+    lac [KP(kal)]
+    dac kda
+    law ZDALM+1
+    dac kdn
+    jsp kdrd
+    sza                         // skip when read
+    jmp kl4
+    law ZDAL+1
+    dac kdr
+    lac [KP(kal+ZDALM+1)]
+    dac kda
+    jsp kdrd
+    sza                         // skip when read
+    jmp kl4
+    lac [KP(kmgb)]
+    dac kct
+    lio [KMGW]
+    jsp kzero
+    lac [KP(kdir)]
+    dac kct
+    lio [ZDNFIL*KDW]
+    jsp kzero
+    lac kal+ZDALM
+    sza i                       // skip when the records in use are known
+    law ZDMFN
+    dac kln
+    law ZDALR
+    dac kal+ZDALM
+    dzm klr
+    lac [KP(kdir)]
+    dac klp
+kl1,
+    lac klr
+    add [ZDMF]
+    dac kdr
+    lac [KP(krec)]
+    dac kda
+    law ZDRWD
+    dac kdn
+    jsp kdrd
+    sza                         // skip when read
+    jmp kl4
+    lac [KP(krec)]
+    dac klh
+kl2,
+    lac klp
+    dac kct
+    lac klh
+    add [ZDFUS]
+    dac kcp
+    lac i kcp
+    and [0770000]
+    sas [ZDFMK<<0d12]           // skip for a file in use
+    jmp kl5
+    lac klr
+    ior [ZDALR-1]
+    add [1]
+    dac kal+ZDALM
+    lac klh
+    dac kcf
+    lio [4]
+    jsp kcopy
+    lac klh
+    add [ZDFCG]
+    dac kcf
+    lio [2]
+    jsp kcopy
+    lac klh
+    add [ZDFMG]
+    dac kcp
+    lac i kcp
+    dac i kct
+    dac kcq
+    lio kcq
+    jsp kmbt
+    lac i kbp
+    ior kbm
+    dac i kbp
+kl5,
+    lac klp
+    add [KDW]
+    dac klp
+    lac klh
+    add [ZDFCW]
+    dac klh
+    sad [KP(krec+ZDFCW+ZDFCW)]  // skip until both of the record's are taken
+    jmp kl6
+    jmp kl2
+kl6,
+    idx klr
+    sas kln                     // skip past the master file's last record in use
+    jmp kl1
+    jmp klx
+kl4,
+    law 1
+    dac kbad
+klx,
+    jmp .
+
+klr, 0                          // the master file's record, from 0
+kln, 0                          // its records to read
+klh, 0                          // the control record in krec
+klp, 0                          // its entry in kdir
+    endloc
+
+// Reads (kdrd) or writes (kdwr) kdn words at kda, in the image, from or to record kdr, 0-0d199, of
+// cylinder 0 on module 0.
+// The track is kdr over 5, and the record on it the remainder plus 1.
+// Memo 39's bare reads, and the privileged bdsk writes.
+// The Iceberg waits in the call meanwhile.
+// Called via jsp.
+// AC is 0 when done, else the disk's result (ZDE...).
+// IO is not preserved.
+    local kd1, kd2, kd3, kdx, kdc, kdtk, kdrc, kdct, kdad
+kdrd,
+    dap kdx
+    lac [ZCBARE]
+    jmp kd1
+kdwr,
+    dap kdx
+    lac [ZCBDSK]
+kd1,
+    dac kdc
+    dzm kdtk
+    lac kdr
+kd2,
+    sub [ZDRTK]
+    spa                         // skip while a complete track's records remain
+    jmp kd3
+    dac kdrc
+    idx kdtk
+    lac kdrc
+    jmp kd2
+kd3,
+    add [ZDRTK+1]
+    dac kdrc
+    lac kda
+    dac kdad
+    lac kdn
+    dac kdct
+    lio [kdmd]
+kdc,
+    0                           // bare or bdsk
+    lai
+kdx,
+    jmp .
+
+// bare's and bdsk's five words.
+kdmd,
+    0                           // module 0
+kdtk,
+    0
+kdrc,
+    0
+kdad,
+    0
+kdct,
+    0
+    endloc
+
+// Copies IO words, from 1, from kcf to kct (kcopy), clears IO words at kct (kzero), or compares IO
+// words at kcf and kct (kcmp), with AC 0 when they are the same, else 1.
+// Each moves on the pointers it uses.
+// Called via jsp.
+// AC is not preserved, but for kcmp's result.
+// IO is preserved.
+    local kcy1, kcyx, kz1, kzx, kc1, kc2, kcx
+kcopy,
+    dap kcyx
+    lai
+    cma
+    dac kcn
+kcy1,
+    lac i kcf
+    dac i kct
+    idx kcf
+    idx kct
+    isp kcn
+    jmp kcy1
+kcyx,
+    jmp .
+kzero,
+    dap kzx
+    lai
+    cma
+    dac kcn
+kz1,
+    dzm i kct
+    idx kct
+    isp kcn
+    jmp kz1
+kzx,
+    jmp .
+kcmp,
+    dap kcx
+    lai
+    cma
+    dac kcn
+kc1,
+    lac i kcf
+    sas i kct                   // skip when the words are the same
+    jmp kc2
+    idx kcf
+    idx kct
+    isp kcn
+    jmp kc1
+    cla
+    jmp kcx
+kc2,
+    law 1
+kcx,
+    jmp .
+    endloc
+
+// The internal files' tables, by file number.
+kift,
+    IB1(ZUIF1); IB1(ZUIF2); IB1(ZUIF3)
+
+// The Iceberg's words.
+kw, 0                           // the work call's answer
+kou, 0                          // the user whose request area is used
+kbad, 0                         // 1 when the disk could not be read at the start
+kdr, 0                          // kdrd's and kdwr's record, address and count
+kda, 0
+kdn, 0
+kfno, 0                         // the file a request acts on
+kfrn, 0                         // its master file record
+kfp, 0                          // its control record, in krec
+kifp, 0                         // the internal file word's address, in bank 1
+kifv, 0                         // and the word
+kofp, 0                         // the open file's entry, in bank 1
+ksi, 0                          // its place in the pool
+kmod, 0                         // the module the array routines act on
+kbp, 0                          // kbit's word and bit
+kbm, 0
+krw, 0                          // the run krun looks for
+kxu, 0                          // EXTEND's and REDUCE's record's ZDFUS address
+kxb, 0                          // the file's blocks
+kxl, 0                          // segments left to add or take
+kxp, 0                          // a block's word in the record
+kxc, 0                          // its segments
+kxs, 0                          // its first segment
+kxt, 0                          // a segment
+kxv, 0
+kcf, 0                          // kcopy's, kzero's and kcmp's pointers and count
+kct, 0
+kcn, 0
+kcp, 0                          // pointers
+kcq, 0
+
+constants
+
+// The data, set before use, not on the tape.
+kmb,
+    table ZIMSZ                 // the mailbox, copied in and out
+kref,
+    table ZOFN                  // the users of each entry of the pool
+kblk,
+    table ZDFMXB                // KILL's copy of the blocks
+kalsv,
+    table ZDALW                 // EXTEND's copy of an array
+kal,
+    table 2*(ZDALM+1)           // the allotment arrays, module 0 then 1, each with the word ZDALM
+krec,
+    table ZDRWD                 // a master file record
+kdir,
+    table ZDNFIL*KDW            // each file's name, owner's charge number and magic number
+kmgb,
+    table KMGW                  // the magic numbers in use, a bit each (kmbt)
+kzr,
+    table ZDRWD                 // a record of zeros, kclr's, cleared at the start

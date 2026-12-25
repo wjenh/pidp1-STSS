@@ -1,0 +1,96 @@
+// The translation tables of Zeus's teletypes, included by zeuscore.am1 in bank 1, at ZCHTB.
+// The in-core section reaches them through a pointer, with extend mode on.
+// The system's character code is the Philco six-bit code of the READ consoles (READ table 5-1, memo
+// 39's Appendix 9, table A).
+// A character of the code is held in a word as its code plus ZCUPR (100) for the upper case.
+// Space, tab, carriage return and the call are caseless and carry no case bit.
+// ZCNO (400000) marks a character with no translation.
+// The teletype's characters are memo 39's table C (M39 p176).
+// zxtin, in core 6 (zeustabc.am1), handles those that are not one character each.
+// ALT MODE is the call, and so are the Model 33's 175 and 176.
+// # and backspace are the erase, or 77 to a program.
+// % and ' are the buttons of the next character.
+// @ and a name from zpnm are a special character.
+// Rubout is nothing, and neither rubout nor line feed is a case code.
+// # therefore has no code here, and ESC has the call's.
+// Here * is the times sign and _ the left arrow, as table C has them.
+// The ASCII characters table C does not name have table A's codes.
+// The grave accent and the backslash have none, nor have the control characters except tab, line
+// feed and carriage return.
+// On output a code with no ASCII here prints as @ and its name from zpnm, which is table C
+// backwards.
+// These are the star, the quotes, the bar, similar, inclusion and the rest.
+// The call prints nothing, so zpta's # for it serves the Interpreter's line, which begins with the
+// call.
+// ^ is the Philco up arrow, upper 07, both ways, since the Model 33's ASCII had the up arrow at
+// 136.
+// Upper 05 is inclusion, as table A gives it.
+// 14-Dec-2026, Claude, table C.
+// concise's tables gone with tyi and tyo.
+
+// ASCII to the system's code, indexed by the 7-bit ASCII.
+zatp,
+    400000; 400000; 400000; 400000; 400000; 400000; 400000; 400000    // 000-007 000 001 002 003 004 005 006 007
+    400000; 000071; 000073; 400000; 400000; 000073; 400000; 400000    // 010-017 bs tab lf 013 014 cr 016 017
+    400000; 400000; 400000; 400000; 400000; 400000; 400000; 400000    // 020-027 020 021 022 023 024 025 026 027
+    400000; 400000; 400000; 000074; 400000; 400000; 400000; 400000    // 030-037 030 031 032 esc 034 035 036 037
+    000000; 000076; 000120; 400000; 000115; 400000; 000175; 000121    // 040-047 sp ! " # $ % & '
+    000061; 000055; 000057; 000065; 000067; 000062; 000075; 000003    // 050-057 ( ) * + , - . /
+    000010; 000011; 000012; 000013; 000014; 000015; 000016; 000017    // 060-067 0 1 2 3 4 5 6 7
+    000020; 000021; 000006; 000056; 000066; 000060; 000001; 000167    // 070-077 8 9 : ; < = > ?
+    400000; 000122; 000123; 000124; 000125; 000126; 000127; 000130    // 100-107 @ A B C D E F G
+    000131; 000132; 000133; 000134; 000135; 000136; 000137; 000140    // 110-117 H I J K L M N O
+    000141; 000142; 000143; 000144; 000145; 000146; 000147; 000150    // 120-127 P Q R S T U V W
+    000151; 000152; 000153; 000005; 400000; 000002; 000107; 000064    // 130-137 X Y Z [ bsl ] ^ _
+    400000; 000022; 000023; 000024; 000025; 000026; 000027; 000030    // 140-147 ` a b c d e f g
+    000031; 000032; 000033; 000034; 000035; 000036; 000037; 000040    // 150-157 h i j k l m n o
+    000041; 000042; 000043; 000044; 000045; 000046; 000047; 000050    // 160-167 p q r s t u v w
+    000051; 000052; 000053; 000156; 000165; 000106; 000161; 400000    // 170-177 x y z { | } ~ 177
+
+// The system's code to ASCII, indexed by the code with its case bit.
+zpta,
+    000040; 000076; 000135; 000057; 400000; 000133; 000072; 400000    // 000-007 L00 L01 L02 L03 L04 L05 L06 L07
+    000060; 000061; 000062; 000063; 000064; 000065; 000066; 000067    // 010-017 L10 L11 L12 L13 L14 L15 L16 L17
+    000070; 000071; 000141; 000142; 000143; 000144; 000145; 000146    // 020-027 L20 L21 L22 L23 L24 L25 L26 L27
+    000147; 000150; 000151; 000152; 000153; 000154; 000155; 000156    // 030-037 L30 L31 L32 L33 L34 L35 L36 L37
+    000157; 000160; 000161; 000162; 000163; 000164; 000165; 000166    // 040-047 L40 L41 L42 L43 L44 L45 L46 L47
+    000167; 000170; 000171; 000172; 400000; 000051; 000073; 000052    // 050-057 L50 L51 L52 L53 L54 L55 L56 L57
+    000075; 000050; 000055; 400000; 000137; 000053; 000074; 000054    // 060-067 L60 L61 L62 L63 L64 L65 L66 L67
+    400000; 000011; 400000; 000012; 000043; 000056; 000041; 400000    // 070-077 L70 L71 L72 L73 L74 L75 L76 L77
+    000040; 400000; 400000; 400000; 400000; 400000; 000175; 000136    // 100-107 U00 U01 U02 U03 U04 U05 U06 U07
+    400000; 400000; 400000; 400000; 400000; 000044; 400000; 400000    // 110-117 U10 U11 U12 U13 U14 U15 U16 U17
+    000042; 400000; 000101; 000102; 000103; 000104; 000105; 000106    // 120-127 U20 U21 U22 U23 U24 U25 U26 U27
+    000107; 000110; 000111; 000112; 000113; 000114; 000115; 000116    // 130-137 U30 U31 U32 U33 U34 U35 U36 U37
+    000117; 000120; 000121; 000122; 000123; 000124; 000125; 000126    // 140-147 U40 U41 U42 U43 U44 U45 U46 U47
+    000127; 000130; 000131; 000132; 400000; 400000; 000173; 400000    // 150-157 U50 U51 U52 U53 U54 U55 U56 U57
+    400000; 400000; 400000; 400000; 400000; 400000; 400000; 000077    // 160-167 U60 U61 U62 U63 U64 U65 U66 U67
+    400000; 000011; 400000; 000012; 000043; 000046; 400000; 400000    // 170-177 U70 U71 U72 U73 U74 U75 U76 U77
+
+// The special characters' names (table C, M39 p176).
+// An entry is a name's letters, six bits each from the left, A 1 to Z 32, and then its code with
+// its case bit.
+// The third letter of a two-letter name is 0.
+// Input takes the first entry a name matches, so @AND is the logical and.
+// Output finds a code's entry.
+// Intersection is LIST90's @INT (table A, M39 p174), since table C prints it @AND again, a slip.
+zpnm,
+    052023; 000112                  // EPS epsilon
+    011420; 000110                  // ALP alpha
+    040514; 000111                  // DEL delta
+    201100; 000113                  // PI pi
+    140115; 000114                  // LAM lambda
+    232422; 000116                  // STR star
+    142100; 000117                  // LQ left quote
+    222100; 000121                  // RQ right quote
+    260222; 000165                  // VBR vertical bar
+    240530; 000162                  // TEX there exists
+    060114; 000157                  // FAL fallacy
+    032423; 000103                  // CTS contains
+    251600; 000164                  // UN union
+    230315; 000161                  // SCM similar
+    011604; 000166                  // AND logical and
+    172200; 000163                  // OR logical or
+    161724; 000160                  // NOT logical not
+    110324; 000105                  // ICT inclusion
+    110305; 000102                  // ICE include or equal
+    111624; 000155                  // INT intersection

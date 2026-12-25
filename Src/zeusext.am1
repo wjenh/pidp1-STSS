@@ -1,0 +1,4482 @@
+// The in-core section's third bank, ZBEXT (bank 2), holds the code and tables that banks 0 and 1
+// have no room for.
+// The bootstrap reads it from drum field ZFCOR2 with banks 0 and 1.
+//
+// Included by zeuscore.am1, after its banks 0 and 1.
+// Its routines run from zinit or at a break level, always with extend mode on.
+// Bank 0 calls one with `jsp i [name:ZBEXT]`.
+// The routine saves the full return address, which carries bank 0 and the extend bit, with `dac`
+// and returns with `jmp i` through it.
+// A call of the trap's, entered by `jmp i`, leaves by `jmp i` to the trap's exits.
+// Its direct references are to bank ZBEXT.
+// It reaches bank 0's words through a pointer tagged with ZBEXEC, bank 1's through one tagged with
+// ZBTAB or ZUP, and this bank's tables through one tagged with ZBEXT.
+//
+// The switchboard (THOR p5, TSS8 2.3) is laid out as zeus.ah says.
+// A keyboard's characters are routed at level 12, into echo rings for output buffers and input
+// rings for input buffers, both written at 12 only.
+// A program's characters are routed at level 16, into output rings, written at 16 only.
+// For input buffers they go into the hand-off ring, whose tail is written at 16 and head at 12,
+// which files them at the next pass.
+// Every ring therefore keeps one writer.
+// A program whose one sink is a console's output buffer, the normal setting, has that console in
+// bank 0's zusnk, and its tyo and block output write the ring there.
+// Only the others are routed here.
+// The tables change through memo 39's sapt, a program's (M39 p100-102), and swit.
+// swit is the Interpreter's, for memo 39's switchboard commands SET, RESET, READ and LINK
+// (M39 p41-43).
+//
+// The extra consoles (THOR p6, and memo 28's subordinates) have three sets of calls.
+// Call 54 is the Interpreter's, for memo 39's NEWCON and RELCON (M39 p32-33).
+// Memo 39's sslv and srel are for SLAVE and UNSLAVE, and its slve and unsl are a program's.
+// An extra console is bound to its owner's program, numbered in bank 1's ZCSUB and marked slaved in
+// ZCSLV.
+// Its typing goes through the switchboard, as any keyboard's.
+// A lost one is released at the tick (zxlck).
+//
+// Memo 39's character calls (M39 p59-64, p87, p89-93, p102-104) are table C's keyboard at level 12
+// (zxtin) and its printer backwards (zxexp), with send, gtim, stim, cbuf and the teletype calls
+// wtty, trck, rtbs, bttc, ertm and lrtm.
+// A console's number is memo 39's wherever a call or command takes one (zxtcn).
+//
+// Extra core is call 54's ASSIGN C 7 and RELEASE C 7, for core 7, which the Interpreter clears
+// between the reservation and the grant.
+// The bank also holds the IOTs that are not in the call table (zxiot) and memo 39's calls bank 0
+// has no room for.
+// Among them are its core and drum calls user, drum, eem, lem, creq, crel, cwho, mreq and mrel
+// (M39 p64-67, p104-107).
+// Its activation calls are stat, wait, the delimiter tables, stmr and the pseudo sequence breaks
+// (M39 p54-56, p67-70, p91, p96-97, p109, p116).
+// With them are "active" for any user (zxact), each program's delimiter table, and the timers
+// counted down at the tick.
+// Memo 39's date and time of day are kept here, made when Zeus starts and at each minute (zxclk).
+// An ordinary program's drum and creq's clear of core five are served drum transfers (zcdc1, in
+// bank 0).
+// Core five is cleared from the zero track ZFZRO.
+//
+// The console typewriter (M39 p26-27, p83, p94-95) is here also, with its holder, atyp, ttyo, utyp
+// and the class 15 ttyo.
+// Its ring is what its break on ZCHTYO prints from (zxyn).
+//
+// Level 12 breaks 16 and 17, which never break each other.
+// Its routines here have separate words (zx2...) and share none of the others' routines.
+// Level 4's zgo reaches the pseudo breaks (zxbev), which also have separate words (zxv...), since
+// the drum's break can come while the tick is in this bank.
+// The tables, and the extra consoles' words, are written at level 16 or 17, or with breaks off,
+// never at 12.
+
+bank ZBEXT
+0100/
+
+// Does bank ZBEXT's part of the start.
+// Counts the start in zxsta, which shows that the bank was read and reached.
+// Frees the console typewriter with its ring empty and idle, and the paper tape reader and punch
+// idle (zhini, in core 6).
+// Gives the normal setting to every console the tape bound to a user, on top of what the tape set,
+// such as a duplex bit.
+// Then finds every program's fast path.
+// Then lays out core 3's display buffers, none shown (zdini, in bank ZBDSV).
+// Called via jsp i from zinit, extend mode on, breaks off.
+// AC is not preserved, IO is preserved.
+    local zxi1, zxi2, zxinx, zxio
+zxinit,
+    dac zxinx
+    dio zxio
+    idx zxsta
+    dzm zxhh
+    dzm zxht
+    lac [ZNIL]
+    dac zxyo
+    dzm zxyh
+    dzm zxyt
+    law 1
+    dac zxyi
+    jsp i [zhini:ZBCHR]
+    dzm zxu
+zxi1,
+    ZUP(ucon, zxu, zxp)
+    lac i zxp
+    spa                         // skip when the user has a console
+    jmp zxi2
+    dac zxc
+    jsp zxnrm
+zxi2,
+    idx zxu
+    sas [ZNUSER]                // skip when every user is done
+    jmp zxi1
+    jsp zxfst
+    jsp i [zfini:ZBCHR]
+    jsp i [zdini:ZBDSV]
+    lio zxio
+    jmp i zxinx
+
+zxinx, 0
+zxio, 0
+    endloc
+
+// Binds LOGIN's console, zyc of bank 0, to the user in IO, and sets up their switchboard.
+// For the Interpreter the console is bound only while its line is in hand (ZRDWK), which a loss clears
+// (zcfl). The console's cst would not tell, since another caller may have connected since.
+// The console's row and column and the program's are reset in both tables, and then given the
+// normal setting.
+// The user's extra core, timer and status words are cleared (zxxfr), and so is the wait a stop
+// noted for the number's last user (ZUSTW).
+// At a display console, its display buffer is shown (zdshw, in bank ZBDSV).
+// Called via jsp i from the login call, level 16.
+// Exit, AC 0 when bound, or negative when the caller was lost, the user's number then free again.
+// IO is not preserved.
+    local zxlg1, zxlg2, zxlg3, zxlgx
+zxlgi,
+    dac zxlgx
+    dio zxu
+    lac i [zyc:ZBEXEC]
+    dac zxc
+    lsm                         // level 12 held off: no loss between the look and the bind
+    lac i [zcur:ZBEXEC]
+    sas [ZINTP]                 // skip for the Interpreter, which has the line in hand
+    jmp zxlg2
+    ZCUP(crdy, zxc, zxp)
+    lac i zxp
+    sas [ZRDWK]                 // skip while the caller who typed the line is there
+    jmp zxlg3
+
+// The console is bound both ways, in line mode, so no character reaches the program.
+zxlg2,
+    ZUP(ucon, zxu, zxp)
+    lac zxc
+    dac i zxp
+    ZCUP(cint, zxc, zxp)
+    law 1
+    dac i zxp
+    ZCUP(cmin, zxc, zxp)
+    dzm i zxp
+    ZCUP(cusr, zxc, zxp)
+    lac zxu
+    dac i zxp
+    esm
+    ZUP(ustw, zxu, zxp)
+    dzm i zxp
+    jsp zxrcn
+    jsp zxrpg
+    jsp zxnrm
+    jsp zxxfr
+    jsp zxfst
+
+// At a display console, the entire buffer of the user is shown, the page printer's place (M39 p13).
+    lac zxc
+    sub [ZNTTY]
+    spa                         // skip for a display console
+    jmp zxlg1
+    lio zxu
+    jsp i [zdshw:ZBDSV]
+zxlg1,
+    cla
+    jmp i zxlgx
+
+// The caller was lost, though another may be connected by now. The user's number is freed.
+zxlg3,
+    esm
+    ZUP(ust, zxu, zxp)
+    dzm i zxp
+    lac [ZNIL]
+    jmp i zxlgx
+
+zxlgx, 0
+    endloc
+
+// Returns in AC LOGIN's user number for console zyc of bank 0, its index, or ZNIL when none is free
+// for it.
+// Display console n takes user n, with its track and buffer, or none when that is taken (M39 p13).
+// A teletype takes the first free user from ZUTTY up, then from 0, and so a track without a Philco
+// console's buffer while one is free (M39 p13).
+// Called via jsp i from the login call, level 16.
+// IO is preserved.
+    local zxk1, zxk2, zxk8, zxk9, zxltx, zxltu, zxltq
+zxltk,
+    dac zxltx
+    lac i [zyc:ZBEXEC]
+    sub [ZNTTY]
+    spa                         // skip for a display, its number n
+    jmp zxk1
+    dac zxltu
+    sub [ZNUSER]
+    sma                         // skip when the build has user n
+    jmp zxk9
+    ZUP(ust, zxltu, zxp)
+    lac i zxp
+    sza i                       // skip when user n is taken
+    jmp zxk8
+    jmp zxk9
+zxk1,
+    law ZUTTY
+    dac zxltu
+    law ZNUSER
+    sub [ZUTTY+1]
+    spa                         // skip when the build has users from ZUTTY up
+    dzm zxltu
+    lac zxltu
+    dac zxltq                   // the first looked at
+zxk2,
+    ZUP(ust, zxltu, zxp)
+    lac i zxp
+    sza i                       // skip when the number is taken
+    jmp zxk8
+    idx zxltu
+    sad [ZNUSER]                // skip unless past the last user
+    dzm zxltu
+    lac zxltu
+    sas zxltq                   // skip when round to the first again
+    jmp zxk2
+zxk9,
+    lac [ZNIL]
+    jmp i zxltx
+zxk8,
+    lac zxltu
+    jmp i zxltx
+
+zxltx, 0
+zxltu, 0
+zxltq, 0
+    endloc
+
+// Does logout's part here, for the user in IO.
+// Its program's row and column are reset in both tables, and every console it owns is reset and
+// freed (TSS8 3.1).
+// Each extra console is unbound as RELCON does it, since memo 28's LOGOUT "logs out any
+// sub-ordinate slaves".
+// The logout call unbinds the master console.
+// The user's core five and core 7 are freed, its timer stopped and the console typewriter freed
+// (zxxfr), and read's time turned off (gtim, M39 p59).
+// Its display service is ended (zdhid, in bank ZBDSV).
+// Its buffer, if it has one, is then shown on no console, its slave tracks and master released, and
+// a block transfer part way forgotten.
+// Called via jsp i from the logout call, level 16.
+// AC and IO are not preserved.
+    local zxo1, zxo2, zxlox
+zxlgo,
+    dac zxlox
+    dio zxu
+    ZUP(ugtm, zxu, zxp)
+    dzm i zxp
+    jsp zxrpg
+    jsp zxxfr
+    dzm zxc
+zxo1,
+    lac zxc
+    add [zxown:ZBCON]
+    dac zxp
+    lac i zxp
+    sas zxu                     // skip when the user owns it
+    jmp zxo2
+    jsp zxfre
+zxo2,
+    idx zxc
+    sas [ZNCON]                 // skip when every console is done
+    jmp zxo1
+    jsp zxfst
+
+    lio zxu
+    jsp i [zdhid:ZBDSV]
+    jmp i zxlox
+
+zxlox, 0
+    endloc
+
+// Makes the normal setting of user zxu on console zxc (M39 p24-25).
+// zxnpm gives the permissions and the owner.
+// The switchboard is then set from keyboard zxc to the program's input and from the program to
+// printer zxc, not duplexed.
+// Bits are added, and none is cleared.
+// Called via jsp at level 16 or with breaks off.
+// AC and IO are not preserved.
+#define ZXB(r, c, op) lac r; dac zxbr; lac c; dac zxbc; jsp op
+    local zxnx
+zxnrm,
+    dap zxnx
+    jsp zxnpm
+    lac [zxst:ZBCON]
+    dac zxbt
+    ZXB(zxc, zxpr, zxbs)
+    ZXB(zxpr, zxc, zxbs)
+zxnx,
+    jmp .
+    endloc
+
+// Gives the normal setting's permissions, for user zxu on console zxc (M39 p24-25).
+// Keyboard zxc is permitted on the program's input and on its own printer, and the program on its
+// own input and on printer zxc.
+// No other keyboard is permitted on printer zxc, so a LINK there needs ALLOW first.
+// zxc is owned by zxu.
+// zxpr is left the program's row.
+// Called via jsp at level 16 or with breaks off.
+// AC and IO are not preserved.
+    local zxnpx
+zxnpm,
+    dap zxnpx
+    lac zxc
+    add [zxown:ZBCON]
+    dac zxp
+    lac zxu
+    dac i zxp
+    add [ZNCON]
+    dac zxpr                    // the program's row, and its input buffer's column
+    lac [zxpt:ZBCON]
+    dac zxbt
+    ZXB(zxc, zxpr, zxbs)
+    ZXB(zxc, zxc, zxbs)
+    ZXB(zxpr, zxpr, zxbs)
+    ZXB(zxpr, zxc, zxbs)
+zxnpx,
+    jmp .
+    endloc
+
+// Resets console zxc.
+// Its keyboard's row and its printer's column are cleared in both tables.
+// It has no owner, is no one's extra console and is not slaved.
+// Called via jsp at level 16 or 17.
+// AC and IO are not preserved.
+    local zxrcx
+zxrcn,
+    dap zxrcx
+    lac zxc
+    add [zxown:ZBCON]
+    dac zxp
+    lac [ZNIL]
+    dac i zxp
+    ZCUP(csub, zxc, zxp)
+    dzm i zxp
+    ZCUP(cslv, zxc, zxp)
+    dzm i zxp
+    lac zxc
+    dac zxbr
+    dac zxbc
+    jsp zxrrc
+zxrcx,
+    jmp .
+    endloc
+
+// Resets program zxu, clearing its row and its input buffer's column in both tables.
+// Called via jsp at level 16.
+// AC and IO are not preserved.
+    local zxrpx
+zxrpg,
+    dap zxrpx
+    lac zxu
+    add [ZNCON]
+    dac zxbr
+    dac zxbc
+    jsp zxrrc
+zxrpx,
+    jmp .
+    endloc
+
+// Clears row zxbr and column zxbc in both tables.
+// The column's word and bit are found once, in row 0, and the rows stepped through ZSWW words at a
+// time, so a LOGIN does not hold level 16 for a tick.
+// Called via jsp at level 16 or 17.
+// AC and IO are not preserved.
+    local zxr1, zxr2, zxrrx, zxrr, zxrv, zxrk
+zxrrc,
+    dap zxrrx
+    lac [zxpt:ZBCON]
+    dac zxbt
+zxr1,
+    lac zxbr
+    add zxbr
+    add zxbr                    // times ZSWW, 3
+    add zxbt
+    dac zxbp
+    dzm i zxbp
+    idx zxbp
+    dzm i zxbp
+    idx zxbp
+    dzm i zxbp
+    lac zxbr
+    dac zxrr
+    dzm zxbr
+    jsp zxbpm
+    cma
+    dac zxrv                    // every bit but the column's
+    law i ZSWN
+    dac zxrk
+zxr2,
+    lac i zxbp
+    and zxrv
+    dac i zxbp
+    lac zxbp
+    add [ZSWW]
+    dac zxbp
+    isp zxrk
+    jmp zxr2
+    lac zxrr
+    dac zxbr
+    lac zxbt
+    sad [zxst:ZBCON]            // skip until the switchboard table is done too
+    jmp zxrrx
+    lac [zxst:ZBCON]
+    dac zxbt
+    jmp zxr1
+zxrrx,
+    jmp .
+
+zxrr, 0
+zxrv, 0
+zxrk, 0
+    endloc
+
+// Works on the bit of row zxbr, column zxbc in the table at zxbt.
+// zxbs sets the bit, zxbz clears it, and zxbg returns it in AC, not 0 when set.
+// zxbpm leaves the word's address in zxbp and the bit in AC.
+// Called via jsp at level 16 or 17 or with breaks off.
+// AC and IO are not preserved.
+    local zxbm1, zxbm2, zxbmx, zxbsx, zxbzx, zxbgx
+zxbpm,
+    dap zxbmx
+    lac zxbr
+    add zxbr
+    add zxbr                    // times ZSWW, 3
+    add zxbt
+    dac zxbp
+    lac zxbc
+    dac zxbq
+zxbm1,
+    lac zxbq
+    sub [0d18]
+    spa                         // skip while the column is past this word
+    jmp zxbm2
+    dac zxbq
+    idx zxbp
+    jmp zxbm1
+zxbm2,
+    lac zxbq
+    add [zxmk:ZBEXT]
+    dac zxbq
+    lac i zxbq
+zxbmx,
+    jmp .
+
+zxbs,
+    dap zxbsx
+    jsp zxbpm
+    ior i zxbp
+    dac i zxbp
+zxbsx,
+    jmp .
+
+zxbz,
+    dap zxbzx
+    jsp zxbpm
+    cma
+    and i zxbp
+    dac i zxbp
+zxbzx,
+    jmp .
+
+zxbg,
+    dap zxbgx
+    jsp zxbpm
+    and i zxbp
+zxbgx,
+    jmp .
+    endloc
+
+
+// Finds the fast path of every program (zxfst), or of program zxfu (zxfs1), into bank 0's zusnk.
+// The fast path is the console whose output buffer is the program's one sink, which tyo and block
+// output then write directly.
+// Otherwise it is ZNIL, and they route through this bank.
+// Called via jsp at level 16 or 17 or with breaks off, after any change to a program's row, by the
+// start, LOGIN, logout, sapt, swit and the console calls.
+// AC and IO are not preserved.
+    local zxf1, zxf8, zxf9, zxftx, zxf1x, zxfv
+zxfst,
+    dap zxftx
+    dzm zxfu
+zxf1,
+    jsp zxfs1
+    idx zxfu
+    sas [ZNUSER]                // skip when every program is done
+    jmp zxf1
+zxftx,
+    jmp .
+
+zxfs1,
+    dap zxf1x
+    lio zxfu
+    jsp zxlst
+    lac zx6l
+    spa                         // skip when it has a sink
+    jmp zxf9
+    sub [ZNCON]
+    sma                         // skip for an output buffer
+    jmp zxf9
+    lac zx6l+1
+    sma                         // skip when it is the only sink
+    jmp zxf9
+    lac zx6l
+    jmp zxf8
+zxf9,
+    lac [ZNIL]
+zxf8,
+    dac zxfv
+    lac zxfu
+    add [zusnk:ZBEXEC]
+    dac zxp
+    lac zxfv
+    dac i zxp
+zxf1x,
+    jmp .
+
+zxfv, 0
+    endloc
+
+// Returns AC 1, with zxbr the row of the source zxsn1 and zxbc the column of the sink zxsn2, when
+// each is a console's number or ZSWPRG plus a program's.
+// Otherwise returns AC 0.
+// Called via jsp at level 16.
+// IO is not preserved.
+    local zxu9, zxnmx
+zxnum,
+    dap zxnmx
+    lio zxsn1
+    jsp zxn2c
+    dac zxbr
+    spa                         // skip when in range
+    jmp zxu9
+    lio zxsn2
+    jsp zxn2c
+    dac zxbc
+    spa                         // skip when in range
+    jmp zxu9
+    law 1
+    jmp zxnmx
+zxu9,
+    cla
+zxnmx,
+    jmp .
+    endloc
+
+// Converts the number in IO, a console's in memo 39's numbers or ZSWPRG plus a program's, to its
+// row or column in AC.
+// The row of a source and the column of a sink are the same.
+// AC is ZNIL when the number is neither.
+// Called via jsp at level 16.
+// IO is preserved.
+    local zxv1, zxv9, zxncx
+zxn2c,
+    dap zxncx
+    dio zxnv
+    lac zxnv
+    spa                         // skip when not negative
+    jmp zxv9
+    sub [ZSWPRG]
+    sma                         // skip below a program's
+    jmp zxv1
+    jsp zxtcn
+    jmp zxncx
+zxv1,
+    lac zxnv
+    sub [ZSWPRG]
+    spa                         // skip when not below ZSWPRG
+    jmp zxv9
+    sub [ZNUSER]
+    sma                         // skip for a program
+    jmp zxv9
+    add [ZNUSER+ZNCON]
+    jmp zxncx
+zxv9,
+    lac [ZNIL]
+zxncx,
+    jmp .
+    endloc
+
+// Returns AC 1 when user zxu itself owns the console in IO, else AC 0.
+// SLAVE, UNSLAVE and RELCON ask this (M39 p33-34, p99-100).
+// The switchboard's test of an owner is bank ZBDSV's zdown.
+// zxu must be a user, not ZNIL.
+// Called via jsp at level 16.
+// IO is preserved.
+    local zxw9, zxowx
+zxowi,
+    dap zxowx
+    dio zxnv
+    lac zxnv
+    add [zxown:ZBCON]
+    dac zxp
+    lac i zxp
+    sas zxu                     // skip when it is zxu's
+    jmp zxw9
+    law 1
+    jmp zxowx
+zxw9,
+    cla
+zxowx,
+    jmp .
+    endloc
+
+// Carries out swit, the switchboard call (zeus.ah), the Interpreter's SET, RESET, READ and LINK
+// (M39 p41-43).
+// It acts for the owner of the console in AC's bits 12-17.
+// A switchboard bit is set or reset by the source's owner, and set only over its permission bit.
+// A permission bit is set or reset by the sink's owner.
+// Users of one charge number are one owner (zdown).
+// Any bit may be read (TSS8 3.6).
+// When a program's row changes, its fast path is found again.
+// Entered by jmp i from the trap at level 16, zcur the caller, its registers at 70-72.
+    local zxs3, zxs4, zxs5, zxs6, zxs7, zxs8
+zxswc,
+    lac i [zcur:ZBEXEC]
+    dac zxu
+    ZUP(uprv, zxu, zxp)
+    lac i zxp
+    sza i                       // skip when privileged
+    jmp i [zcill:ZBEXEC]
+    lac i [070]
+    and [077]
+    dac zxc
+    sub [ZNCON]
+    sma                         // skip for a console
+    jmp zxsw9
+    lac zxc
+    add [zxown:ZBCON]
+    dac zxp
+    lac i zxp
+    dac zxu
+    spa                         // skip when the console has an owner
+    jmp zxsw9
+    lac i [070]
+    and [0700]
+    dac zxop
+    sad [ZSWLNK]
+    jmp zxlnk
+    sad [ZSWSET]
+    jmp zxs3
+    sad [ZSWRST]
+    jmp zxs3
+    sas [ZSWRD]                 // skip for READ
+    jmp zxsw9
+
+// SET, RESET and READ need the bit, its table, and the owner who may change it.
+zxs3,
+    lac i [072]
+    rar 9s
+    and [0777]
+    dac zxsn1
+    lac i [072]
+    and [0777]
+    dac zxsn2
+    jsp zxnum
+    sza i                       // skip when the numbers are in range
+    jmp zxsw9
+    lac i [070]
+    and [ZSWPT]
+    sza                         // skip for the switchboard table
+    jmp zxs4
+    lac [zxst:ZBCON]
+    dac zxbt
+    lio zxbr
+    jmp zxs5
+zxs4,
+    lac [zxpt:ZBCON]
+    dac zxbt
+    lio zxbc
+zxs5,
+    lac zxop
+    sad [ZSWRD]                 // skip unless READ
+    jmp zxs8
+    jsp i [zdown:ZBDSV]
+    sza i                       // skip when the user may change it
+    jmp zxsw9
+    lac zxop
+    sad [ZSWRST]                // skip unless RESET
+    jmp zxs6
+    lac zxbt
+    sas [zxst:ZBCON]            // skip for the switchboard table
+    jmp zxs7
+    lac [zxpt:ZBCON]
+    dac zxbt
+    jsp zxbg
+    sza i                       // skip when permitted
+    jmp zxsw9
+    lac [zxst:ZBCON]
+    dac zxbt
+zxs7,
+    jsp zxbs
+    jmp zxsfp
+zxs6,
+    jsp zxbz
+
+// When a program's row of the switchboard table changed, its fast path is found again.
+zxsfp,
+    lac zxbt
+    sas [zxst:ZBCON]            // skip for the switchboard table
+    jmp zxsw0
+    lac zxbr
+    sub [ZNCON]
+    spa                         // skip for a program's row
+    jmp zxsw0
+    dac zxfu
+    jsp zxfs1
+    jmp zxsw0
+
+// READ gives the bit, 1 or 0.
+zxs8,
+    jsp zxbg
+    sza i                       // skip when set
+    jmp zxsw1
+    law 1
+    jmp zxsw1
+    endloc
+
+// The switchboard call's exits.
+// A call done goes past the skip, by zxsw0 with AC 0 or by zxsw1 with AC as it is.
+// A call refused goes without the skip, by zxsw9 with switchboard error.
+zxsw0,
+    cla
+zxsw1,
+    dac i [070]
+    jmp i [ztsys:ZBEXEC]
+zxsw9,
+    law ZSWEER
+zxswx,
+    dac i [070]
+    jmp i [ztpx:ZBEXEC]
+
+// Carries out LINK n, from console zxc (M39 p43).
+// It is refused when n is not another console with an owner, or when keyboard zxc has no permission
+// on printer n, which n's owner gives by ALLOW.
+// Otherwise it makes memo 39's two SETs.
+// Keyboard n is given permission on printer zxc, as ALLOW n would, and the switchboard is set from
+// keyboard zxc to printer n.
+// The link is one way only, and n's LINK makes the other.
+zxlnk,
+    lio i [072]
+    jsp zxtcn
+    dac zxn
+    spa                         // skip for a console here
+    jmp zxsw9
+    sad zxc                     // skip unless the console itself
+    jmp zxsw9
+    add [zxown:ZBCON]
+    dac zxp
+    lac i zxp
+    spa                         // skip when it has an owner
+    jmp zxsw9
+    lac [zxpt:ZBCON]
+    dac zxbt
+    ZXB(zxc, zxn, zxbg)
+    sza i                       // skip when permitted
+    jmp zxsw9
+    ZXB(zxn, zxc, zxbs)
+    lac [zxst:ZBCON]
+    dac zxbt
+    ZXB(zxc, zxn, zxbs)
+    jmp zxsw0
+
+// Lists the sinks of user IO's characters, as columns at zx6l ended by ZNIL.
+// An ordinary user's come from its program's row of the switchboard table.
+// The Interpreter's or a phantom's is its console's output buffer, when it has a console.
+// Called via jsp at level 16 or 17.
+// AC and IO are not preserved.
+    local zxs1, zxs2, zxs3, zxs4, zxs5, zxs9, zxlsx
+zxlst,
+    dap zxlsx
+    dio zxlu
+    lac [zx6l:ZBEXT]
+    dac zxlq
+    lac zxlu
+    sub [ZNUSER]
+    spa                         // skip for the Interpreter or a phantom
+    jmp zxs1
+    ZUP(ucon, zxlu, zxlp)
+    lac i zxlp
+    spa                         // skip when it has a console
+    jmp zxs9
+    dac i zxlq
+    idx zxlq
+    jmp zxs9
+zxs1,
+    lac zxlu
+    add [ZNCON]
+    dac zxlp
+    add zxlp
+    add zxlp                    // times ZSWW, 3
+    add [zxst:ZBCON]
+    dac zxlp
+    dzm zxlb
+    dzm zxlc
+    law i ZSWW
+    dac zxln
+zxs2,
+    lac i zxlp
+    dac zxlw
+zxs3,
+    lac zxlw
+    sza i                       // skip while the word has a bit left
+    jmp zxs5
+    spa                         // skip unless the bit at zxlc is set
+    jmp zxs4
+    ral 1s
+    dac zxlw
+    idx zxlc
+    jmp zxs3
+zxs4,
+    lac zxlc
+    dac i zxlq
+    idx zxlq
+    lac zxlw
+    and [0377777]
+    ral 1s
+    dac zxlw
+    idx zxlc
+    jmp zxs3
+zxs5,
+    idx zxlp
+    lac zxlb
+    add [0d18]
+    dac zxlb
+    dac zxlc
+    isp zxln
+    jmp zxs2
+zxs9,
+    lac [ZNIL]
+    dac i zxlq
+zxlsx,
+    jmp .
+    endloc
+
+// Returns AC 1 when every output buffer in the list at zx6l, on a connected console, has room for
+// zxrn characters more, else AC 0.
+// Input buffers are passed over.
+// Called via jsp at level 16 or 17.
+// IO is preserved.
+    local zxm1, zxm2, zxm8, zxm9, zxrmx
+zxrm,
+    dap zxrmx
+    lac [zx6l:ZBEXT]
+    dac zxlq
+zxm1,
+    lac i zxlq
+    spa                         // skip while sinks remain
+    jmp zxm8
+    dac zxlc
+    sub [ZNCON]
+    sma                         // skip for an output buffer
+    jmp zxm2
+    ZCUP(cst, zxlc, zxlp)
+    lac i zxlp
+    sza i                       // skip when connected
+    jmp zxm2
+    ZCUP(coh, zxlc, zxlp)
+    lac i zxlp
+    dac zxlh
+    ZCUP(cot, zxlc, zxlp)
+    lac i zxlp
+    dac zxlt
+    ZRN(zxlt, zxlh, 2*ZOBSZ)
+    add zxrn
+    sub [ZOBSZ+1]
+    sma                         // skip when there is room
+    jmp zxm9
+zxm2,
+    idx zxlq
+    jmp zxm1
+zxm8,
+    law 1
+    jmp zxrmx
+zxm9,
+    cla
+zxrmx,
+    jmp .
+    endloc
+
+// Sends zxch to every sink in the list at zx6l.
+// It goes into the output ring of each connected console.
+// For each program's input buffer it goes into the hand-off ring, which level 12 empties.
+// A full ring drops it, and zxhdp counts the hand-off's.
+// Asks the tick for the output pass.
+// Called via jsp at level 16.
+// AC and IO are not preserved.
+    local zxd1, zxd2, zxd4, zxd8, zxsdx
+zxsd,
+    dap zxsdx
+    lac [zx6l:ZBEXT]
+    dac zxlq
+zxd1,
+    lac i zxlq
+    spa                         // skip while sinks remain
+    jmp zxd8
+    dac zxlc
+    sub [ZNCON]
+    sma                         // skip for an output buffer
+    jmp zxd4
+    ZCUP(cst, zxlc, zxlp)
+    lac i zxlp
+    sza i                       // skip when connected
+    jmp zxd2
+    ZCUP(coh, zxlc, zxlp)
+    lac i zxlp
+    dac zxlh
+    ZCUP(cot, zxlc, zxlp)
+    lac i zxlp
+    dac zxlt
+    ZRN(zxlt, zxlh, 2*ZOBSZ)
+    sad [ZOBSZ]                 // skip unless the ring is full
+    jmp zxd2
+    ZRA(cob:ZBCRG, ZOBSH, ZOBSZ-1, zxlc, zxlt, zxlr)
+    lac zxch
+    dac i zxlr
+    ZRSTEP(i zxlp, 2*ZOBSZ)
+    ZCPSET(zxlc, zxlp)
+    lac zxlc
+    sub [ZNTTY-1]
+    sma sza                     // skip for a teletype
+    dac i [zdvrq:ZBDSV]         // the page printers' pass at the next tick
+    jmp zxd2
+
+// For an input buffer, AC is the program.
+zxd4,
+    dac zxlr
+    jsp zxhpu
+    sza i                       // skip unless the hand-off ring was full
+    idx zxhdp
+zxd2,
+    idx zxlq
+    jmp zxd1
+zxd8,
+    law 1
+    dac i [zoutp:ZBEXEC]
+zxsdx,
+    jmp .
+    endloc
+
+// Puts zxch, a ring entry, into the hand-off ring for program zxlr's input buffer, from the running
+// program.
+// Returns AC 1 when put, 0 when the ring is full.
+// Called via jsp at level 16.
+// IO is not preserved.
+    local zxhp9, zxhpx
+zxhpu,
+    dap zxhpx
+    ZRN(zxht, zxhh, 2*ZXHSZ)
+    sad [ZXHSZ]                 // skip unless the hand-off ring is full
+    jmp zxhp9
+    lac zxht
+    and [ZXHSZ-1]
+    add [zxhr:ZBCHR]
+    dac zxlp
+    lac zxlr
+    ral ZXHSH
+    ral ZXHSS
+    ior zxch
+    dac i zxlp
+    lac zxht
+    and [ZXHSZ-1]
+    add [zxhs:ZBCHR]
+    dac zxlp
+    lac i [zcur:ZBEXEC]
+    dac i zxlp
+    ZRSTEP(zxht, 2*ZXHSZ)
+    law 1
+    jmp zxhpx
+zxhp9,
+    cla
+zxhpx,
+    jmp .
+    endloc
+
+// Does tyo's routing.
+// Sends the character in IO, of the system's code, to every sink of the running program when each
+// output buffer has room for it.
+// Otherwise sends nothing, and the program is to wait.
+// Returns AC 1 when sent, 0 when it must wait.
+// Called via jsp i from tyo, level 16.
+// IO is not preserved.
+    local zxtyx
+zxtyo,
+    dac zxtyx
+    dio zxch
+    lio i [zcur:ZBEXEC]
+    jsp zxlst
+    law 1
+    dac zxrn
+    jsp zxrm
+    sza i                       // skip when there is room
+    jmp i zxtyx
+    jsp zxsd
+    law 1
+    jmp i zxtyx
+
+zxtyx, 0
+    endloc
+
+// Returns AC 1 when each output buffer of the running program has room for IO characters more, else
+// AC 0.
+// Called via jsp i from block output, level 16.
+// IO is not preserved.
+    local zxrox
+zxroom,
+    dac zxrox
+    dio zxrn
+    lio i [zcur:ZBEXEC]
+    jsp zxlst
+    jsp zxrm
+    jmp i zxrox
+
+zxrox, 0
+    endloc
+
+// Sends block output's code in IO, of the system's code, to every sink of the running program,
+// zxroom having found the room.
+// Called via jsp i from block output, level 16.
+// AC and IO are not preserved.
+    local zxsnx
+zxsnd,
+    dac zxsnx
+    dio zxch
+    lio i [zcur:ZBEXEC]
+    jsp zxlst
+    jsp zxsd
+    jmp i zxsnx
+
+zxsnx, 0
+    endloc
+
+// Makes the tick's test for a program waiting on one printer, in wtty, bttc or send.
+// Returns AC 1 when the output ring of user IO's channel ZUWTC is down to ZOLOW, or the console is
+// not connected, else AC 0.
+// Called via jsp i from zwake, level 17.
+// IO is not preserved.
+    local zxou1, zxoux
+zxouc,
+    dac zxoux
+    dio zxnv
+    ZUP(uwtc, zxnv, zxlp)
+    lac i zxlp
+    dac zxlc
+    ZCUP(cst, zxlc, zxlp)
+    lac i zxlp
+    sza i                       // skip when connected
+    jmp zxou1
+    ZCUP(coh, zxlc, zxlp)
+    lac i zxlp
+    dac zxlh
+    ZCUP(cot, zxlc, zxlp)
+    lac i zxlp
+    dac zxlt
+    ZRN(zxlt, zxlh, 2*ZOBSZ)
+    sub [ZOLOW+1]
+    spa                         // skip unless down to ZOLOW
+    jmp zxou1
+    cla
+    jmp i zxoux
+zxou1,
+    law 1
+    jmp i zxoux
+
+zxoux, 0
+    endloc
+
+// Makes the tick's test for a program waiting for room.
+// Returns AC 1 when every output buffer of user IO, on a connected console, is down to ZOLOW, else
+// AC 0.
+// Called via jsp i from zwake, level 17.
+// IO is not preserved.
+    local zxorx
+zxoro,
+    dac zxorx
+    jsp zxlst
+    lac [ZOBSZ-ZOLOW]
+    dac zxrn
+    jsp zxrm
+    jmp i zxorx
+
+zxorx, 0
+    endloc
+
+// Does level 12's routing.
+// Sends the character zcpc, of the system's code with its buttons zcbt, or raw, typed on console
+// zcc, to every sink of its keyboard's row.
+// It goes into the echo ring of each connected console whose output buffer is a sink.
+// It goes into the input ring of the console of each program whose input buffer is a sink, its
+// source the typing console's memo 39 number.
+// Called via jsp i from zcfil, level 12.
+// AC and IO are not preserved.
+    local zxy1, zxy2, zxy3, zxy4, zxy5, zxkyx
+zxkey,
+    dac zxkyx
+    lac i [zcc:ZBEXEC]
+    dac zx2k
+    sub [ZNTTY]
+    spa                         // skip for a display, its number n
+    add [ZTTY0+ZNTTY]           // a teletype's, ZTTY0 on
+    dac zx2sr
+    lac i [zcpc:ZBEXEC]
+    ior i [zcbt:ZBEXEC]
+    dac zx2ch
+zxy1,
+    lac zx2k
+    add zx2k
+    add zx2k                    // times ZSWW, 3
+    add [zxst:ZBCON]
+    dac zx2p
+    dzm zx2b
+    dzm zx2c
+    law i ZSWW
+    dac zx2n
+zxy2,
+    lac i zx2p
+    dac zx2w
+zxy3,
+    lac zx2w
+    sza i                       // skip while the word has a bit left
+    jmp zxy5
+    spa                         // skip unless the bit at zx2c is set
+    jmp zxy4
+    ral 1s
+    dac zx2w
+    idx zx2c
+    jmp zxy3
+zxy4,
+    lac zx2w
+    and [0377777]
+    ral 1s
+    dac zx2w
+    jsp zx2put
+    idx zx2c
+    jmp zxy3
+zxy5,
+    idx zx2p
+    lac zx2b
+    add [0d18]
+    dac zx2b
+    dac zx2c
+    isp zx2n
+    jmp zxy2
+    jmp i zxkyx
+
+zxkyx, 0
+    endloc
+
+// Sends zx2ch to the sink in column zx2c.
+// Called via jsp at level 12.
+// AC and IO are not preserved.
+    local zxp1, zxpx
+zx2put,
+    dap zxpx
+    lac zx2c
+    sub [ZNCON]
+    sma                         // skip for an output buffer
+    jmp zxp1
+    lac zx2c
+    dac zx2d
+    jsp zx2ech
+    jmp zxpx
+zxp1,
+    dac zx2q
+    ZUP(ucon, zx2q, zx2r)
+    lac i zx2r
+    spa                         // skip when the program has a console
+    jmp zxpx
+    dac zx2d
+    jsp zx2inp
+zxpx,
+    jmp .
+    endloc
+
+// Puts zx2ch into the echo ring of console zx2d, when the console is connected and the ring has
+// room.
+// The backspace goes as the erase, ZEBSL, which a teletype prints as a backslash.
+// A later pass is asked for, since this pass may have sent that console's output already.
+// Called via jsp at level 12.
+// AC and IO are not preserved.
+    local zxe1, zxex
+zx2ech,
+    dap zxex
+    ZCUP(cst, zx2d, zx2r)
+    lac i zx2r
+    sza i                       // skip when connected
+    jmp zxex
+    ZCUP(ceh, zx2d, zx2r)
+    lac i zx2r
+    dac zx2h
+    ZCUP(cet, zx2d, zx2r)
+    lac i zx2r
+    dac zx2t
+    ZRN(zx2t, zx2h, 2*ZEBSZ)
+    sad [ZEBSZ]                 // skip unless the ring is full
+    jmp zxex
+    ZRA(ceb:ZBCRG, ZEBSH, ZEBSZ-1, zx2d, zx2t, zx2s)
+    lac zx2ch
+    dac i zx2s
+    and [ZRAW+0177]
+    sas [ZPNOP]                 // skip for the backspace
+    jmp zxe1
+    lac [ZEBSL]
+    dac i zx2s
+zxe1,
+    ZRSTEP(i zx2r, 2*ZEBSZ)
+    ZCPSET(zx2d, zx2r)
+    dac i [zcmore:ZBEXEC]
+zxex,
+    jmp .
+    endloc
+
+// Puts zx2ch into the input ring of console zx2d, when the console is connected and the ring has
+// room.
+// Its source zx2sr, a keyboard's console's memo 39 number or ZSRP6 plus a sending program, is put
+// with it and, in bank 6, the time (ZTIMB).
+// A delimiter of the bound program's table (zx2dl) is filed with ZDLM and counted in ZCCRF.
+// For the pseudo breaks, zxcef counts a character filed in an empty ring.
+// zxcde counts bit 7 of "active" rising, no delimiter having waited before.
+// The console's program is named for the wake (zwknm).
+// Called via jsp at level 12.
+// AC and IO are not preserved.
+    local zxi1, zxi2, zxi3, zxi4, zxix
+zx2inp,
+    dap zxix
+    jsp zx2dl
+    dac zx2m
+    ZCUP(cst, zx2d, zx2r)
+    lac i zx2r
+    sza i                       // skip when connected
+    jmp zxix
+    ZCUP(cih, zx2d, zx2r)
+    lac i zx2r
+    dac zx2h
+    ZCUP(cit, zx2d, zx2r)
+    lac i zx2r
+    dac zx2t
+    ZRN(zx2t, zx2h, 2*ZIBSZ)
+    sad [ZIBSZ]                 // skip unless the ring is full
+    jmp zxix
+    dac zx2n0
+    ZRA(cib:ZBCON, ZIBSH, ZIBSZ-1, zx2d, zx2t, zx2s)
+    lac zx2sr
+    ral 9s
+    ral 2s
+    ior zx2ch
+    ior zx2m
+    dac i zx2s
+    lac zx2s
+    add [ZTIMB-ZCIB]
+    dac zx2s
+    rck
+    dio i zx2s
+    ZRSTEP(i zx2r, 2*ZIBSZ)
+    lac zx2n0
+    sza                         // skip when the ring was empty
+    jmp zxi2
+    lac zx2d
+    add [zxcef:ZBCON]
+    dac zx2s
+    idx i zx2s
+zxi2,
+    ZCUP(ccrf, zx2d, zx2r)
+    lac i zx2r
+    dac zx2h
+    ZCUP(ccrt, zx2d, zx2s)
+    lac i zx2s
+    sas zx2h                    // skip when no delimiter waited
+    jmp zxi3
+    lac zx2m
+    sza                         // skip unless a delimiter
+    jmp zxi4
+    lac zx2n0
+    sas [ZIBSZ-1]               // skip when it filled the ring
+    jmp zxi3
+zxi4,
+    lac zx2d
+    add [zxcde:ZBCON]
+    dac zx2s
+    idx i zx2s
+zxi3,
+    lac zx2m
+    sza i                       // skip for a delimiter
+    jmp zxi1
+    idx i zx2r
+zxi1,
+    ZCUP(cusr, zx2d, zx2r)
+    lsm                         // levels 2 to 4 are held off, since they name users too
+    lio i zx2r
+    jsp i [zwknm:ZBEXEC]
+    esm
+zxix,
+    jmp .
+    endloc
+
+// Returns AC ZDLM when zx2ch, from source zx2sr, is a delimiter for the program bound to console
+// zx2d (M39 p54-55), else 0.
+// A character is a delimiter when its bit is set in the program's table, in the upper case group
+// for a character with ZCUPR.
+// A button is one under ZDTLB or ZDTRB, and a change of source is one under ZDTSC.
+// A raw character is tested as its table C translation, and one with none is a delimiter.
+// The console's last source becomes zx2sr, and the first after the start is no change.
+// A console bound to no program files no delimiter.
+// Called via jsp at level 12.
+// AC and IO are not preserved.
+    local zxl1, zxl2, zxl3, zxl4, zxl5, zxl6, zxl7, zxl8, zxl9, zxla, zxdlx
+zx2dl,
+    dap zxdlx
+    dzm zx2m
+    lac zx2d
+    add [zxlsr:ZBCON]
+    dac zx2y
+    lac i zx2y
+    dac zx2v
+    lac zx2sr
+    dac i zx2y
+    ZCUP(cusr, zx2d, zx2y)
+    lac i zx2y
+    spa                         // skip when a program is bound
+    jmp zxl9
+    dac zx2u
+    sub [ZNUSER]
+    sma                         // skip for a program, which has a table
+    jmp zxl9
+    lac zx2u
+    ral 3s
+    add [zxdlt:ZBEXT]
+    dac zx2y
+    lac zx2v
+    spa                         // skip unless the first source
+    jmp zxl1
+    sad zx2sr                   // skip on a change of source
+    jmp zxl1
+    lac zx2y
+    add [3]
+    dac zx2u
+    lac i zx2u
+    and [ZDTSC]
+    sza                         // skip unless a change is a delimiter
+    jmp zxl8
+zxl1,
+    lac zx2ch
+    and [ZRAW]
+    sza                         // skip unless raw
+    jmp zxl5
+    lac zx2y
+    add [3]
+    dac zx2u
+    lac zx2ch
+    and [ZBTL]
+    sza i                       // skip with the left button
+    jmp zxl6
+    lac i zx2u
+    and [ZDTLB]
+    sza                         // skip unless that button is a delimiter
+    jmp zxl8
+zxl6,
+    lac zx2ch
+    and [ZBTR]
+    sza i                       // skip with the right button
+    jmp zxl7
+    lac i zx2u
+    and [ZDTRB]
+    sza                         // skip unless that button is a delimiter
+    jmp zxl8
+zxl7,
+    lac zx2ch
+    jmp zxla
+zxl5,
+    lac zx2ch
+    and [0177]
+    add [zatp:1]
+    dac zx2u
+    lac i zx2u
+    spa                         // skip when it translates
+    jmp zxl8
+zxla,
+    dac zx2g
+    and [ZCUPR]
+    sza i                       // skip for the upper case
+    jmp zxl2
+    lac zx2y
+    add [ZDTGW]
+    dac zx2y
+zxl2,
+    lac zx2g
+    and [077]
+    dac zx2v
+zxl3,
+    lac zx2v
+    sub [0d18]
+    spa                         // skip while past this word
+    jmp zxl4
+    dac zx2v
+    idx zx2y
+    jmp zxl3
+zxl4,
+    lac zx2v
+    add [zxmk:ZBEXT]
+    dac zx2u
+    lac i zx2u
+    and i zx2y
+    sza i                       // skip when its bit is set
+    jmp zxl9
+zxl8,
+    lac [ZDLM]
+    dac zx2m
+zxl9,
+    lac zx2m
+zxdlx,
+    jmp .
+    endloc
+
+// Empties the hand-off ring.
+// Each entry's character goes into the input ring of its receiving program's console, its source
+// the sending program, from the second ring zxhs.
+// Called via jsp i from the channel 12 routine, after its consoles.
+// AC and IO are not preserved.
+    local zxh1, zxdrx
+zxdrn,
+    dac zxdrx
+zxh1,
+    ZRN(zxht, zxhh, 2*ZXHSZ)
+    sza i                       // skip while an entry waits
+    jmp i zxdrx
+    lac zxhh
+    and [ZXHSZ-1]
+    add [zxhr:ZBCHR]
+    dac zx2r
+    lac i zx2r
+    dac zx2w
+    and [ZXHCM]
+    dac zx2ch
+    lac zx2w
+    rar ZXHSH
+    rar ZXHSS
+    and [077]
+    dac zx2q
+    lac zxhh
+    and [ZXHSZ-1]
+    add [zxhs:ZBCHR]
+    dac zx2r
+    lac i zx2r
+    add [ZSRP6]
+    dac zx2sr
+    ZRSTEP(zxhh, 2*ZXHSZ)
+    ZUP(ucon, zx2q, zx2r)
+    lac i zx2r
+    spa                         // skip when the program has a console
+    jmp zxh1
+    dac zx2d
+    jsp zx2inp
+    jmp zxh1
+
+zxdrx, 0
+    endloc
+
+// Returns AC not 0 when console IO is duplexed.
+// That is the switchboard's bit from its keyboard to its own output buffer, column IO of row IO.
+// Called via jsp i at level 12.
+// IO is not preserved.
+    local zxdp1, zxdp2, zxdpx
+zxdup,
+    dac zxdpx
+    dio zx2d
+    lac zx2d
+    add zx2d
+    add zx2d                    // times ZSWW, 3
+    add [zxst:ZBCON]
+    dac zx2r
+    lac zx2d
+    dac zx2s
+zxdp1,
+    lac zx2s
+    sub [0d18]
+    spa                         // skip while the column is past this word
+    jmp zxdp2
+    dac zx2s
+    idx zx2r
+    jmp zxdp1
+zxdp2,
+    lac zx2s
+    add [zxmk:ZBEXT]
+    dac zx2s
+    lac i zx2s
+    and i zx2r
+    jmp i zxdpx
+
+zxdpx, 0
+    endloc
+
+// Carries out call 54, the console call (zeus.ah), the Interpreter's NEWCON and RELCON
+// (M39 p32-33).
+// Also carries out memo 39's sslv and srel, its SLAVE and UNSLAVE (M39 p87).
+// Each acts for the owner of the console in AC's bits 12-17, on the console in IO.
+// With ZCNCOR the call is ASSIGN, the grant or RELEASE of core 7 (zxxtr).
+// Call 54 naming SLAVE or UNSLAVE is refused, as an operation it does not have.
+// Entered by jmp i from the trap at level 16, zcur the caller, its registers at 70-72.
+zxsslv,
+    law ZCNSLV
+    jmp zxcn0
+zxsrel,
+    law ZCNUSL
+    jmp zxcn0
+zxcnc,
+    lac i [070]
+    and [07700]
+    sad [ZCNSLV]                // skip unless SLAVE, refused as no operation
+    cla
+    sad [ZCNUSL]                // skip unless UNSLAVE, likewise
+    cla
+zxcn0,
+    dac zxcop
+    lac i [zcur:ZBEXEC]
+    dac zxu
+    ZUP(uprv, zxu, zxp)
+    lac i zxp
+    sza i                       // skip when privileged
+    jmp i [zcill:ZBEXEC]
+    lac i [070]
+    and [077]
+    dac zxc
+    sub [ZNCON]
+    sma                         // skip for a console
+    jmp zxce9
+    lac zxc
+    add [zxown:ZBCON]
+    dac zxp
+    lac i zxp
+    dac zxu
+    spa                         // skip when the console has an owner
+    jmp zxce9
+    lac zxcop
+    and [ZCNCOR]
+    sza                         // skip for a console
+    jmp zxxtr
+    lio i [072]
+    jsp zxtcn
+    dac zxn
+    spa                         // skip for a console here
+    jmp zxce9
+    lac zxcop
+    sad [ZCNASK]
+    jmp zxasn
+    sad [ZCNREL]
+    jmp zxrel
+    sad [ZCNSLV]
+    jmp zxslv
+    sas [ZCNUSL]                // skip for UNSLAVE
+    jmp zxce9
+
+// UNSLAVE n is for a console the user owns.
+    lio zxn
+    jsp zxowi
+    sza i                       // skip when the user owns it
+    jmp zxce9
+    ZCUP(cslv, zxn, zxp)
+    dzm i zxp
+    jmp zxsw0
+
+// SLAVE n is for a console the user owns, while another of the user's is not slaved.
+zxslv,
+    lio zxn
+    jsp zxowi
+    sza i                       // skip when the user owns it
+    jmp zxce9
+    jsp zxosl
+    sza i                       // skip when another of the user's is not slaved
+    jmp zxce9
+    ZCUP(cslv, zxn, zxp)
+    law 1
+    dac i zxp
+    jmp zxsw0
+
+// RELCON n (M39 p33) frees a console the user owns, while the user owns another.
+// The Interpreter writes the console's accounting entry.
+// When n is the console logged in from, the lowest-numbered console left takes its place.
+// This is rebuilt, since memo 39 does not say.
+// The console that takes its place becomes the user's ZUCON, with no subordinate number, not
+// slaved, and in line mode when the old one was.
+// The old one is unbound first, so level 12 sends its typing nowhere else.
+    local zxe1, zxe2, zxe3, zxe4
+zxrel,
+    lio zxn
+    jsp zxowi
+    sza i                       // skip when the user owns it
+    jmp zxce9
+    dzm zxk
+zxe1,
+    lac zxk
+    sad zxn                     // skip unless the console released
+    jmp zxe2
+    add [zxown:ZBCON]
+    dac zxp
+    lac i zxp
+    sad zxu                     // skip unless the user owns it
+    jmp zxe3
+zxe2,
+    idx zxk
+    sas [ZNCON]                 // skip when every console is done
+    jmp zxe1
+    jmp zxce9                   // the user's last console
+
+// zxk is the lowest console the user owns besides n.
+zxe3,
+    lac zxn
+    dac zxc
+    ZCUP(csub, zxc, zxp)
+    lac i zxp
+    sza                         // skip for the console logged in from
+    jmp zxe4
+    ZUP(ucon, zxu, zxp)
+    lac zxk
+    dac i zxp
+    ZCUP(csub, zxk, zxp)
+    dzm i zxp
+    ZCUP(cslv, zxk, zxp)
+    dzm i zxp
+    ZCUP(cint, zxc, zxp)
+    lac i zxp
+    dac zxq
+    ZCUP(cint, zxk, zxp)
+    lac zxq
+    dac i zxp
+    ZCUP(cusr, zxc, zxp)
+    lac [ZNIL]
+    dac i zxp
+    ZCUP(cint, zxc, zxp)
+    dzm i zxp
+zxe4,
+    jsp zxfre
+    jmp zxsw0
+    endloc
+
+// NEWCON n (M39 p32-33) makes n, connected, neither bound nor owned, an extra console of user
+// zxu's.
+// n is reset and given memo 39's normal setting with the program (zxnrm), switchboard included.
+// It gets the lowest subordinate number free among the user's, and is not slaved.
+// Its minutes and input ring are cleared.
+// With breaks held off, its Interpreter line, ready mark, call and line mode are then cleared and it
+// is bound to the user's program. Level 12 sees all of that or none, so no key is filed in a line
+// about to be cleared, or left in one just cleared.
+// The program's fast path is then found again, since its row now reaches printer n.
+// A console bound or owned, the user's own among them, is CONSOLE IN USE, memo 39's Console logged
+// in.
+// A console not connected is ILLEGAL REQUEST.
+// One lost before it is bound is refused the same way and freed, since level 12's loss (zclos)
+// releases only a console that is bound.
+    local zxa1, zxa2, zxa3, zxa4
+zxasn,
+    ZCUP(cusr, zxn, zxp)
+    lac i zxp
+    sma                         // skip when no program is bound
+    jmp zxceu
+    lac zxn
+    add [zxown:ZBCON]
+    dac zxp
+    lac i zxp
+    sma                         // skip when it has no owner
+    jmp zxceu
+    ZCUP(cst, zxn, zxp)
+    lac i zxp
+    sza i                       // skip when connected
+    jmp zxce9
+    law 1
+    dac zxanb
+zxa1,
+    dzm zxk
+zxa2,
+    jsp zxsbk
+    sas zxanb                   // skip when the number is taken
+    jmp zxa3
+    idx zxanb
+    jmp zxa1
+zxa3,
+    idx zxk
+    sas [ZNCON]                 // skip when every console is done
+    jmp zxa2
+    lac zxn
+    dac zxc
+    jsp zxrcn
+    jsp zxnrm
+    ZCUP(csub, zxc, zxp)
+    lac zxanb
+    dac i zxp
+    ZCUP(cmin, zxc, zxp)
+    dzm i zxp
+    jsp zxemp
+    lsm                         // level 12 held off: it files a key by these five together
+    ZCUP(cst, zxc, zxp)
+    lac i zxp
+    sza i                       // skip while still connected
+    jmp zxa4
+    ZCUP(cln, zxc, zxp)
+    dzm i zxp
+    ZCUP(crdy, zxc, zxp)
+    dzm i zxp
+    ZCUP(ccm, zxc, zxp)
+    dzm i zxp
+    ZCUP(cint, zxc, zxp)
+    dzm i zxp
+    ZCUP(cusr, zxc, zxp)
+    lac zxu
+    dac i zxp
+    esm
+    lac zxu
+    dac zxfu
+    jsp zxfs1
+    jmp zxsw0
+
+// The console was lost since the first look. It is not bound, and is freed.
+zxa4,
+    esm
+    jsp zxfre
+    jmp zxce9
+    endloc
+
+// The console call's refusals, ILLEGAL REQUEST and CONSOLE IN USE, go back without the skip.
+zxce9,
+    law ZCNEIL
+    jmp zxswx
+zxceu,
+    law ZCNEIU
+    jmp zxswx
+
+// Frees console zxc, user zxu its owner.
+// An extra console is unbound first, so level 12 sends its typing nowhere else.
+// The console is then reset (zxrcn) and its input ring emptied.
+// zxu's fast path is found again, since the console's column is cleared from its row.
+// The output ring drains, since level 12 alone moves its head.
+// Called via jsp at level 16 or 17.
+// AC and IO are not preserved.
+    local zxr1, zxfrx
+zxfre,
+    dap zxfrx
+    ZCUP(csub, zxc, zxp)
+    lac i zxp
+    sza i                       // skip for an extra console
+    jmp zxr1
+    ZCUP(cusr, zxc, zxp)
+    lac [ZNIL]
+    dac i zxp
+zxr1,
+    jsp zxrcn
+    jsp zxemp
+    lac zxu
+    spa                         // skip when it has an owner
+    jmp zxfrx
+    dac zxfu
+    jsp zxfs1
+zxfrx,
+    jmp .
+    endloc
+
+// Empties console zxc's input ring from its reader's end, moving the head to the tail.
+// The returns taken are brought to those filed.
+// Called via jsp at level 16 or 17.
+// AC and IO are not preserved.
+    local zxemx
+zxemp,
+    dap zxemx
+    ZCUP(cit, zxc, zxp)
+    lac i zxp
+    dac zxlt
+    ZCUP(cih, zxc, zxp)
+    lac zxlt
+    dac i zxp
+    ZCUP(ccrf, zxc, zxp)
+    lac i zxp
+    dac zxlt
+    ZCUP(ccrt, zxc, zxp)
+    lac zxlt
+    dac i zxp
+zxemx,
+    jmp .
+    endloc
+
+// Returns in AC console zxk's subordinate number when it is an extra console of user zxu's, bound
+// to its program, else 0.
+// Called via jsp at level 16 or 17.
+// IO is preserved.
+    local zxk9, zxsbx
+zxsbk,
+    dap zxsbx
+    lac zxk
+    add [zxown:ZBCON]
+    dac zxp
+    lac i zxp
+    sas zxu                     // skip when zxu owns it
+    jmp zxk9
+    ZCUP(cusr, zxk, zxp)
+    lac i zxp
+    sas zxu                     // skip when bound to zxu's program
+    jmp zxk9
+    ZCUP(csub, zxk, zxp)
+    lac i zxp
+    jmp zxsbx
+zxk9,
+    cla
+zxsbx,
+    jmp .
+    endloc
+
+// Releases, at the tick, every extra console lost.
+// A lost one has a number but is not bound, since level 12's loss unbound it (zclos).
+// Called via jsp i from zwake, level 17, which never breaks 16.
+// AC and IO are not preserved.
+    local zxl1, zxl2, zxlkx
+zxlck,
+    dac zxlkx
+    dzm zxc
+zxl1,
+    ZCUP(csub, zxc, zxp)
+    lac i zxp
+    sza i                       // skip for an extra console
+    jmp zxl2
+    ZCUP(cusr, zxc, zxp)
+    lac i zxp
+    sma                         // skip when no longer bound
+    jmp zxl2
+    lac zxc
+    add [zxown:ZBCON]
+    dac zxp
+    lac i zxp
+    dac zxu
+    jsp zxfre
+zxl2,
+    idx zxc
+    sas [ZNCON]                 // skip when every console is done
+    jmp zxl1
+    jmp i zxlkx
+
+zxlkx, 0
+    endloc
+
+// Carries out call 54's operations on core 7, for user zxu.
+// ASSIGN reserves it when IO names it and it is free.
+// The Interpreter clears it, and then the grant opens it.
+// The owner word is then the user alone, and core 7's bit is taken from the user's mask.
+// RELEASE frees it when the user holds it, granted, and puts its bit back in the mask.
+// Extend mode is left as it is.
+// Any other bank is refused.
+// Entered by a jump from zxcnc at level 16.
+    local zxx3, zxx5
+zxxtr,
+    lac i [072]
+    dac zxn
+    sas [ZBC7]                  // skip for core 7
+    jmp zxce9
+    add [zxbow:ZBEXT]
+    dac zxq
+    lac i [070]
+    and [0700]
+    sad [ZCNASK]
+    jmp zxx3
+    sad [ZCNREL]
+    jmp zxx5
+    sas [ZCNGRT]                // skip for the grant
+    jmp zxce9
+
+// The grant is for core 7, which the user reserved.
+    lac zxu
+    ior [ZXRSV]
+    sas i zxq                   // skip when the user reserved it
+    jmp zxce9
+    lac zxu
+    dac i zxq
+    jsp zxmbt
+    cma
+    and i zxp
+    dac i zxp
+    jmp zxsw0
+
+// ASSIGN needs core 7 free.
+zxx3,
+    lac i zxq
+    sma                         // skip when free
+    jmp zxce9
+    lac zxu
+    ior [ZXRSV]
+    dac i zxq
+    jmp zxsw0
+
+// RELEASE needs core 7 granted to the user.
+zxx5,
+    lac i zxq
+    sas zxu                     // skip when the user holds it
+    jmp zxce9
+    lac [ZNIL]
+    dac i zxq
+    jsp zxmbt
+    ior i zxp
+    dac i zxp
+    jmp zxsw0
+    endloc
+
+// Returns in AC bank zxn's bit in an erm mask, and in zxp the pointer to user zxu's mask.
+// Called via jsp at level 16.
+// IO is preserved.
+    local zxmbx
+zxmbt,
+    dap zxmbx
+    ZUP(umsk, zxu, zxp)
+    lac zxn
+    add [zbbit:ZBEXEC]
+    dac zxbq
+    lac i zxbq
+zxmbx,
+    jmp .
+    endloc
+
+// Lets core five's member zxk in (zx5in), marking it in zx5g and taking core five's bit from its
+// mask.
+// Or drops zxk (zx5ot) when it is a member.
+// It is then unmarked, the bit put back, and its disk requests on core five ended (zm5dr, in the
+// console bank).
+// Called via jsp at level 16.
+// AC is not preserved, and IO is preserved by zx5in alone.
+// zxk is preserved, zxp is not.
+    local zx5ix, zx5ox
+zx5in,
+    dap zx5ix
+    lac zxk
+    add [zx5g:ZBEXT]
+    dac zxp
+    law 1
+    dac i zxp
+    ZUP(umsk, zxk, zxp)
+    lac i zxp
+    and [0777777-(0400000>>ZBCF)]
+    dac i zxp
+zx5ix,
+    jmp .
+zx5ot,
+    dap zx5ox
+    lac zxk
+    add [zx5g:ZBEXT]
+    dac zxp
+    lac i zxp
+    sza i                       // skip for a member
+    jmp zx5ox
+    dzm i zxp
+    ZUP(umsk, zxk, zxp)
+    lac i zxp
+    ior [0400000>>ZBCF]
+    dac i zxp
+    lio zxk
+    jsp i [zm5dr:ZBCON]
+zx5ox,
+    jmp .
+    endloc
+
+// Frees core five, dropping every member (zx5ot) and making its requester word ZNIL.
+// Called via jsp at level 16.
+// AC, IO, zxk and zxp are not preserved.
+    local zx5f1, zx5fx
+zx5fr,
+    dap zx5fx
+    dzm zxk
+zx5f1,
+    jsp zx5ot
+    idx zxk
+    sas [ZNUSER]                // skip when every user is done
+    jmp zx5f1
+    lac [ZNIL]
+    dac zxbow+ZBCF
+zx5fx,
+    jmp .
+    endloc
+
+// Frees what user zxu holds and clears its status words, for LOGIN and logout.
+// zxu leaves core five's group, or the group is freed when zxu is its requester.
+// Core 7 is freed, held or reserved.
+// The console typewriter is freed when zxu holds it, and so are the paper tape reader and punch
+// (zhrlu, in core 6).
+// zxu's timer is stopped, its wait mask made normal (M39 p70) and its delimiter table made 0.
+// Its break mask, mode, break and timer edge are cleared.
+// Its erm mask is LOGIN's to set.
+// Called via jsp at level 16.
+// AC and IO are not preserved.
+#define ZXCLR(t) lac zxu; add [t:ZBEXT]; dac zxp; dzm i zxp
+    local zxz1, zxz3, zxz4, zxz5, zxz6, zxz7, zxz8, zxzfx
+zxxfr,
+    dap zxzfx
+    lio zxu
+    jsp i [zhrlu:ZBCHR]
+    lac zxyo
+    sas zxu                     // skip when the user holds the typewriter
+    jmp zxz8
+    lac [ZNIL]
+    dac zxyo
+zxz8,
+    lac zxbow+ZBCF
+    sas zxu                     // skip for core five's requester
+    jmp zxz6
+    jsp zx5fr
+    jmp zxz7
+zxz6,
+    lac zxu
+    dac zxk
+    jsp zx5ot
+zxz7,
+    dzm zxk
+zxz1,
+    lac zxk
+    add [zxbow:ZBEXT]
+    dac zxp
+    jsp zxz3
+    idx zxk
+    sas [ZBANKS]                // skip when every bank is done
+    jmp zxz1
+    lac zxu
+    add [zxtim:ZBEXT]
+    dac zxp
+    lac i zxp
+    sza i                       // skip when its timer runs
+    jmp zxz5
+    law i 1
+    add zxtmn
+    dac zxtmn
+    dzm i zxp
+zxz5,
+    ZXCLR(zxbtm)
+    ZXCLR(zxbmk)
+    ZXCLR(zxbst)
+    ZUP(uwmk, zxu, zxp)
+    law ZWMNRM
+    dac i zxp
+    cli
+    jsp zxdlc
+zxzfx,
+    jmp .
+
+// Frees the owner word at zxp when it is zxu's, held or reserved.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+zxz3,
+    dap zxz4
+    lac i zxp
+    and [0777777-ZXRSV]
+    sas zxu                     // skip when zxu's
+    jmp zxz4
+    lac [ZNIL]
+    dac i zxp
+zxz4,
+    jmp .
+    endloc
+
+// Carries out the IOTs that are not in the call table, AC the instruction.
+// Memo 39's simulated IOTs (M39 p52) are here because each has more than one code, by the wait bit
+// and dpy's brightness.
+// The sequence break IOTs are devices 50-56, whatever bits 5-11 hold.
+// lsm, esm and cbs are the pseudo breaks', and the rest do nothing (Man p7).
+// Anything else, calls 04 and 06 and ioh among them, makes the program dormant with ZRIOT.
+// Entered by jmp i from the trap at level 16, zxu the caller, its registers at 70-72.
+    local zxt1, zxw1, zxs1
+zxiot,
+    and [0777777-ZCWTB]
+    dac zxsiw
+    sad [ZCGPL]
+    jmp zxsio
+    sad [ZCGPR]
+    jmp zxsio
+    sad [ZCGSP]
+    jmp zxsio
+    sad [ZCGLF]
+    jmp zxsio
+    and [0777777-ZCDPB]
+    sad [ZCDPY]
+    jmp zxsio
+    lac zxsiw
+    and [0760077]
+    sad [0720000+ZDVLSM]
+    jmp zxlsm
+    sad [0720000+ZDVESM]
+    jmp zxesm
+    sad [0720000+ZDVCBS]
+    jmp zxcbs
+    sub [0720050]
+    spa                         // skip from device 50 on
+    jmp zxill
+    sub [7]
+    spa                         // skip past device 56
+    jmp i [ztpx:ZBEXEC]
+zxill,
+    law ZRIOT
+    jmp i [ztdrm:ZBEXEC]
+
+// A simulated IOT, zxsiw, is given with the program's AC and IO and without the wait bit.
+// Nothing waits for the device.
+// The way back to the program and the trap of its next IOT take longer than gpr, the slowest, 104
+// us.
+// A light pen's hit comes 45 us after dpy and sets program flag 3, which is still the program's,
+// since the executive uses no flag.
+zxsio,
+    lac i [070]
+    lio i [072]
+    xct zxsiw
+    jmp i [ztpx:ZBEXEC]
+
+zxsiw, 0
+
+// Carries out thor (M39 p109).
+// The program is made dormant as after a hlt, and the Error phantom is ordered.
+// The phantom types the dot alone for ZRTHR, so the user talks to the Interpreter as after #S.
+zxthr,
+    law ZRTHR
+    jmp i [ztdrm:ZBEXEC]
+
+// Carries out atyp 721216 (M39 p94) and utyp 721416 (p95).
+// atyp gives the console typewriter to the caller when it is free, and the call skips.
+// When another program holds the typewriter the call does not skip.
+// When the caller holds the typewriter the call skips and the typewriter is kept.
+// utyp frees the typewriter when the caller holds it, and is a nop for any other.
+// What the ring holds is still printed.
+// Entered by jmp i from the trap at level 16, zxu the caller, its registers at 70-72.
+zxaty,
+    lac zxyo
+    sad zxu                     // skip unless the caller holds it
+    jmp i [ztsys:ZBEXEC]
+    sas [ZNIL]                  // skip when it is free
+    jmp i [ztpx:ZBEXEC]
+    lac zxu
+    dac zxyo
+    jmp i [ztsys:ZBEXEC]
+zxuty,
+    lac zxyo
+    sas zxu                     // skip when the caller holds it
+    jmp i [ztpx:ZBEXEC]
+    lac [ZNIL]
+    dac zxyo
+    jmp i [ztpx:ZBEXEC]
+
+// Carries out ttyo 721316 (M39 p95) and the privileged ttyo 720115 (p83).
+// IO bits 12-17, DEC concise code untranslated (p26-27), go into the console typewriter's ring.
+// 721316 from a program that does not hold the typewriter is a nop, the character dropped.
+// 720115 needs privilege, not the typewriter.
+// A full ring makes the program wait in the call (ZWTYP).
+// An idle typewriter is started here with the ring's head, and its breaks give the rest (zxyn).
+// No break comes on ZCHTYO while the typewriter is idle, so the head keeps one writer at a time.
+// Entered by jmp i from the trap at level 16, zxu the caller, its registers at 70-72.
+    local zxyt1, zxyt9
+zxpto,
+    ZUP(uprv, zxu, zxp)
+    lac i zxp
+    sza i                       // skip when privileged
+    jmp i [zcill:ZBEXEC]
+    jmp zxyt1
+zxtto,
+    lac zxyo
+    sas zxu                     // skip when the caller holds it
+    jmp i [ztpx:ZBEXEC]
+zxyt1,
+    lac zxyt
+    add [1]
+    and [ZTYSZ-1]
+    sad zxyh                    // skip unless the ring is full
+    jmp zxyt9
+    dac zxyq
+    lac zxyt
+    add [zxyr:ZBEXT]
+    dac zxp
+    lac i [072]
+    and [077]
+    dac i zxp
+    lac zxyq
+    dac zxyt
+    lac zxyi
+    sza i                       // skip when the typewriter is idle
+    jmp i [ztpx:ZBEXEC]
+    dzm zxyi
+    lac zxyh
+    add [zxyr:ZBEXT]
+    dac zxp
+    lio i zxp
+    iot 3                       // tyo without the wait bit
+    lac zxyh
+    add [1]
+    and [ZTYSZ-1]
+    dac zxyh
+    jmp i [ztpx:ZBEXEC]
+zxyt9,
+    law ZWTYP
+    jmp i [ztwt:ZBEXEC]
+    endloc
+
+// Does the console typewriter's break's work, at level ZCHTYO (ztyob, in bank 0).
+// Gives the ring's next character with tyo, not waiting, or marks the typewriter idle when the ring
+// is empty.
+// The ring's fall below half asks the tick to look, for a program waiting for room (ZWTYP).
+// Level ZCHTYO breaks 16 and 17, so this is the head's one writer while the typewriter prints, and
+// it keeps separate words (zxyn...).
+// A ring's count is the tail plus the head's complement in its five bits plus one.
+// It is not made by subtraction, whose -0 would read as a full ring.
+// Called via jsp i from ztyob, extend mode on.
+// AC and IO are not preserved.
+    local zxyn1, zxynx, zxynp
+zxyn,
+    dac zxynx
+    lac zxyh
+    sad zxyt                    // skip unless the ring is empty
+    jmp zxyn1
+    add [zxyr:ZBEXT]
+    dac zxynp
+    lio i zxynp
+    iot 3                       // tyo without the wait bit
+    lac zxyh
+    add [1]
+    and [ZTYSZ-1]
+    dac zxyh
+    xor [ZTYSZ-1]
+    add zxyt
+    add [1]
+    and [ZTYSZ-1]
+    sas [ZTYHLF-1]              // skip when the ring has just gone below half
+    jmp i zxynx
+    law 1
+    dac i [zwkrq:ZBEXEC]
+    jmp i zxynx
+zxyn1,
+    law 1
+    dac zxyi
+    jmp i zxynx
+
+zxynx, 0
+zxynp, 0
+    endloc
+
+// Returns AC not 0 when the console typewriter's ring is below half, ZTYHLF, for a program waiting
+// in ZWTYP, else 0.
+// The count is made as zxyn makes it, and its bit ZTYHLF alone is looked at.
+// Called via jsp i from the wake scan, level 17, extend mode on.
+// IO is preserved.
+    local zxywx
+zxyw,
+    dac zxywx
+    lac zxyh
+    xor [ZTYSZ-1]
+    add zxyt
+    add [1]
+    and [ZTYHLF]
+    xor [ZTYHLF]
+    jmp i zxywx
+
+zxywx, 0
+    endloc
+
+// Carries out stat (M39 p67), AC the program's "active" (zxact), IO the machine's cks word.
+zxstat,
+    lio zxu
+    jsp zxact
+    dac i [070]
+    cks
+    dio i [072]
+    jmp i [ztpx:ZBEXEC]
+
+// Carries out cks, the machine's status word into the program's IO.
+zxcks,
+    cks
+    dio i [072]
+    jmp i [ztpx:ZBEXEC]
+
+// Carries out wait (M39 p69-70), the wait mask from IO.
+// The program goes on immediately when a bit of its "active" shows through the mask.
+// Otherwise it waits past the call until one does (zwake, zxwmk).
+zxwait,
+    ZUP(uwmk, zxu, zxp)
+    lac i [072]
+    dac i zxp
+    lio zxu
+    jsp zxwmk
+    sza i                       // skip when a bit shows
+    jmp zxw1
+    jmp i [ztpx:ZBEXEC]
+zxw1,
+    law ZWMSK
+    jmp i [ztwn:ZBEXEC]
+
+// Does a stop's part for user IO, active or waiting, before the user is made dormant (zcstp and
+// zw7, in bank 0).
+// Its reason is cleared.
+// Its wait on its wait mask or for a disk slot is noted in its ZUSTW for START, 0 when it is in
+// neither.
+// ddsm's wait, whose PC is past the call, is noted with ZSTPC, so that LOGOUT can put the PC back
+// on the call (isave).
+// While the user is in core, or queued, for a slot's transfer the wait is in its ZUDPW, not its
+// ZUWT.
+// A program not waiting still has in ZUWT the last wait it ended.
+// Built with ZNOSTW, the routine notes nothing.
+// Called via jsp i at level 16 or 17.
+// AC and IO are not preserved.
+    local zxsv1, zxsv2, zxsv3, zxsvx
+zxstw,
+    dac zxsvx
+    dio zxu
+    ZUP(urea, zxu, zxp)
+    dzm i zxp
+#ifndef ZNOSTW
+    ZUP(udpw, zxu, zxp)
+    lac i zxp
+    sza                         // skip when no wait is kept for after a transfer
+    jmp zxsv1
+    ZUP(ust, zxu, zxp)
+    lac i zxp
+    sas [ZSWAIT]                // skip when waiting
+    jmp zxsv2
+    ZUP(uwt, zxu, zxp)
+    lac i zxp
+zxsv1,
+    sad [ZWMSK]                 // skip unless the wait is on its wait mask
+    jmp zxsv3
+    sas [ZWDQ]                  // skip when the wait is for a disk slot
+    jmp zxsv2
+    ZUP(uwtc, zxu, zxp)
+    lac i zxp
+    and [ZWTPC]
+    sza                         // skip unless the wait is ddsm's
+    lac [ZSTPC]
+    ior [ZWDQ]
+    jmp zxsv3
+#endif
+zxsv2,
+    cla
+zxsv3,
+    lia
+    ZUP(ustw, zxu, zxp)
+    dio i zxp
+    jmp i zxsvx
+
+zxsvx, 0
+    endloc
+
+// Does START's part for user IO, dormant, the caller's IO the PC word or ZNIL to go on (zcsta, in
+// bank 0).
+// Its reason is cleared and the stop's note taken.
+// Going on, a program stopped in a wait noted (zxstw) is made waiting in it again.
+// ddsm then does not end before its records are in, nor wait before a bit shows through its mask.
+// Called via jsp i at level 16.
+// Returns AC 1 when the user was made waiting, 0 when the caller is to make it active.
+// IO is not preserved.
+    local zxsg1, zxsgx
+zxstg,
+    dac zxsgx
+    dio zxu
+    ZUP(urea, zxu, zxp)
+    dzm i zxp
+    ZUP(ustw, zxu, zxp)
+    lio i zxp
+    dzm i zxp
+    lac i [072]
+    sma                         // skip to go on where it stopped
+    jmp zxsg1
+    lai
+    sza i                       // skip when a wait was noted
+    jmp i zxsgx
+    and [0777777-ZSTPC]
+    lia
+    ZUP(uwt, zxu, zxp)
+    dio i zxp
+    ZUP(ust, zxu, zxp)
+    law ZSWAIT
+    dac i zxp
+    law 1
+    jmp i zxsgx
+zxsg1,
+    cla
+    jmp i zxsgx
+
+zxsgx, 0
+    endloc
+
+// Carries out sndt (M39 p54-55).
+// The program's delimiter table is taken from the eight words at IO's 12-bit pointer, within its
+// 4K.
+// A privileged program has no table, and the call does nothing for it.
+zxsndt,
+    lac zxu
+    sub [ZNUSER]
+    sma                         // skip for a program
+    jmp i [ztpx:ZBEXEC]
+    lac zxu
+    ral 3s
+    add [zxdlt:ZBEXT]
+    dac zxdsb
+    lac i [072]
+    dac zxdsa
+    law i ZDLWD
+    dac zxdsn
+zxs1,
+    lac zxdsa
+    and [07777]
+    ior [ZBUSER<<0d12]
+    dac zxp
+    lac i zxp
+    dac i zxdsb
+    idx zxdsa
+    idx zxdsb
+    isp zxdsn
+    jmp zxs1
+    jmp i [ztpx:ZBEXEC]
+
+// Carries out ssdt (M39 p56).
+// The program's delimiter table becomes standard table IO, 0-2.
+// Any other number leaves the table as it was.
+zxssdt,
+    lac i [072]
+    spa                         // skip when not negative
+    jmp i [ztpx:ZBEXEC]
+    sub [3]
+    sma                         // skip for 0-2
+    jmp i [ztpx:ZBEXEC]
+    lio i [072]
+    jsp zxdlc
+    jmp i [ztpx:ZBEXEC]
+
+// Carries out stmr (M39 p91).
+// The timer is set to IO milliseconds, bit 5 of "active" cleared and its edge dropped.
+// IO 0 or less stops the timer, bit 5 set.
+// The tick counts the timer down (zxtmr).
+zxstmr,
+    ZXCLR(zxbtm)
+    lac zxu
+    add [zxtim:ZBEXT]
+    dac zxp
+    lac i zxp
+    sza i                       // skip when its timer runs
+    jmp zxt1
+    law i 1
+    add zxtmn
+    dac zxtmn
+    dzm i zxp
+zxt1,
+    lac i [072]
+    spa                         // skip when not negative
+    jmp i [ztpx:ZBEXEC]
+    sza i                       // skip when not 0
+    jmp i [ztpx:ZBEXEC]
+    dac i zxp
+    idx zxtmn
+    jmp i [ztpx:ZBEXEC]
+
+// Carries out ssbm (M39 p96-97), the pseudo sequence break mask from IO.
+zxssbm,
+    lac zxu
+    add [zxbmk:ZBEXT]
+    dac zxp
+    lac i [072]
+    dac i zxp
+    jmp i [ztpx:ZBEXEC]
+
+// Carries out esm (M39 p116), which turns pseudo sequence break mode on.
+// The edges so far are dropped, and the break mask is tested against "active" itself.
+// A break is given when a bit shows and none is under way.
+zxesm,
+    lac zxu
+    add [zxbst:ZBEXT]
+    dac zxp
+    lac i zxp
+    ior [ZAKSM]
+    dac i zxp
+    lac zxu
+    dac zxvu
+    jsp zxbtk
+    lio zxu
+    jsp zxact
+    dac zxaw
+    lac zxu
+    add [zxbst:ZBEXT]
+    dac zxp
+    lac i zxp
+    and [ZAKBR]
+    sza                         // skip unless in a break
+    jmp i [ztpx:ZBEXEC]
+    lac zxu
+    add [zxbmk:ZBEXT]
+    dac zxp
+    lac i zxp
+    and zxaw
+    sza i                       // skip when a bit shows through the mask
+    jmp i [ztpx:ZBEXEC]
+    law 070
+    dac zxvrg
+    jsp zxbgv
+    jmp i [ztpx:ZBEXEC]
+
+// Carries out lsm (M39 p116), which turns the mode off, so its edges are ignored.
+// A break under way stays one.
+zxlsm,
+    lac zxu
+    add [zxbst:ZBEXT]
+    dac zxp
+    lac i zxp
+    and [0777777-ZAKSM]
+    dac i zxp
+    jmp i [ztpx:ZBEXEC]
+
+// Carries out cbs (M39 p116).
+// Every waiting break is canceled, its edges dropped, and a break under way ended, as the machine's
+// clear ends its levels.
+zxcbs,
+    lac zxu
+    dac zxvu
+    jsp zxbtk
+    lac zxu
+    add [zxbst:ZBEXT]
+    dac zxp
+    lac i zxp
+    and [0777777-ZAKBR]
+    dac i zxp
+    jmp i [ztpx:ZBEXEC]
+
+// Carries out dbrk (M39 p109), which does nothing unless the program is in the mode and a break.
+// AC comes from the program's word 0, IO from word 2 and its PC word from word 1.
+// The PC word's bank is kept when the program may reach it, and otherwise made the user bank.
+// The break is then over, and any waiting one is given immediately (zxbev).
+    local zxdb1
+zxdbk,
+    lac zxu
+    add [zxbst:ZBEXT]
+    dac zxp
+    lac i zxp
+    sas [ZAKSM+ZAKBR]           // skip in the mode and a break
+    jmp i [ztpx:ZBEXEC]
+    law ZAKSM
+    dac i zxp
+    lac i [ZBUSER<<0d12]
+    dac i [070]
+    lac i [(ZBUSER<<0d12)+2]
+    dac i [072]
+    lio i [(ZBUSER<<0d12)+1]
+    jsp zxbkc
+    dio i [071]
+    sza i                       // skip when the bank is not the program's to reach
+    jmp zxdb1
+    lac i [071]
+    and [0607777]
+    ior [ZBUSER<<0d12]
+    dac i [071]
+zxdb1,
+    lio [070]
+    jsp zxbev
+    jmp i [ztpx:ZBEXEC]
+    endloc
+
+// Carries out eem and lem (M39 p116), which set or clear the saved extend mode, for any program.
+// Restrict mode checks the references extend mode allows.
+zxeem,
+    lac i [071]
+    ior [ZPCEX]
+    dac i [071]
+    jmp i [ztpx:ZBEXEC]
+zxlem,
+    lac i [071]
+    and [0777777-ZPCEX]
+    dac i [071]
+    jmp i [ztpx:ZBEXEC]
+    endloc
+
+// Returns in AC "active" for user IO (M39 p68-69, and zeus.ah's ZAK...), made when asked.
+// Bits 1-3 are set unless the user's disk request is under way for that internal file or the file's
+// disk slot is busy (zfact, in core 6).
+// Bit 5 is set while no timer runs.
+// Bit 6 is set while its console's input ring holds a character.
+// Bit 7 is set while a delimiter waits there or the ring is full.
+// Bits 8 and 13 are its break state.
+// Bit 9, the run bit, is set while the user is neither free nor dormant, so START sets it and every
+// stop clears it.
+// Bit 14 is set while any of its display buffers holds a pen hit (zdzak), which is rebuilt.
+// The 7090's, the audio's and the projector's bits are 0.
+// Called via jsp i from zwake and the tick at 17, or via jsp at 16 and 17.
+// IO is not preserved.
+// zxu is left the user.
+    local zxa1, zxa2, zxa3, zxa4, zxa5, zxactx
+zxact,
+    dac zxactx
+    dio zxu
+    lac [ZAKF1+ZAKF2+ZAKF3]
+    dac zxaw
+    ZUP(udst, zxu, zxp)
+    lac i zxp
+    sza i                       // skip when it has a request
+    jmp zxa1
+    sad [ZDDON]                 // skip unless it has ended
+    jmp zxa1
+    ZUP(udif, zxu, zxp)
+    lac i zxp
+    and [3]
+    add [zxafb:ZBEXT]
+    dac zxp
+    lac i zxp
+    cma
+    and zxaw
+    dac zxaw
+zxa1,
+    jsp i [zfact:ZBCHR]
+    lac zxu
+    add [zxtim:ZBEXT]
+    dac zxp
+    lac i zxp
+    sza                         // skip when no timer runs
+    jmp zxa2
+    lac zxaw
+    ior [ZAKTM]
+    dac zxaw
+zxa2,
+    ZUP(ucon, zxu, zxp)
+    lac i zxp
+    spa                         // skip when it has a console
+    jmp zxa3
+    dac zxk
+    ZCUP(cih, zxk, zxp)
+    lac i zxp
+    dac zxlh
+    ZCUP(cit, zxk, zxp)
+    lac i zxp
+    dac zxlt
+    ZRN(zxlt, zxlh, 2*ZIBSZ)
+    sza i                       // skip when a character waits
+    jmp zxa3
+    sad [ZIBSZ]                 // skip unless the ring is full
+    jmp zxa4
+    lac zxaw
+    ior [ZAKCH]
+    dac zxaw
+    ZCUP(ccrf, zxk, zxp)
+    lac i zxp
+    dac zxlh
+    ZCUP(ccrt, zxk, zxp)
+    lac i zxp
+    sad zxlh                    // skip when a delimiter waits
+    jmp zxa3
+zxa4,
+    lac zxaw
+    ior [ZAKCH+ZAKDL]
+    dac zxaw
+zxa3,
+    lac zxu
+    add [zxbst:ZBEXT]
+    dac zxp
+    lac i zxp
+    ior zxaw
+    dac zxaw
+    lio zxu
+    jsp i [zdzak:ZBDSV]
+    ior zxaw
+    dac zxaw
+    ZUP(ust, zxu, zxp)
+    lac i zxp
+    sza i                       // skip unless free
+    jmp zxa5
+    sad [ZSDORM]                // skip unless dormant
+    jmp zxa5
+    lac zxaw
+    ior [ZAKRN]
+    dac zxaw
+zxa5,
+    lac zxaw
+    jmp i zxactx
+
+zxactx, 0
+
+// An internal file's bit of "active", by the file, 1-3, and 0 for a privileged program's request.
+zxafb,
+    0; ZAKF1; ZAKF2; ZAKF3
+    endloc
+
+// Returns AC not 0 when a bit of user IO's "active" shows through its wait mask (M39 p69).
+// Called via jsp i from zwake at 17, or via jsp at 16 and 17.
+// IO is not preserved.
+// zxu is left the user.
+    local zxwmx
+zxwmk,
+    dac zxwmx
+    jsp zxact
+    dac zxaw
+    ZUP(uwmk, zxu, zxp)
+    lac i zxp
+    and zxaw
+    jmp i zxwmx
+
+zxwmx, 0
+    endloc
+
+// Does the tick's look at the running program, user IO, in core.
+// Returns AC 0 when its wait mask lacks the run bit and no bit of its "active" shows through the
+// mask, and the tick then dismisses it.
+// Otherwise gives its pseudo breaks on the tick's words 74-76 (zxbev) and returns AC 1.
+// A mask with the run bit always shows it, the program being started.
+// Called via jsp i from the tick, level 17, while no swap is under way.
+// IO is not preserved.
+    local zxr1, zxrnx
+zxrun,
+    dac zxrnx
+    dio zxu
+    ZUP(uwmk, zxu, zxp)
+    lac i zxp
+    and [ZAKRN]
+    sza                         // skip unless the mask has the run bit
+    jmp zxr1
+    lio zxu
+    jsp zxwmk
+    sza i                       // skip when a bit shows
+    jmp i zxrnx
+zxr1,
+    lio [074]
+    jsp zxbev
+    law 1
+    jmp i zxrnx
+
+zxrnx, 0
+    endloc
+
+// Gives the pseudo sequence breaks of the program in core, user zcur.
+// IO points into bank 0 at the program's AC, PC word and IO, the trap's 70, the tick's 74, or zgo's
+// zgac.
+// In the mode and not in a break, the program's edges are taken (zxbtk), and when one shows through
+// its break mask the break is given (zxbgv).
+// In a break the edges wait.
+// Out of the mode they are left for esm to drop.
+// Called via jsp i from zgo, at level 4, 16 or 17, or via jsp at 16 and 17.
+// AC and IO are not preserved.
+    local zxbex
+zxbev,
+    dac zxbex
+    dio zxvrg
+    lac i [zcur:ZBEXEC]
+    dac zxvu
+    add [zxbst:ZBEXT]
+    dac zxvp
+    lac i zxvp
+    sas [ZAKSM]                 // skip in the mode and not in a break
+    jmp i zxbex
+    jsp zxbtk
+    dac zxve
+    lac zxvu
+    add [zxbmk:ZBEXT]
+    dac zxvp
+    lac i zxvp
+    and zxve
+    sza i                       // skip when an edge shows through the mask
+    jmp i zxbex
+    jsp zxbgv
+    jmp i zxbex
+
+zxbex, 0
+    endloc
+
+// Takes user zxvu's edges.
+// Returns AC ZAKTM when its timer ran out since the last take, with ZAKCH and ZAKDL when its
+// console's counts moved.
+// The counts seen are brought to those read and the timer's mark is cleared.
+// A count is read once, so a level 12 between the read and the write loses nothing.
+// Called via jsp at level 4, 16 or 17.
+// IO is not preserved.
+    local zxk1, zxk2, zxk3, zxbtx
+zxbtk,
+    dap zxbtx
+    dzm zxve
+    lac zxvu
+    add [zxbtm:ZBEXT]
+    dac zxvp
+    lac i zxvp
+    sza i                       // skip when the timer ran out
+    jmp zxk1
+    dzm i zxvp
+    lac [ZAKTM]
+    dac zxve
+zxk1,
+    ZUP(ucon, zxvu, zxvp)
+    lac i zxvp
+    spa                         // skip when it has a console
+    jmp zxk3
+    dac zxvk
+    add [zxcef:ZBCON]
+    dac zxvp
+    lac i zxvp
+    dac zxvn
+    lac zxvk
+    add [zxcse:ZBCON]
+    dac zxvq
+    lac zxvn
+    sad i zxvq                  // skip when it moved
+    jmp zxk2
+    dac i zxvq
+    lac zxve
+    ior [ZAKCH]
+    dac zxve
+zxk2,
+    lac zxvk
+    add [zxcde:ZBCON]
+    dac zxvp
+    lac i zxvp
+    dac zxvn
+    lac zxvk
+    add [zxcsd:ZBCON]
+    dac zxvq
+    lac zxvn
+    sad i zxvq                  // skip when it moved
+    jmp zxk3
+    dac i zxvq
+    lac zxve
+    ior [ZAKDL]
+    dac zxve
+zxk3,
+    lac zxve
+zxbtx,
+    jmp .
+    endloc
+
+// Gives the break to user zxvu, in core, its registers at zxvrg in bank 0 (M39 p96).
+// Its AC, PC word and IO go to its words 0-2.
+// Its PC word is set to its location 3 with overflow and extend mode off, and ZAKBR is set.
+// Called via jsp at level 4, 16 or 17.
+// AC is not preserved, IO is preserved.
+    local zxbgx
+zxbgv,
+    dap zxbgx
+    lac zxvrg
+    dac zxvp
+    lac i zxvp
+    dac i [ZBUSER<<0d12]
+    idx zxvp
+    lac i zxvp
+    dac i [(ZBUSER<<0d12)+1]
+    lac [(ZBUSER<<0d12)+3]
+    dac i zxvp
+    idx zxvp
+    lac i zxvp
+    dac i [(ZBUSER<<0d12)+2]
+    lac zxvu
+    add [zxbst:ZBEXT]
+    dac zxvp
+    lac i zxvp
+    ior [ZAKBR]
+    dac i zxvp
+zxbgx,
+    jmp .
+    endloc
+
+// Sets user zxu's delimiter table to standard table IO (zxdst), 0 to ZDTN-1.
+// The number is in IO, since jsp takes AC.
+// A privileged program has no table, and nothing is done for it.
+// Called via jsp at level 16.
+// AC and IO are not preserved.
+    local zxd1, zxdsx
+zxdlc,
+    dap zxdsx
+    dio zxdsa
+    lac zxdsa
+    ral 3s
+    add [zxdst:ZBEXT]
+    dac zxdsa
+    lac zxu
+    sub [ZNUSER]
+    sma                         // skip for a program
+    jmp zxdsx
+    lac zxu
+    ral 3s
+    add [zxdlt:ZBEXT]
+    dac zxdsb
+    law i ZDLWD
+    dac zxdsn
+zxd1,
+    lac i zxdsa
+    dac i zxdsb
+    idx zxdsa
+    idx zxdsb
+    isp zxdsn
+    jmp zxd1
+zxdsx,
+    jmp .
+    endloc
+
+// Carries out user (M39 p67), the program's drum track, its user number, into its IO.
+zxusr,
+    ZUP(ufld, zxu, zxp)
+    lac i zxp
+    dac i [072]
+    jmp i [ztpx:ZBEXEC]
+
+// Carries out drum (M39 p64-65).
+// The three words at the program's IO are dia's, dwc's and dcl's.
+// They are served as a privileged program's transfer is (zcdc1), the program waiting past the call
+// for its end.
+// The dcl word must lie in the user bank.
+// A write, dwc's bit 0, must be on the program's own track.
+// There must be at least one of a read and a write.
+// Otherwise the call is illegal.
+    local zxd5
+zxdrm,
+    lio [3]
+    jsp zxblk
+    lac i zxsq
+    dac zxdiv
+    idx zxsq
+    lac i zxsq
+    dac zxdwv
+    idx zxsq
+    lac i zxsq
+    dac zxdcv
+    sub [ZBUSER<<0d12]
+    spa                         // skip from the user bank's first word
+    jmp zxill
+    sub [010000]
+    sma                         // skip within the user bank
+    jmp zxill
+    lac zxdiv
+    ior zxdwv
+    sma                         // skip for a read or a write
+    jmp zxill
+    lac zxdwv
+    sma                         // skip for a write
+    jmp zxd5
+    rar 6s
+    rar 6s
+    and [037]
+    dac zxnv
+    ZUP(ufld, zxu, zxp)
+    lac i zxp
+    sas zxnv                    // skip for the program's own track
+    jmp zxill
+zxd5,
+    lac zxdiv
+    dac i [zdxi:ZBEXEC]
+    lac zxdwv
+    dac i [zdxw:ZBEXEC]
+    lac zxdcv
+    jmp i [zcdc1:ZBEXEC]
+    endloc
+
+// Carries out creq (M39 p104-105).
+// It asks for core five for the program alone, IO -0, or for the user numbers at its IO, ended by
+// -0.
+// Each number must be a user logged in, and the caller's must be among them.
+// The call is granted when core five is free.
+// Each member's bit is then taken from its mask, the caller is the requester, and core five is
+// cleared from the zero track.
+// The program waits past the skip for the clear's end (zcdc1).
+// When a group holds core five, the call returns without the skip.
+// A word out of range, or a caller not an ordinary user, makes the call illegal.
+// While the drum exchanges a display buffer for the tick, the program first waits on the call
+// (zcdcw, in bank 0), since the grant comes before zcdc1's check.
+    local zxc5, zxc6, zxc7
+zxcrq,
+    lac i [zdxu:ZBEXEC]
+    sma                         // skip when the drum is free
+    jmp i [zcdcw:ZBEXEC]
+    lac zxu
+    sub [ZNUSER]
+    sma                         // skip for an ordinary user
+    jmp zxill
+    lac i [072]
+    sas [ZMZERO]                // skip for the program alone
+    jmp zxc5
+    lac zxbow+ZBCF
+    sma                         // skip when core five is free
+    jmp i [ztpx:ZBEXEC]
+    lac zxu
+    dac zxk
+    jsp zx5in
+    jmp zxc7
+zxc5,
+    law 1
+    dac zxl5f
+    jsp zxl5
+    lac zxl5o
+    sza i                       // skip when the caller is among them
+    jmp zxill
+    lac zxbow+ZBCF
+    sma                         // skip when core five is free
+    jmp i [ztpx:ZBEXEC]
+    lac zxl5a
+    dac zxsq
+zxc6,
+    lac i zxsq
+    sad [ZMZERO]                // skip until the list's end
+    jmp zxc7
+    dac zxk
+    jsp zx5in
+    idx zxsq
+    jmp zxc6
+zxc7,
+    lac zxu
+    dac zxbow+ZBCF
+    jsp zxskp
+    lac [drmrd | (ZFZRO<<0d12)]
+    dac i [zdxi:ZBEXEC]
+    dzm i [zdxw:ZBEXEC]         // count 0 and no write, so the entire track is read only
+    lac [ZBCF<<0d12]
+    jmp i [zcdc1:ZBEXEC]
+    endloc
+
+// Carries out crel (M39 p105), from core five's requester only.
+// IO -0 frees the entire group, as does a list at its IO, ended by -0, holding the requester's
+// number.
+// Any other list drops its members.
+// When the group is freed the requester's mask is entered again, for its return, or no bank is
+// protected for a privileged requester.
+// The requester's disk requests on core five are ended first.
+// The program waits on the call while a slot of its names core five, as bare waits for a slot's
+// request.
+// A word out of range, or any other caller, makes the call illegal.
+    local zxl6, zxl7, zxl8, zxl9
+zxcrl,
+    lac zxbow+ZBCF
+    sas zxu                     // skip from the requester
+    jmp zxill
+    lac i [072]
+    sad [ZMZERO]                // skip unless the whole group
+    jmp zxl8
+    dzm zxl5f
+    jsp zxl5
+    lac zxl5o
+    sza                         // skip unless the requester is among them
+    jmp zxl8
+    lac zxl5a
+    dac zxsq
+zxl6,
+    lac i zxsq
+    sad [ZMZERO]                // skip until the list's end
+    jmp i [ztpx:ZBEXEC]
+    dac zxk
+    jsp zx5ot
+    idx zxsq
+    jmp zxl6
+zxl8,
+    lio zxu
+    jsp i [zm5sl:ZBCON]
+    sza i                       // skip while a disk slot of its names core five
+    jmp zxl7
+    law ZWDSK
+    jmp i [ztwt:ZBEXEC]
+zxl7,
+    jsp zx5fr
+    ZUP(uprv, zxu, zxp)
+    cli
+    lac i zxp
+    sza                         // skip unless privileged, when no bank is protected
+    jmp zxl9
+    ZUP(umsk, zxu, zxp)
+    lio i zxp
+zxl9,
+    erm
+    jmp i [ztpx:ZBEXEC]
+    endloc
+
+// Carries out cwho (M39 p106), core five's requester into the program's IO, -0 when core five is
+// free.
+zxcwh,
+    lac zxbow+ZBCF
+    spa                         // skip when it is held
+    lac [ZMZERO]
+    dac i [072]
+    jmp i [ztpx:ZBEXEC]
+
+// Checks a list of user numbers at the program's IO, a 12-bit pointer, ended by -0.
+// Its address in the user bank goes into zxl5a, and zxl5o is 1 when the caller zxu is among them,
+// else 0.
+// Each number must be an ordinary user's, logged in when zxl5f is 1.
+// The list must hold at most ZNUSER of them and end within the program's 4K.
+// Otherwise the call is illegal, and the routine never returns.
+// Called via jsp at level 16.
+// AC is not preserved, IO is preserved.
+// zxk, zxp and zxsq are not preserved.
+    local zxv1, zxv2, zxv3, zxv4, zxvx
+zxl5,
+    dap zxvx
+    dzm zxl5o
+    law i ZNUSER+1
+    dac zxl5n
+    lac i [072]
+    and [07777]
+    ior [ZBUSER<<0d12]
+    dac zxl5a
+    dac zxsq
+zxv1,
+    lac i zxsq
+    sad [ZMZERO]                // skip until the list's end
+    jmp zxvx
+    spa                         // skip when not negative
+    jmp zxill
+    dac zxk
+    sub [ZNUSER]
+    sma                         // skip for an ordinary user's number
+    jmp zxill
+    isp zxl5n
+    jmp zxv2
+    jmp zxill
+zxv2,
+    lac zxl5f
+    sza i                       // skip when the user must be logged in
+    jmp zxv3
+    ZUP(ust, zxk, zxp)
+    lac i zxp
+    sza i                       // skip when logged in
+    jmp zxill
+zxv3,
+    lac zxk
+    sas zxu                     // skip for the caller
+    jmp zxv4
+    law 1
+    dac zxl5o
+zxv4,
+    idx zxsq
+    and [07777]
+    sza                         // skip when the list ran past the 4K
+    jmp zxv1
+    jmp zxill
+zxvx,
+    jmp .
+    endloc
+
+// Moves the program's saved PC, at 71, past a skip, within its bank.
+// Called via jsp at level 16.
+// AC is not preserved, IO is preserved.
+    local zxskx
+zxskp,
+    dap zxskx
+    lac i [071]
+    and [07777]
+    add [1]
+    and [07777]
+    dac zxsk1
+    lac i [071]
+    and [0770000]
+    ior zxsk1
+    dac i [071]
+zxskx,
+    jmp .
+    endloc
+
+// Finds the block of IO words at the program's IO.
+// Its address in the program's 4K goes into zxsad, and its address in the user bank into zxsq.
+// A block not within the 4K makes the call illegal, and the routine never returns.
+// Called via jsp from a call, at level 16.
+// AC is not preserved, IO is preserved.
+    local zxbkx
+zxblk,
+    dap zxbkx
+    dio zxbn
+    lac i [072]
+    and [7777]
+    dac zxsad
+    add zxbn
+    sub [010001]
+    sma                         // skip when it ends within the 4K
+    jmp zxill
+    lac zxsad
+    ior [ZBUSER<<0d12]
+    dac zxsq
+zxbkx,
+    jmp .
+    endloc
+
+// Carries out time (M39 p65-66).
+// The minutes since the start, zmins, go into the program's AC, and the clock's millisecond count,
+// which wraps each minute, into its IO.
+// The count is read on both sides of the minutes, and the read is made again when the count wrapped
+// between, so the pair never goes back.
+zxtme,
+    rck
+    dio zxtr1
+    lac i [zmins:ZBEXEC]
+    dac i [070]
+    rck
+    dio i [072]
+    lac i [072]
+    sub zxtr1
+    spa                         // skip unless the count wrapped meanwhile
+    jmp zxtme
+    jmp i [ztpx:ZBEXEC]
+
+// Carries out date (M39 p66-67) and sdat (M39 p93).
+// date puts memo 39's date (zxdt) into the four words at the program's IO, all spaces until a date
+// is set.
+// sdat makes the four words at the program's IO memo 39's date.
+    local zxd1, zxd2
+zxdte,
+    lio [ZDTWD]
+    jsp zxblk
+    lac [zxdt:ZBEXT]
+    dac zxp
+    law i ZDTWD
+    dac zxk
+zxd1,
+    lac i zxp
+    dac i zxsq
+    idx zxp
+    idx zxsq
+    isp zxk
+    jmp zxd1
+    jmp i [ztpx:ZBEXEC]
+
+zxsdt,
+    lio [ZDTWD]
+    jsp zxblk
+    lac [zxdt:ZBEXT]
+    dac zxp
+    law i ZDTWD
+    dac zxk
+zxd2,
+    lac i zxsq
+    dac i zxp
+    idx zxp
+    idx zxsq
+    isp zxk
+    jmp zxd2
+    jmp i [ztpx:ZBEXEC]
+    endloc
+
+// Carries out sttm and rdtm (M39 p94).
+// sttm sets memo 39's time of day from the program's AC, the hour 0-23, and IO, the minute 0-59.
+// Out of range, the call is illegal.
+// rdtm puts the time of day into the program's AC, the hour, and IO, the minute.
+// It reads the time again when the minute's break changed it meanwhile.
+zxstt,
+    lac i [070]
+    spa                         // skip when not negative
+    jmp zxill
+    sub [0d24]
+    sma                         // skip for an hour of the day
+    jmp zxill
+    lac i [072]
+    spa                         // skip when not negative
+    jmp zxill
+    sub [0d60]
+    sma                         // skip for a minute of the hour
+    jmp zxill
+    lac i [070]
+    dac zxtdh
+    lac i [072]
+    dac zxtdm
+    jmp i [ztpx:ZBEXEC]
+
+zxrdt,
+    lac i [zmins:ZBEXEC]
+    dac zxtr1
+    lac zxtdh
+    dac i [070]
+    lac zxtdm
+    dac i [072]
+    lac i [zmins:ZBEXEC]
+    sas zxtr1                   // skip unless a minute passed meanwhile
+    jmp zxrdt
+    jmp i [ztpx:ZBEXEC]
+
+// Serves the minute's break, entered from bank 0's zmin.
+// Counts the minute, and a console minute for every user with a program and for every console bound
+// to one (M39 p32).
+// Reads the date (zclk).
+// Entered by jmp i at level 15, extend mode on.
+// Leaves by jmp i to bank 0's zmnx, which dismisses the break.
+    local zmn1, zmn2, zmn3, zmn4, zmu, zmp
+zxmin,
+    idx i [zmins:ZBEXEC]
+    jsp zclk
+    dzm zmu
+zmn1,
+    ZUP(ust, zmu, zmp)
+    lac i zmp
+    sza i                       // skip when the user has a program
+    jmp zmn2
+    ZUP(umin, zmu, zmp)
+    idx i zmp
+zmn2,
+    idx zmu
+    sas [ZUSERS]
+    jmp zmn1
+    dzm zmu
+zmn3,
+    ZCUP(cusr, zmu, zmp)
+    lac i zmp
+    spa                         // skip when bound to a program
+    jmp zmn4
+    ZCUP(cmin, zmu, zmp)
+    idx i zmp
+zmn4,
+    idx zmu
+    sas [ZNCON]                 // skip when every console is done
+    jmp zmn3
+    jmp i [zmnx:ZBEXEC]
+
+zmu, 0
+zmp, 0
+    endloc
+
+// Reads the Chrono-Log clock, IOT 70, into the date and time words of bank 1, ZDATW and ZTODW.
+// A build with ZCHRONO 0 writes 0.
+// Then makes memo 39's date and time of day from them (zxclk).
+// Called via jsp i from zinit, or jsp from zxmin, extend mode on, zmins already counted.
+// AC and IO are not preserved.
+    local zckx
+zclk,
+    dac zckx
+#if ZCHRONO
+    iot 70
+#else
+    cla
+    cli
+#endif
+    dac i [ZTODW | 010000]
+    dio i [ZDATW | 010000]
+    jsp zxclk
+    jmp i zckx
+
+zckx, 0
+    endloc
+
+// Makes memo 39's date and time of day (M39 p66, p93-94), when Zeus starts and at each minute's
+// break, after zclk has read the clock into bank 1.
+// At the start there is no date and the time is 0:00.
+// With the Chrono-Log (ZCHRONO), both are made from its words, the date only when its month is
+// 1-12, so what sdat or sttm set holds until the next minute.
+// Without it, the time goes a minute on at each break, wrapping at midnight, and the date is as
+// sdat left it.
+// Called via jsp from zclk, at level 15 or with breaks off, extend mode on.
+// AC and IO are not preserved.
+    local zxc1, zxc2, zxckx
+zxclk,
+    dac zxckx
+    lac i [zmins:ZBEXEC]
+    sza                         // skip at the start
+    jmp zxc1
+    dzm zxtdh
+    dzm zxtdm
+zxc1,
+#if ZCHRONO
+    lac i [ZTODW | 010000]
+    rar 9s
+    rar 4s
+    and [037]                   // the hour, bits 0-4
+    dac zxtdh
+    lac i [ZTODW | 010000]
+    rar 6s
+    and [077]                   // the minute, bits 6-11
+    dac zxtdm
+    lac i [ZDATW | 010000]
+    rar 9s
+    rar 5s
+    and [017]                   // the month, bits 0-3
+    dac zxcm
+    sza i                       // skip for a month
+    jmp i zxckx
+    sub [0d13]
+    sma                         // skip for 1-12
+    jmp i zxckx
+    jsp zxmkd
+#else
+    lac i [zmins:ZBEXEC]
+    sza i                       // skip after the start
+    jmp i zxckx
+    idx zxtdm
+    sas [0d60]                  // skip at the hour
+    jmp i zxckx
+    dzm zxtdm
+    idx zxtdh
+    sas [0d24]                  // skip at midnight
+    jmp i zxckx
+    dzm zxtdh
+#endif
+    jmp i zxckx
+
+zxckx, 0
+    endloc
+
+#if ZCHRONO
+// Makes memo 39's date, "dd mmmm yyyy" in Philco characters three a word, as "20 ", "apr", ". 1",
+// "966" (M39 p66).
+// It comes from the Chrono-Log's date word in bank 1, its month already in zxcm, 1-12.
+// The day is in bits 4-8, and the year from 2000 in bits 9-17.
+// Called via jsp from zxclk.
+// AC and IO are not preserved.
+    local zxmx
+zxmkd,
+    dap zxmx
+    lac i [ZDATW | 010000]
+    rar 9s
+    and [037]
+    dac zxdv
+    lio [0d10]
+    jsp zxdgt
+    ral 6s
+    dac zxdw1
+    lac zxdv
+    add [010]
+    ior zxdw1
+    ral 6s                      // a space last
+    dac zxdt
+    lac zxcm
+    sub [1]
+    ral 1s
+    add [zxmt:ZBEXT]
+    dac zxp
+    lac i zxp
+    dac zxdt+1
+    idx zxp
+    lac i zxp
+    ral 6s
+    ral 6s                      // the month's fourth character first, then a space
+    dac zxdw1
+    lac i [ZDATW | 010000]
+    and [0777]
+    add [0d2000]
+    dac zxdv
+    lio [0d1000]
+    jsp zxdgt
+    ior zxdw1
+    dac zxdt+2
+    lio [0d100]
+    jsp zxdgt
+    ral 6s
+    dac zxdw1
+    lio [0d10]
+    jsp zxdgt
+    ior zxdw1
+    ral 6s
+    dac zxdw1
+    lac zxdv
+    add [010]
+    ior zxdw1
+    dac zxdt+3
+zxmx,
+    jmp .
+    endloc
+
+// Returns in AC the Philco digit of zxdv's place in IO, a power of ten.
+// zxdv is left the rest.
+// Called via jsp.
+// AC is the result, IO is preserved.
+    local zxg1, zxg2, zxgx
+zxdgt,
+    dap zxgx
+    dio zxdp
+    law 010                     // Philco's 0, which 1-9 follow
+    dac zxdc
+zxg1,
+    lac zxdv
+    sub zxdp
+    spa                         // skip while the place goes in
+    jmp zxg2
+    dac zxdv
+    idx zxdc
+    jmp zxg1
+zxg2,
+    lac zxdc
+zxgx,
+    jmp .
+    endloc
+#endif
+
+// Carries out bare (M39 p77-78), the disk read outside the files, for any program, and bdsk
+// (M39 p84), the write, for a privileged one.
+// The five words at the program's IO (zeus.ah's ZBAWD) are checked.
+// They are then read or written by one request in the disk service's request words (zeus1301.am1).
+// The program waits with its PC on the call, which it gives again when the tick wakes it.
+// A request ended is collected, and IO gets 0 when every word was moved, or the request's result.
+// A word out of range makes the call illegal.
+// The call does not skip.
+    local zxk0, zxk1, zxk2, zxk3, zxk4, zxkw, zxkx
+zxbdsk,
+    ZUP(uprv, zxu, zxp)
+    lac i zxp
+    sza i                       // skip when privileged
+    jmp i [zcill:ZBEXEC]
+    law 1
+    jmp zxk0
+zxbare,
+    cla
+zxk0,
+    dac zxkop
+    lio [ZBAWD]
+    jsp zxblk
+    lac i zxsq
+    dac zxkmd
+    spa                         // skip when not negative
+    jmp zxill
+    sub [ZDMODS]
+    sma                         // skip for a module installed
+    jmp zxill
+    idx zxsq
+    lac i zxsq
+    dac zxktk
+    spa                         // skip when not negative
+    jmp zxill
+    sub [0d10000]
+    sma                         // skip for a track 0-9999
+    jmp zxill
+    idx zxsq
+    lac i zxsq
+    dac zxkrc
+    spa                         // skip when not negative
+    jmp zxill
+    sub [ZDRTK+1]
+    sma                         // skip for 0, the entire track, to the last record
+    jmp zxill
+    idx zxsq
+    lac i zxsq
+    and [7777]
+    dac zxkad
+    idx zxsq
+    lac i zxsq
+    dac zxkct
+    spa                         // skip when not negative
+    jmp zxill
+    sza i                       // skip when above 0
+    jmp zxill
+
+// The words from the first record to the track's end are found.
+// The count must be at most those, and the area must lie within the 4K.
+    lac zxkrc
+    sza i                       // skip for a record named
+    law 1
+    dac zxkr0
+    dac zxkrq
+    cla
+zxk1,
+    add [ZDRWD]
+    dac zxkmx
+    idx zxkrq
+    sub [ZDRTK+1]
+    sza                         // skip past the last record
+    jmp zxk2
+    jmp zxk3
+zxk2,
+    lac zxkmx
+    jmp zxk1
+zxk3,
+    lac zxkmx
+    sub zxkct
+    spa                         // skip when the count fits the track
+    jmp zxill
+    lac zxkad
+    add zxkct
+    sub [010001]
+    sma                         // skip when the area ends within the 4K
+    jmp zxill
+
+// With no request yet, one is made.
+// A request ended is collected, and one under way is waited on.
+    ZUP(udst, zxu, zxp)
+    lac i zxp
+    sza i                       // skip when it has a request
+    jmp zxk4
+    sas [ZDDON]                 // skip when it has ended
+    jmp zxkw
+    ZUP(udif, zxu, zxbp)
+    lac i zxbp
+    spa                         // skip unless a disk slot's, which the tick collects (zfstk)
+    jmp zxkw
+    dzm i zxp
+    ZUP(udrs, zxu, zxp)
+    lac i zxp
+    jmp zxkx
+
+// The request is for all the words.
+zxk4,
+    ZUP(udop, zxu, zxp)
+    lac zxkop
+    dac i zxp
+    ZUP(udmd, zxu, zxp)
+    lac zxkmd
+    dac i zxp
+    ZUP(udtk, zxu, zxp)
+    lac zxktk
+    dac i zxp
+    ZUP(udrc, zxu, zxp)
+    lac zxkr0
+    dac i zxp
+    ZUP(udct, zxu, zxp)
+    lac zxkct
+    dac i zxp
+    ZUP(udad, zxu, zxp)
+    lac zxkad
+    dac i zxp
+    ZUP(udif, zxu, zxp)
+    dzm i zxp
+    ZUP(udrs, zxu, zxp)
+    dzm i zxp
+    ZUP(udst, zxu, zxp)
+    law ZDQUE
+    dac i zxp
+    idx i [zdkqn:ZBEXEC]        // after the store, so level 2's count never misses it
+    isb (ZCHDSK<<6)
+zxkw,
+    law ZWDSK
+    jmp i [ztwt:ZBEXEC]
+
+// The request is done, or failed.
+// IO is its result, 0 when every word was moved.
+zxkx,
+    dac i [072]
+    jmp i [ztpx:ZBEXEC]
+    endloc
+
+// Carries out slve and unsl (M39 p99-100).
+// The console in the program's IO is slaved, or released from the slave state, as SLAVE and UNSLAVE
+// do for the Interpreter.
+// A console that is not the user's makes the call illegal.
+// For slve, so does the last of the user's consoles not slaved, and for unsl, a console not slaved.
+// The calls do not skip.
+zxslve,
+    jsp zxmcn
+    jsp zxosl
+    sza i                       // skip when another of the user's is not slaved
+    jmp zxill
+    ZCUP(cslv, zxn, zxp)
+    law 1
+    dac i zxp
+    jmp i [ztpx:ZBEXEC]
+
+zxunsl,
+    jsp zxmcn
+    ZCUP(cslv, zxn, zxp)
+    lac i zxp
+    sza i                       // skip when slaved
+    jmp zxill
+    dzm i zxp
+    jmp i [ztpx:ZBEXEC]
+
+// Finds the console in the program's IO, memo 39's number, and puts its channel into zxn.
+// The program must be an ordinary user's, zxu, and the console one of the user's.
+// Otherwise the call is illegal, and the routine never returns.
+// Called via jsp from slve or unsl, at level 16.
+// AC and IO are not preserved.
+    local zxmcx
+zxmcn,
+    dap zxmcx
+    lac zxu
+    sub [ZNUSER]
+    sma                         // skip for an ordinary user
+    jmp zxill
+    lio i [072]
+    jsp zxtcn
+    dac zxn
+    spa                         // skip for a console here
+    jmp zxill
+    lio zxn
+    jsp zxowi
+    sza i                       // skip when the user owns it
+    jmp zxill
+zxmcx,
+    jmp .
+    endloc
+
+// Returns AC 1 when user zxu owns a console besides zxn that is not slaved, else AC 0.
+// Called via jsp at level 16.
+// AC and IO are not preserved.
+    local zxo1, zxo2, zxo9, zxosx
+zxosl,
+    dap zxosx
+    dzm zxk
+zxo1,
+    lac zxk
+    sad zxn                     // skip unless the console named
+    jmp zxo2
+    add [zxown:ZBCON]
+    dac zxp
+    lac i zxp
+    sas zxu                     // skip when the user owns it
+    jmp zxo2
+    ZCUP(cslv, zxk, zxp)
+    lac i zxp
+    sza i                       // skip when slaved
+    jmp zxo9
+zxo2,
+    idx zxk
+    sas [ZNCON]                 // skip when every console is done
+    jmp zxo1
+    cla
+    jmp zxosx
+zxo9,
+    law 1
+zxosx,
+    jmp .
+    endloc
+
+// Carries out sapt (M39 p100-102).
+// A bit of the switchboard or permission table is set, reset or read for the program's user, under
+// the rules of the Interpreter's SET, RESET and READ (zxswc).
+// IO points to six words (zeus.ah's ZSA...).
+// READ's bit, 1 or 0, goes into the program's IO.
+// A word out of range, or a setting the user may not make, makes the call illegal.
+// The call does not skip.
+    local zxa1, zxa2, zxa3, zxa4, zxa5, zxa6, zxa7, zxa8, zxa9, zxsfq
+zxsapt,
+    lac zxu
+    sub [ZNUSER]
+    sma                         // skip for an ordinary user
+    jmp zxill
+    lio [6]
+    jsp zxblk
+    lac i zxsq
+    dac zxop
+    spa                         // skip when not negative
+    jmp zxill
+    sub [ZSARD+1]
+    sma                         // skip for reset, set or read
+    jmp zxill
+    idx zxsq
+    lac i zxsq
+    sza i                       // skip for the permission table
+    jmp zxa1
+    sas [1]                     // skip for the permission table
+    jmp zxill
+    lac [zxpt:ZBCON]
+    jmp zxa2
+zxa1,
+    lac [zxst:ZBCON]
+zxa2,
+    dac zxbt
+
+// The row is a keyboard's, its console's number, or a program's.
+    idx zxsq
+    lac i zxsq
+    dac zxsk
+    idx zxsq
+    lac i zxsq
+    dac zxnv
+    jsp zxsrc
+    dac zxbr
+
+// The column is an input buffer's, a program's, or an output buffer's, a console's printer.
+    idx zxsq
+    lac i zxsq
+    sza i                       // skip for an output column
+    jmp zxa3
+    sas [1]                     // skip for an output column
+    jmp zxill
+    dzm zxsk
+    jmp zxa4
+zxa3,
+    law 1
+    dac zxsk
+zxa4,
+    idx zxsq
+    lac i zxsq
+    dac zxnv
+    jsp zxsrc
+    dac zxbc
+
+// READ may read any bit.
+// Otherwise the row's owner changes a switchboard bit, and sets it only over its permission, and
+// the column's owner changes a permission bit.
+    lac zxop
+    sad [ZSARD]                 // skip unless READ
+    jmp zxa8
+    lac zxbt
+    sas [zxst:ZBCON]            // skip for the switchboard table
+    jmp zxa5
+    lio zxbr
+    jmp zxa6
+zxa5,
+    lio zxbc
+zxa6,
+    jsp i [zdown:ZBDSV]
+    sza i                       // skip when the user may change it
+    jmp zxill
+    lac zxop
+    sad [ZSARST]                // skip unless RESET
+    jmp zxa7
+    lac zxbt
+    sas [zxst:ZBCON]            // skip for the switchboard table
+    jmp zxa9
+    lac [zxpt:ZBCON]
+    dac zxbt
+    jsp zxbg
+    sza i                       // skip when permitted
+    jmp zxill
+    lac [zxst:ZBCON]
+    dac zxbt
+zxa9,
+    jsp zxbs
+    jmp zxsfq
+zxa7,
+    jsp zxbz
+
+// When a program's row of the switchboard table changed, its fast path is found again.
+zxsfq,
+    lac zxbt
+    sas [zxst:ZBCON]            // skip for the switchboard table
+    jmp i [ztpx:ZBEXEC]
+    lac zxbr
+    sub [ZNCON]
+    spa                         // skip for a program's row
+    jmp i [ztpx:ZBEXEC]
+    dac zxfu
+    jsp zxfs1
+    jmp i [ztpx:ZBEXEC]
+
+zxa8,
+    jsp zxbg
+    sza                         // skip when clear
+    law 1
+    dac i [072]
+    jmp i [ztpx:ZBEXEC]
+    endloc
+
+// Returns in AC the row or column of the number zxnv.
+// When zxsk is 0 the number is a console's, and AC is its channel for memo 39's number.
+// When zxsk is 1 the number is a program's, and AC is ZNCON plus the number.
+// A number or kind out of range makes the call illegal, and the routine never returns.
+// Called via jsp from sapt, at level 16.
+// IO is preserved.
+    local zxr1, zxsrx
+zxsrc,
+    dap zxsrx
+    lac zxnv
+    spa                         // skip when not negative
+    jmp zxill
+    lac zxsk
+    sza                         // skip for a console
+    jmp zxr1
+    lio zxnv
+    jsp zxtcn
+    spa                         // skip for a console here
+    jmp zxill
+    jmp zxsrx
+zxr1,
+    sas [1]                     // skip for a program
+    jmp zxill
+    lac zxnv
+    sub [ZNUSER]
+    sma                         // skip for a program's number
+    jmp zxill
+    lac zxnv
+    add [ZNCON]
+zxsrx,
+    jmp .
+    endloc
+
+// Does the tick's count of the timers.
+// Each running timer is made less by ZTKMS milliseconds.
+// One that runs out stops, so bit 5 of its user's "active" rises.
+// Its edge is marked for the pseudo breaks (zxbtm), and the user is named for the wake (zwknm), for
+// a program in wait.
+// A reader transfer also counts in zxtmn, and its watch comes first (zhtck, in core 6).
+// Called via jsp i from the tick, level 17, while zxtmn says a timer runs.
+// AC and IO are not preserved.
+    local zxm1, zxm2, zxm3, zxtmx
+zxtmr,
+    dac zxtmx
+    jsp i [zhtck:ZBCHR]
+    dzm zxu
+zxm1,
+    lac zxu
+    add [zxtim:ZBEXT]
+    dac zxp
+    lac i zxp
+    sza i                       // skip when its timer runs
+    jmp zxm3
+    sub [ZTKMS]
+    spa                         // skip unless past 0
+    jmp zxm2
+    sza i                       // skip unless at 0
+    jmp zxm2
+    dac i zxp
+    jmp zxm3
+zxm2,
+    dzm i zxp
+    law i 1
+    add zxtmn
+    dac zxtmn
+    lac zxu
+    add [zxbtm:ZBEXT]
+    dac zxp
+    law 1
+    dac i zxp
+    lsm                         // levels 2 to 12 are held off, since they name users too
+    lio zxu
+    jsp i [zwknm:ZBEXEC]
+    esm
+zxm3,
+    idx zxu
+    sas [ZUSERS]                // skip when every user is done
+    jmp zxm1
+    jmp i zxtmx
+
+zxtmx, 0
+    endloc
+
+// Converts a console's number, memo 39's, in IO to its index in AC.
+// The displays 0 to ZNDPY-1 are indexes ZNTTY on.
+// The teletypes ZTTY0 to ZTTY0+ZNTTY-1 are indexes 0 to ZNTTY-1, the DCS2 channels.
+// Any other number names no console here, and gives ZNIL.
+// Called via jsp at level 16 or 17.
+// IO is preserved.
+    local zxtc9, zxtcx
+zxtcn,
+    dap zxtcx
+    dio zxnv
+    lac zxnv
+    spa                         // skip when not negative
+    jmp zxtc9
+    sub [ZTTY0+ZNTTY]
+    sma                         // skip up to the last teletype's number
+    jmp zxtc9
+    add [ZNTTY]                 // the number less ZTTY0
+    spa                         // skip for a teletype
+    add [ZTTY0+ZNTTY]
+    jmp zxtcx
+zxtc9,
+    lac [ZNIL]
+zxtcx,
+    jmp .
+    endloc
+
+// Makes the character of the program's IO bits 10-17 into a ring entry, for type's and send's
+// caller zxu.
+// The entry goes into zxch, its case ZUTYC's, and AC returns 0.
+// For a case code, ZUTYC is set and AC returns 1, with nothing to send.
+// Called via jsp at level 16.
+// IO is not preserved.
+    local zxh1, zxh2, zxh3, zxchx
+zxtch,
+    dap zxchx
+    lac i [072]
+    and [077]
+    dac zxch
+    sas [ZPLWS]                 // skip on the lower case
+    jmp zxh1
+    ZUP(utyc, zxu, zxp)
+    dzm i zxp
+    law 1
+    jmp zxchx
+zxh1,
+    sas [ZPUPS]                 // skip on the upper case
+    jmp zxh2
+    ZUP(utyc, zxu, zxp)
+    lac [ZCUPR]
+    dac i zxp
+    law 1
+    jmp zxchx
+zxh2,
+    sza i                       // skip unless a space
+    jmp zxh3
+    sad [ZPTAB]
+    jmp zxh3
+    sad [ZPCR]
+    jmp zxh3
+    sad [ZPCALL]
+    jmp zxh3
+    ZUP(utyc, zxu, zxp)
+    lac i zxp
+    ior zxch
+    dac zxch
+zxh3,
+    lac i [072]
+    and [0300]
+    ral 3s
+    ior zxch
+    dac zxch
+    cla
+zxchx,
+    jmp .
+    endloc
+
+// Carries out send (M39 p62-64).
+// The character of the program's IO bits 10-17, as type takes it, goes to the one destination in IO
+// bits 0-8.
+// The permission table must have the bit from the program's row to the destination.
+// A program's input buffer, 0 to ZNUSER-1, is reached through the hand-off ring.
+// A teletype's output buffer, ZSRPG plus its number, is reached through its output ring.
+// The Interpreter's input buffer, 24, needs no permission bit, since the table has no column for it
+// (M39 p19).
+// Its character goes into the program line, by bank 0's zysnd.
+// Any other destination is illegal, and so is a caller not an ordinary user's.
+// A full ring makes the program wait in the call.
+// A console not connected drops the character.
+    local zxn1, zxn2, zxn3
+zxsen,
+    lac zxu
+    sub [ZNUSER]
+    sma                         // skip for an ordinary user
+    jmp zxill
+    lac zxu
+    add [ZNCON]
+    dac zxbr
+    lac [zxpt:ZBCON]
+    dac zxbt
+    lac i [072]
+    rar 9s
+    and [0777]
+    dac zxnv
+    sad [ZSRIP]                 // skip unless the Interpreter's
+    jmp zxn3
+    sub [ZSRPG]
+    sma                         // skip below the teletypes
+    jmp zxn1
+
+// A program's input buffer.
+    lac zxnv
+    sub [ZNUSER]
+    sma                         // skip for a program
+    jmp zxill
+    lac zxnv
+    dac zxlr
+    add [ZNCON]
+    dac zxbc
+    jsp zxbg
+    sza i                       // skip when permitted
+    jmp zxill
+    jsp zxtch
+    sza                         // skip unless a case code
+    jmp i [ztpx:ZBEXEC]
+    jsp zxhpu
+    sza i                       // skip when put
+    jmp zxn2
+    law 1
+    dac i [zoutp:ZBEXEC]
+    jmp i [ztpx:ZBEXEC]
+zxn2,
+    law ZWOUT
+    jmp i [ztwt:ZBEXEC]
+
+// For a teletype's output buffer, AC is its number.
+zxn1,
+    lia
+    jsp zxtcn
+    dac zxbc
+    spa                         // skip for a console here
+    jmp zxill
+    jsp zxbg
+    sza i                       // skip when permitted
+    jmp zxill
+    jsp zxtch
+    sza                         // skip unless a case code
+    jmp i [ztpx:ZBEXEC]
+    lac zxbc
+    dac zxlc
+    jmp zxpo
+
+// In the Interpreter's input buffer a case code sets the case, as for any destination.
+zxn3,
+    jsp zxtch
+    sza                         // skip unless a case code
+    jmp i [ztpx:ZBEXEC]
+    lio zxch
+    jmp i [zysnd:ZBEXEC]
+    endloc
+
+// Puts zxch into the output ring of channel zxlc for the running program zxu, then goes back to the
+// program.
+// A ring with no room makes the program wait in the call for that ring (ZWOUC).
+// A console not connected drops the character.
+// Entered by a jump at level 16.
+zxpo,
+    ZCUP(cst, zxlc, zxp)
+    lac i zxp
+    sza i                       // skip when connected
+    jmp i [ztpx:ZBEXEC]
+    jsp zxpor
+    sza                         // skip when there was no room
+    jmp i [ztpx:ZBEXEC]
+    ZUP(uwtc, zxu, zxp)
+    lac zxlc
+    dac i zxp
+    law ZWOUC
+    jmp i [ztwt:ZBEXEC]
+
+// Puts zxch into the output ring of channel zxlc, connected.
+// Returns AC 1 when put, the output pass asked for, and AC 0 when the ring is full.
+// Called via jsp at level 16.
+// IO is not preserved.
+    local zxpr9, zxprx
+zxpor,
+    dap zxprx
+    ZCUP(coh, zxlc, zxp)
+    lac i zxp
+    dac zxlh
+    ZCUP(cot, zxlc, zxp)
+    lac i zxp
+    dac zxlt
+    ZRN(zxlt, zxlh, 2*ZOBSZ)
+    sad [ZOBSZ]                 // skip unless the ring is full
+    jmp zxpr9
+    ZRA(cob:ZBCRG, ZOBSH, ZOBSZ-1, zxlc, zxlt, zxlr)
+    lac zxch
+    dac i zxlr
+    ZRSTEP(i zxp, 2*ZOBSZ)
+    ZCPSET(zxlc, zxp)
+    lac zxlc
+    sub [ZNTTY-1]
+    sma sza                     // skip for a teletype
+    dac i [zdvrq:ZBDSV]         // the page printers' pass at the next tick
+    law 1
+    dac i [zoutp:ZBEXEC]
+    jmp zxprx
+zxpr9,
+    cla
+zxprx,
+    jmp .
+    endloc
+
+// Finds the teletype zxnv, memo 39's number, and puts its channel into zxlc.
+// Returns in AC the permission table's bit from the program's row to the teletype, not 0 when set.
+// A caller not an ordinary user's, or a number with no teletype here, makes the call illegal, and
+// the routine never returns.
+// Called via jsp at level 16.
+// IO is not preserved.
+    local zxttx
+zxttn,
+    dap zxttx
+    lac zxu
+    sub [ZNUSER]
+    sma                         // skip for an ordinary user
+    jmp zxill
+    lio zxnv
+    jsp zxtcn
+    dac zxlc
+    sub [ZNTTY]
+    sma                         // skip for a teletype, or no console
+    jmp zxill
+    lac zxlc
+    spa                         // skip for a teletype here
+    jmp zxill
+    dac zxbc
+    lac zxu
+    add [ZNCON]
+    dac zxbr
+    lac [zxpt:ZBCON]
+    dac zxbt
+    jsp zxbg
+zxttx,
+    jmp .
+    endloc
+
+// Carries out wtty (M39 p89-90).
+// The ASCII of the program's IO bits 10-17 goes raw into the output ring of the printer in IO bits
+// 4-8.
+// The call is illegal unless the permission table has the bit from the program's row to the
+// printer.
+// 600 in IO bits 9-17 is trck's mark (M39 p92), which is not put in the ring.
+// The mark's place, the ring's tail, is kept and the marks are counted.
+// A full ring makes the program wait in the call until that ring is down to ZOLOW.
+    local zxw2
+zxwty,
+    lac i [072]
+    rar 9s
+    and [037]
+    dac zxnv
+    jsp zxttn
+    sza i                       // skip when permitted
+    jmp zxill
+    lac i [072]
+    and [0777]
+    sas [ZWTMK]                 // skip on the mark
+    jmp zxw2
+    ZCUP(cot, zxlc, zxp)
+    lac i zxp
+    dac zxlt
+    ZCUP(ctkp, zxlc, zxp)
+    lac zxlt
+    dac i zxp
+    ZCUP(ctks, zxlc, zxp)
+    idx i zxp
+    ZCPSET(zxlc, zxp)
+    dac i [zoutp:ZBEXEC]
+    jmp i [ztpx:ZBEXEC]
+zxw2,
+    lac i [072]
+    and [0377]
+    ior [ZRAW]
+    dac zxch
+    jmp zxpo
+    endloc
+
+// Finds whether program zxu may reach the bank named by bits 2-5 of the word in IO.
+// Returns AC 0 when the program is privileged or its mask opens the bank, else not 0.
+// Called via jsp at level 16.
+// IO is preserved.
+    local zxbk1, zxbkx
+zxbkc,
+    dap zxbkx
+    lai
+    rar 9s
+    rar 3s
+    and [017]
+    add [zbbit:ZBEXEC]
+    dac zxp
+    lac i zxp
+    dac zxnv
+    ZUP(uprv, zxu, zxp)
+    lac i zxp
+    sza                         // skip unless privileged
+    jmp zxbk1
+    ZUP(umsk, zxu, zxp)
+    lac i zxp
+    and zxnv
+    jmp zxbkx
+zxbk1,
+    cla
+zxbkx,
+    jmp .
+    endloc
+
+// Carries out bttc (M39 p102-103).
+// The three words at the program's IO are the printer, a 15-bit address and a count.
+// The characters are at the address, a word each, its low 8 bits.
+// As many as the printer's output ring takes are put as wtty puts them.
+// The address and count are moved on in the words, and the call skips when the count is 0.
+// A count not above 0 skips immediately.
+// Each word must be in a bank the program may reach, and the printer one wtty may write, or the
+// call is illegal.
+// With no room for one, the program waits in the call until the ring is down to ZOLOW.
+// With no console connected to the printer every character is dropped immediately.
+    local zxb1, zxb8, zxb9
+zxbtc,
+    lio [3]
+    jsp zxblk
+    lac i zxsq
+    dac zxnv
+    jsp zxttn
+    sza i                       // skip when permitted
+    jmp zxill
+    idx zxsq
+    lac i zxsq
+    and [077777]
+    dac zxsad
+    idx zxsq
+    lac i zxsq
+    dac zxscn
+    spa                         // skip when not negative
+    jmp zxb9
+    sza i                       // skip above 0
+    jmp zxb9
+    dzm zxsr
+    ZCUP(cst, zxlc, zxp)
+    lac i zxp
+    sza                         // skip when not connected
+    jmp zxb1
+    lac zxsad                   // every character dropped
+    add zxscn
+    and [077777]
+    dac zxsad
+    dzm zxscn
+    jmp zxb8
+zxb1,
+    lio zxsad
+    jsp zxbkc
+    sza                         // skip when the bank is the program's to read
+    jmp zxill
+    lac i zxsad
+    and [0377]
+    ior [ZRAW]
+    dac zxch
+    jsp zxpor
+    sza i                       // skip when put
+    jmp zxb8
+    idx zxsr
+    idx zxsad
+    and [077777]
+    dac zxsad
+    lac zxscn
+    sub [1]
+    dac zxscn
+    sza                         // skip when all are sent
+    jmp zxb1
+
+// The words are moved on, and the call goes past the skip when all are sent.
+zxb8,
+    lac zxsq
+    sub [1]
+    dac zxsq
+    lac zxsad
+    dac i zxsq
+    idx zxsq
+    lac zxscn
+    dac i zxsq
+    sza i                       // skip unless all are sent
+    jmp zxb9
+    lac zxsr
+    sza                         // skip when none was taken
+    jmp i [ztpx:ZBEXEC]
+    ZUP(uwtc, zxu, zxp)
+    lac zxlc
+    dac i zxp
+    law ZWOUC
+    jmp i [ztwt:ZBEXEC]
+zxb9,
+    jmp i [ztsys:ZBEXEC]
+    endloc
+
+zxsta, 0                        // starts since the bank was installed
+
+// The words of levels 16 and 17, and of the start.
+zxu, 0                          // a user
+zxfu, 0                         // the program whose fast path is found
+zxc, 0                          // a console
+zxk, 0                          // a keyboard
+zxp, 0                          // a pointer
+zxpr, 0                         // a program's row, and its input buffer's column
+zxbt, 0                         // the table, the row and the column of a bit
+zxbr, 0
+zxbc, 0
+zxbp, 0                         // the bit's word
+zxbq, 0
+zxlu, 0                         // the user whose sinks are listed
+zxlq, 0                         // the list's next entry
+zxlp, 0                         // a pointer
+zxlb, 0                         // the column of the row's word's first bit
+zxlc, 0                         // a column
+zxln, 0                         // the row's words left
+zxlw, 0                         // the row's word, its bits passed over shifted out
+zxlh, 0                         // a ring's head and tail
+zxlt, 0
+zxlr, 0
+zxrn, 0                         // the room asked for
+zxch, 0                         // the character sent
+zxsn1, 0                        // a call's source and sink, as it names them
+zxsn2, 0
+zxnv, 0                         // a number or a row tested
+zxop, 0                         // the switchboard call's operation
+zxn, 0                          // LINK's console, or the console call's
+zxanb, 0                        // NEWCON's subordinate number
+zxscn, 0                        // bttc's count
+zxsad, 0                        // a block's address in the program's 4K, or bttc's characters'
+zxsq, 0                         // the block's pointer in the user bank
+zxsr, 0                         // bttc's characters taken
+zxaw, 0                         // "active", being made
+zxdsa, 0                        // a delimiter table's copy, from, to, and the words left
+zxdsb, 0
+zxdsn, 0
+zxq, 0                          // core 7's owner word
+zxyo, 0                        // the console typewriter's holder, ZNIL when free
+zxyh, 0                        // its ring's head, written at ZCHTYO, and at 16 while idle
+zxyt, 0                        // its ring's tail, written at 16
+zxyi, 0                        // 1 while the typewriter is idle, set at ZCHTYO, cleared at 16
+zxyq, 0                        // ttyo's new tail
+zxdiv, 0                        // drum's three words
+zxdwv, 0
+zxdcv, 0
+zxl5a, 0                        // for creq's and crel's list, its address in the user bank,
+zxl5o, 0                        // 1 when the caller is in it,
+zxl5f, 0                        // 1 when its users must be logged in,
+zxl5n, 0                        // and the numbers it may still hold, negative
+zxsk1, 0                        // a PC's address past a skip
+zxtmn, 0                        // the timers running, read by the tick
+zxbn, 0                         // the words of a call's block
+zxcop, 0                        // the console call's operation
+zxsk, 0                         // for sapt, 0 a console's row or column, 1 a program's
+zxtr1, 0                        // time's count, or rdtm's minutes, read first
+zxkop, 0                        // the request's operation, 0 for bare, 1 for bdsk
+zxkmd, 0                        // the module, the track, the record, 0 the entire track,
+zxktk, 0                        // the address in the 4K and the count
+zxkrc, 0
+zxkad, 0
+zxkct, 0
+zxkr0, 0                        // the first record
+zxkmx, 0                        // the words from it to the track's end
+zxkrq, 0                        // a record, counted to the track's end
+
+// Memo 39's date and time of day, written at level 15 (zxclk) and by sdat and sttm, and read by
+// date and rdtm.
+// The date is four words of spaces, 0, until one is set (M39 p67).
+zxdt,
+    table ZDTWD, 0
+zxtdh, 0                        // the hour, 0-23
+zxtdm, 0                        // the minute, 0-59
+zxcm, 0                         // the Chrono-Log's month, 1-12
+zxdv, 0                         // a number being made into digits, the place, the digit
+zxdp, 0
+zxdc, 0
+zxdw1, 0                        // a word of the date being made
+
+// Each month's first three characters, then its fourth, in Philco.
+// A name of four letters or fewer is filled with a space.
+// Any other is three letters and a period, from M39's "apr." and "june".
+zxmt,
+    0332237; 075                // jan.
+    0272623; 075                // feb.
+    0362243; 075                // mar.
+    0224143; 075                // apr.
+    0362252; 000                // may
+    0334637; 026                // june
+    0334635; 052                // july
+    0224630; 075                // aug.
+    0442641; 075                // sep.
+    0402445; 075                // oct.
+    0374047; 075                // nov.
+    0252624; 075                // dec.
+
+// Level 12's words.
+zx2k, 0                         // the keyboard
+zx2ch, 0                        // the character
+zx2sr, 0                        // its source, a keyboard's memo 39 number, or ZSRP6 plus a program
+zx2g, 0                         // the character the delimiter test takes
+zx2m, 0                         // ZDLM when it is a delimiter, else 0
+zx2n0, 0                        // the input ring's count before it
+zx2u, 0                         // the delimiter test's words
+zx2v, 0
+zx2y, 0
+zx2p, 0                         // the row's word
+zx2b, 0                         // the column of its first bit
+zx2c, 0                         // a column
+zx2n, 0                         // the row's words left
+zx2w, 0                         // the row's word, its bits passed over shifted out
+zx2d, 0                         // the console written
+zx2q, 0                         // a program
+zx2r, 0                         // pointers
+zx2s, 0
+zx2h, 0                         // a ring's head and tail
+zx2t, 0
+
+// The hand-off ring's head, written at 12, its tail, written at 16, and the characters it dropped.
+zxhh, 0
+zxht, 0
+zxhdp, 0
+
+// Each column's bit in its row's word, by the column's place in the word.
+zxmk,
+    400000; 200000; 100000; 040000; 020000; 010000; 004000; 002000; 001000
+    000400; 000200; 000100; 000040; 000020; 000010; 000004; 000002; 000001
+
+// The sinks listed by zxlst, ended by ZNIL.
+zx6l,
+    table ZSWN+1, 0
+
+// Each bank's owner, by bank number, ZNIL when free.
+// Core 7's is the user plus ZXRSV while reserved, and the user alone when granted.
+// Core five's is the requester of the group that holds it.
+// Other banks are never given.
+zxbow,
+    table ZBANKS, ZNIL
+
+// 1 for each user in core five's group.
+zx5g,
+    table ZNUSER, 0
+
+// Each user's timer, in milliseconds left, 0 when none runs.
+// Then for the pseudo sequence breaks, its break mask, its state (ZAKSM, ZAKBR), and its timer's
+// edge, 1 from the timer's end until taken.
+zxtim,
+    table ZUSERS, 0
+zxbmk,
+    table ZUSERS, 0
+zxbst,
+    table ZUSERS, 0
+zxbtm,
+    table ZUSERS, 0
+
+// The console typewriter's ring, a DEC concise character a word.
+zxyr,
+    table ZTYSZ, 0
+
+// The pseudo breaks' words, for zxbev and its routines, kept apart from the rest since level 4
+// reaches them.
+// They are the user, its registers' pointer in bank 0, the edges, pointers, a count and a console.
+zxvu, 0
+zxvrg, 0
+zxve, 0
+zxvp, 0
+zxvq, 0
+zxvn, 0
+zxvk, 0
+
+// Each program's delimiter table (M39 p54-56), ZDLWD words, table 0 when Zeus starts.
+zxdlt,
+    table ZNUSER*ZDLWD, 0777777
+
+// The standard tables (M39 p56).
+// Table 0, memo 39's, has every character and condition.
+// Table 1, the DDT's, has all but the lower case letters (22-53) and digits (10-21).
+// Table 2, the System Interpreter's, has tab 71, the return 73, the times sign 57, the backspace
+// 77, the digits, < as lower 66 and upper 05, > as lower 01, and a change of source.
+zxdst,
+    0777777; 0777777; 0777777; 0777777; 0777777; 0777777; 0777777; 0777777
+    0776000; 0000000; 0001777; 0777777; 0777777; 0777777; 0777777; 0777777
+    0201777; 0000000; 0000100; 0450440; 0010000; 0000000; 0000000; 0000000
+
+constants

@@ -1,0 +1,4239 @@
+Zeus display editor TVEDIT
+// TVEDIT 2.78 (TV78), B. L. Tolliver's display editor of 12 Oct 1970 with M. Levin's join, search
+// and repeat, reassembled for Zeus from its listing.
+// It is an ordinary user program at a Philco console, on memo 39's calls (zeus.ah), kept on the disk
+// as 378 xtv, loaded by EDIT and started at 0 (M39 p44).
+// Its commands are memo 39's Appendix I (M39 p127-130), with join (J), search (S) and repeat (R).
+//
+// The code is TV78's, page by page, with its names.
+// A dotted name takes _ for the dot, so C4.NB is C4_NB and ..READ is X_READ, and 2DX is X2DX.
+// Each section names its page of the listing's PDF as TV78 pN, and each change from the listing is
+// marked at its place with that page.
+// Where the listing's printer slipped, the intended form is assembled.
+// The slips are SMORE8, FOUND8 and NAD8 for a colon, IMP and HMP for JMP, JMP ,+4, JMP D04 for D24,
+// and SAS-CR.
+// The changes are of three kinds.
+// - The calls take memo 39's words, the argument in IO where TV78's took AC.
+//   READ is RDC.
+//   BKTR is bktr with its three words.
+//   Word 4 of TV78's eight, the display's used length, goes to swm once a command, by LEN, and only
+//   when it has changed.
+//   The typing calls .TT., .TTAC., .TOCT. and .TDEC. are TT, TTAC, TOCT and TDEC over type.
+//   ISFO is the build's call, ZCISFO.
+//   PRIORT and UNDUP are left out.
+// - The file is the build's paged text (zeusdisk.h, ZT...), so ATE and the host tool read what
+//   TVEDIT writes.
+//   RR turns a record's stream into TV78's lines and WR turns them back.
+//   RPD reads the page directory into TV78's dictionary and WPD writes it.
+//   Records are linked, not in order, so a split takes the next record never used instead of moving
+//   the file down (SKT).
+//   TV78's disk kludge is left out.
+// - CDF and CTF, the save and restore of the program flags, are sci iif and scf ifi.
+//
+// TV78's text is in core as lines, each a whole number of words.
+// A line's codes run left to right from the lower case and end in the lower case with the return,
+// then 77 to the word's end.
+// A page mark is the line 747600 000001.
+// A record's end is the words 747600 0, or 747600 777777 for the last record.
+// LNK holds each line's number of words, 127 lines at most.
+// The lines above the line pointer S are in BF2 from its start to NX2, those from S down in BF1's
+// end, NX1 to NX1LIM.
+// A marker word is a line's record times 400 plus its line, from 1.
+//
+// In core the program sits below SVR, TV78's SETTOP.
+// Above it are the line CRI saves, then BF2 and BF1, to the 4K's end.
+// RR reads a record into BF1 and builds its lines from BF2 up, behind its reading, and ALIGN moves
+// those from the pointer down to the 4K's end.
+// The display list is core 3's 30000 to 30512, the start of the window sim and swm set.
+//
+// The program flags are TV78's (TV78 p86).
+//   1  the character had the left button
+//   2  the error flag is shown
+//   3  the line on the display needs updating
+//   4  the line in REG is full
+//   5  line mode
+//   6  insert mode
+// 20-Dec-2026, Claude, created.
+// 22-Dec-2026, Claude, a protected file is seen as one, and a text of ZTDMXP pages opens.
+// 22-Dec-2026, Claude, a record read and written in less time, fewer display calls.
+// 22-Dec-2026, Claude, the pointer kept on a line, and a page after a record's 127th line.
+// 24-Dec-2026, Claude, the comments cleaned for release.
+#include "zeus.ah"
+
+// The display list's places, core 3's addresses (TV78 p1).
+#define DPYLIM 030512
+#define DPY0 030000             // upper left
+#define DPY1 030004             // line position
+#define DPY2 030016             // character position
+#define DPY3 030043             // line or character cursor
+#define DPY4 030050             // upper left
+#define DPY5 030054             // the text
+#define DPY6 (DPYLIM-012)       // the text's limit
+#define PACFAC 0214             // a last record's first half, in words, when split
+#define LWMAX 034               // the window's lines at most
+
+// The buffers (TV78 p1).
+// BF1 is the 4K's last 260 words, as TV78 has it.
+// BF2 is 7160, 340 words below BF1, not TV78's 6760, two 260s below it.
+// The paged text's code makes the program longer than TV78's, and a record's lines need no more room
+// than BF2 to the 4K's end.
+#define BF1 07520
+#define BF2 07160
+#define SVR (BF2-0110)          // TV78's SETTOP, the program's limit
+
+#define UX 040000               // the program's core, as bktr's extended address
+
+0/
+    jmp SET                     // started at 0
+    jmp BEG                     // at 1, back to the keyboard
+
+// TV78 p2.
+    hlt
+
+// At 3, a start that edits a file another program has open (INUSE).
+    dzm REDONLY
+    jmp MLTUSR
+
+// TV78's short symbol table, FD to -0, is SPASS's list for the debugger, not code, and is left out
+// (TV78 p3).
+S,
+    0                           // the line pointer, an address in LNK
+SL,
+    0                           // S's limit in LNK
+NEWS,
+    0                           // a new S for ALIGN
+CP,
+    0                           // the page
+PL,
+    0                           // the pages' limit in DIC
+CR,
+    0                           // the record in core
+NX1,
+    0                           // the next word in BF1
+NX2,
+    0                           // the next word in BF2
+NX1LIM,
+    0                           // BF1's end, set by RR, for VCK
+MAXMAX,
+    0                           // the file's records
+
+// The status flags (TV78 p3).
+WS,
+    0
+EOF,
+    0
+EOR,
+    0
+PGM,
+    0
+BOF,
+    0
+MXF,
+    0
+MODIFY,
+    0
+ADLDPY,
+    0
+REDONLY,
+    0
+FULLSW,
+    0
+REOPEN,
+    0
+SW1,
+    0
+
+WL1,
+    0                           // the window's limits
+WL2,
+    0
+DAD,
+    0                           // the display list's end, core 3's highest address used
+P,
+    0                           // REG's character pointer
+CHR,
+    0                           // the character read
+SAV,
+    0
+PN,
+    0                           // the character's position
+RPT,
+    0                           // the count typed
+NUM,
+    0
+R,
+    0
+RS,
+    0
+
+// Temporaries (TV78 p4).
+PP,
+    0
+PPP,
+    0
+N,
+    0
+T1,
+    0
+T2,
+    0
+T3,
+    0
+T4,
+    0
+TN,
+    0
+TNN,
+    0
+SVP,
+    0
+NCR,
+    0
+
+// The paged text's words (TV78 p66-77).
+// They are the record before and after CR, from its tail, and the directory's first freed record,
+// kept as read.
+CRBK,
+    0
+CRFW,
+    0
+FDFR,
+    0
+
+// The new record of a split (TV78 p60-62), its number, as a marker's record, and the record after
+// it.
+// Then the display's used length as last given to swm (TV78's BKTR word 4), and whether the
+// dictionary has changed since it was read.
+NEW,
+    0
+NEWM,
+    0
+NEWFW,
+    0
+DLL,
+    0
+DCHG,
+    0
+
+// The line being edited, 77 words and an end of 74 (TV78 p4).
+REG,
+    table 077
+RGL,
+    0740000
+RL1,
+    0200000+REG
+RL2,
+    0600000+RGL-1
+RL3,
+    0600000+REG-1
+RL4,
+    REG
+
+// The dictionary (TV78 p4).
+// FD's header is record 1's start in TV78.
+// DIC holds its address, so ADD DIC indexes it.
+// Then come the pages' markers, ZTDMXP of them, and one more word, since a text whose last marker
+// reached MPL would be refused.
+// MPL and LNK hold their addresses.
+FD,
+    0
+    0
+FORMAT,
+    0                           // the tabs, always 1, the new ones (TV78 p75)
+MAX,
+    0                           // the highest record used
+DIC,
+    DIC
+    table ZTDMXP+1
+MPL,
+    MPL
+
+LNK,
+    LNK                         // each line's words, from LNK+1
+    table 0201                  // 127 lines, and the one or two more that VCK has yet to split
+MSL,
+    LNK+0200                    // S's limit at 127 lines
+
+// TV78's disk kludge, DO.DSK to BUGFCB, is left out (TV78 p5-6).
+// A disk call is ddsm.
+
+// Returns to the word after the call for a case code or 77, else to the one after that.
+// Entry: AC is a character, left-justified.
+// Called via jda.
+// AC and IO are preserved.
+SKPCAS,
+// BEGIN
+    0
+    dap CASXIT
+    lac SKPCAS
+    sas [0700000]
+    sad [0720000]
+    jmp CASXIT
+    sad [0770000]
+    jmp CASXIT
+    idx CASXIT
+    lac SKPCAS
+CASXIT,
+    jmp .
+// END
+
+// The keyboard (TV78 p7).
+// Every command ends at DM, which comes back here.
+BEG,
+// BEGIN
+    lac FULLSW
+    sza
+    jmp AUTOQUIT                // the file is full, so finish
+    clf 1
+X_READ,
+    jsp RDC                     // MANY and MERGE put a jmp here
+    szf 2
+    jda RRE                     // take the error flag down
+// A console's keyboard or a program only, and not the call key.
+    cli
+    rcl 3
+    szi
+    jmp BEG
+    rcr 377
+    swp
+    sad [0740000]
+    jmp BEG
+    dac CHR
+// The left button to CTL, the right to ALT.
+    rir 3
+    spi
+    jmp CTL
+    sad [0770000]
+    jmp C4_NB
+    sad [0730000]
+    jmp C33
+    ril 1
+    spi
+    jmp ALT
+    jsp TEX
+    jmp DM
+
+// A key with the left button, a digit of the count or a command (TV78 p8).
+// The count is 5 times RPT, which mul leaves shifted one place, so 10 times RPT in IO.
+CTL,
+    stf 1
+    lac CHR
+    sub [0100000]
+    spa
+    jmp C1
+    ral 77
+    dac NUM
+    sub [012]
+    sma
+    jmp C1
+    law 5
+    mul RPT
+    lai
+    add NUM
+    dac RPT
+    cma
+    dac R
+    jmp BEG
+
+C1,
+    dzm RPT
+    lac CHR
+    sza i
+    jmp C2                      // the space bar
+    sad [0440000]               // s
+    jmp SEARCH
+    sad [0430000]               // r
+    jmp MANY
+    clf 6                       // out of insert mode
+    sad [0730000]
+    jmp C3
+    sad [0770000]
+    jmp C4
+    sad [0500000]               // w
+    jmp C6
+    sad [0300000]               // g
+    jmp C7
+    sad [0270000]               // f
+    jmp C11
+// What follows is refused in read-only mode.
+    lio REDONLY
+    szi
+    jmp ERR
+    sad [0340000]               // k
+    jmp C5
+    dzm R
+    sad [0320000]               // i
+    jmp C8
+    sad [0410000]               // p
+    jmp C9
+    sad [0450000]               // t
+    jmp SETTAB
+    sad [0330000]               // j
+    jmp MERGE
+    jmp ERR
+
+// The space bar with the left button, to character mode, then right a character (TV78 p9).
+C2,
+// BEGIN
+    szf i 5
+    jmp C20
+    jsp LOAD
+    stf 3
+    isp R
+    jmp C21
+    jmp DM
+
+C20,
+    szf i 6
+    jmp C21
+    clf 6
+    jmp C23
+
+C21,
+    lch i P
+    sad [0730000]
+    jmp C22                     // the line's end
+    jda SKPCAS
+    jmp C21
+    idx PN
+C23,
+    jsp ADJ
+    isp R
+    jmp C21
+    jmp DM
+
+C22,
+    jsp BS
+    jmp DM
+// END
+
+// The return, down a line, or a new line at the file's end (TV78 p10).
+C33,
+    szf 6
+    jmp CRI                     // insert mode
+
+C3,
+    lac R
+    dac C3R
+    jsp DOWN
+    lac PGM
+    sza
+    jmp DM
+    lac EOF
+    sza
+    jmp C34
+    isp R
+    jmp C3+2
+    jmp DM
+
+C34,
+    isp C3R
+    jmp C35
+    lac REDONLY
+    sza
+    jmp C35
+// A blank line at the end of the file.
+    law i 1
+    add NX1
+    dac NX1
+    lac [0737777]
+    dac i NX1
+    law 1
+    dac i SL
+    idx SL
+    idx MODIFY
+    dzm EOF
+    idx ADLDPY
+    jsp VCK
+    jmp DM
+
+C35,
+    jsp UP
+    jmp DM
+
+C3R,
+    0
+
+// The backspace without the button (TV78 p11).
+// In insert mode it takes back the character before the pointer, else it is C4.
+C4_NB,
+// BEGIN
+    szf 5
+    jmp C42
+    szf i 6
+    jmp C4
+    idx MODIFY
+    lac P
+    sas RL3
+    sad RL4
+    jmp C4_4
+    dzm C4_TT
+    law i 1
+    add PN
+    dac PN
+    jmp C4_2
+
+C4_1,
+    jsp BS
+    lac P
+    sad RL3
+    jmp C4_4
+C4_2,
+    lch P
+    jda SKPCAS
+    jmp C4_1
+    lac C4_TT
+    sza
+    jmp C4_3
+    idx C4_TT
+    law i 7777
+    dch P
+    jmp C4_1
+
+C4_3,
+    stf 3
+    jmp DM
+
+C4_4,
+    stf 3
+    jsp CLN
+    law 1
+    dac PN
+    jmp DM
+
+C4_TT,
+    0
+
+// The backspace, back a character in character mode, up a line in line mode (TV78 p12).
+C4,
+    szf 5
+    jmp C42                     // line mode
+    jmp C41+1                   // character mode
+
+C41,
+    jsp BS
+    lac P
+    sad RL3
+    jmp .+3
+    sas RL4
+    jmp C43
+    jsp ST1
+    jmp DM
+
+C43,
+    lch P
+    jda SKPCAS
+    jmp C41
+    jsp BS
+    law i 1
+    add PN
+    dac PN
+    isp R
+    jmp C41+1
+    jmp DM
+
+C42,
+    clf 6
+    lac BOF
+    sza
+    jmp DM                      // the file's first line
+    jsp UP
+    lac PGM
+    sza
+    jmp DM                      // a page mark
+    isp R
+    jmp C42+1
+    jmp DM
+// END
+
+// The deletions, characters in character mode, lines in line mode (TV78 p13).
+C5,
+// BEGIN
+    idx MODIFY
+    szf 5
+    jmp K2
+    stf 3
+K1,
+    lch i P
+    jda SKPCAS
+    jmp K1
+    sas [730000]
+    jmp .+3
+    jsp BS
+    jmp DM
+
+    law i 7777
+    dch P
+    jsp ADJ
+    isp R
+    jmp K1
+    jmp DM
+
+K2,
+    idx WS
+    idx MODIFY
+    jsp KLS
+    jsp SETSW
+    lac R
+    sma
+    jmp K3                      // done
+// More to kill, in the next record.
+    lac EOF
+    sza
+    jmp C34+2                   // C3's new line at the file's end
+    jsp GNR
+    jmp K2
+
+K3,
+    lac EOF
+    sza
+    jmp C34+2
+    lac EOR
+    sza
+    jsp GNR
+    jmp DM
+
+// Kills R lines from S, to the record's end or the next page mark (TV78 p14).
+// A page mark at S is taken out of the dictionary, and the markers of the record's later pages move
+// up.
+// Exit: R is 0, or one more than its count when the record ended first.
+// Called via jsp.
+// AC and IO are not preserved.
+KLS,
+    dap KLSX
+    lac PGM
+    sza i
+    jmp K22
+    law DIC+1
+    add CP
+    dac T2
+    dac T3
+    idx T3
+    sad PL
+    jmp .+5
+    lac i T3
+    dac i T2
+    idx T2
+    jmp .-6
+
+    lac T2
+    dac PL
+    idx DCHG
+K22,
+    lac S
+    dac T1
+    sad SL
+    jmp KLSX
+K23,
+    lac i T1                    // kill a line
+    add NX1
+    dac NX1
+    idx T1
+    sas SL
+    jmp .+3
+    idx R                       // the record's end
+    jmp K27
+
+    lac i NX1
+    sad [747600]
+    jmp .+3                     // a page mark ends it too
+    isp R
+    jmp K23
+    dzm R
+K27,
+    lac T1
+    sub S
+    dac N
+    lac S
+    dac T2
+    lac T1
+    jmp K24+4
+
+// The links are closed up (TV78 p15).
+K24,
+    lac i T1
+    dac i T2
+    idx T2
+    idx T1
+    sas SL
+    jmp K24
+    lac T2
+    dac SL
+    law DIC
+    add CP
+    dac T3
+K25,
+    idx T3
+    sad PL
+    jmp KLSX
+    lac i T3
+    cli
+    rcr 377
+    sas CR
+KLSX,
+    jmp .                       // a later record's page, and the exit
+    rcl 377
+    sub N
+    dac i T3
+    idx DCHG
+    jmp K25
+// END
+
+// The next window (TV78 p16).
+C6,
+// BEGIN
+    idx WS
+    szf i 5
+    jsp ST1
+    law 7777                    // a split in ST1 leaves the window's end unknown
+    sad WL2
+    jmp .+4
+    lac S
+    sad WL1
+    jmp .+4
+    dzm WL1                     // not the top line, so this window again
+    dzm WL2
+    jmp DM
+
+    law 1
+    add WL2
+    sub SL
+    spa
+    jmp C65
+    lac MXF
+    sza
+    jmp DM                      // the window ends the file
+C65,
+    law 1
+    add WL2
+    sub WL1
+    cma
+    dac R
+    dzm WL1
+    dzm WL2
+C66,
+    jsp DOWN
+    lac EOF
+    sza
+    jmp C35                     // TV78 p16 HLT, the records after are empty
+    isp R
+    jmp C66
+    jmp DM
+// END
+
+// A page, the next or the count's (TV78 p17).
+C7,
+// BEGIN
+    szf i 5
+    jsp ST1
+    lac R
+    sma
+    jmp .+3
+    cma
+    sza i
+    idx CP                      // the next page
+    add DIC
+    dac GT
+    sub PL
+    spa
+    jmp .+4
+    law i 1                     // past the last page, so the last
+    add PL
+    dac GT
+    lio i GT
+    jsp LMK
+    lac GT
+    sub DIC
+    dac CP
+
+    lac EOR
+    sza
+    jsp GNR                     // the page starts the next record
+
+    lac EOF
+    sza
+    jsp UP                      // never at the end mark
+
+    jmp DM
+
+GT,
+    0
+// END
+
+// Insert mode, a blank line in line mode, the pointer before its character in character mode
+// (TV78 p18).
+C8,
+// BEGIN
+    stf 6
+    szf i 5
+    jmp C81
+    idx MODIFY
+    law i 1
+    add NX1
+    dac NX1
+    lac [737777]
+    dac i NX1
+    lio [1]
+    jsp BNL
+    jsp SETSW
+    idx WS
+    jsp VCK
+    jmp DM
+
+C81,
+    lac P
+    sas RL3
+    sad RL4
+    jmp DM
+    jmp C83
+
+C82,
+    lac P
+    sad RL3
+    jmp DM
+    jsp BS
+
+C83,
+    lch P
+    jda SKPCAS
+    jmp C82
+    jmp DM
+// END
+
+// A page mark above the line (TV78 p19).
+C9,
+    szf i 5
+    jsp ST1
+    idx PL
+    sad MPL
+    jmp C91
+    idx MODIFY
+    idx DCHG
+    dzm BOF
+
+    lac [747600]
+    dac i NX2
+    idx NX2
+    law 1
+    dac i NX2
+    idx NX2
+    law 1
+    add S
+    lia
+    jsp BMK
+    idx CP
+    add DIC
+    dac T2
+
+// The marker goes into the dictionary and the later ones move down.
+    swp
+    lio i T2
+    dac i T2
+    idx T2
+    sas PL
+    jmp .-5
+
+    lio [2]
+    jsp BNL
+
+    idx S
+    idx WS
+    idx WL2
+    jsp VCK
+    jmp DM
+
+C91,
+    law i 1                     // the dictionary is full
+    add PL
+    dac PL
+    jmp ERR
+
+// The search for the character typed next (TV78 p20).
+// Its #OBJECT and #SCOUNT are words here.
+SEARCH,
+// BEGIN
+    jsp RDC                     // TV78 p20 READ
+    and [77]
+    rar 77
+    dac OBJECT
+    dzm SCOUNT
+    szf 6
+    idx SCOUNT
+    clf 6                       // out of insert mode when done
+    szf i 5
+    jmp SLOOP
+    jsp LOAD                    // to character mode
+    stf 3
+    idx SCOUNT                  // so the line's first character is found
+SLOOP,
+    lch i P
+    jda SKPCAS
+    jmp SLOOP
+    sad [730000]
+    jmp SRCHFN                  // the line's end
+    sad OBJECT
+    jmp FOUND
+SMORE,
+    idx SCOUNT
+    idx PN
+    jsp ADJ
+    jmp SLOOP
+
+FOUND,
+    lac SCOUNT
+    sza                         // skip at the first character, which does not count
+    isp R
+    jmp SMORE
+SRCHFN,
+    jsp BS
+    jmp DM
+
+OBJECT,
+    0
+SCOUNT,
+    0
+// END
+
+// Repeat, the character typed next given to BEG as if typed the count's times (TV78 p21).
+// BEGIN
+MANY,
+    law i 1
+    add R
+    dac GETPTR
+    add [0d51]
+    sas [0d50]
+    spa
+    jmp ERR
+    jsp RDC                     // TV78 p21 READ 1000, its 1000 the and
+    and [377]
+    dac SAVPTR
+    and [77]
+    sas SAVPTR
+    jmp ERR                     // no button allowed
+    lac [jmp FAKRD2]
+    dac X_READ
+    jmp BEG
+
+FAKRD2,
+    isp GETPTR
+    jmp FKRD2A
+    lac [jsp RDC]
+    dac X_READ
+    jmp X_READ
+
+FKRD2A,
+    lac SAVPTR
+    jmp X_READ+1
+
+// Join, the next line onto this one, as a series of keys given to BEG (TV78 p22).
+// A 74 in the series puts the left button on the code after it, and two 74s end it.
+FAKRED,
+    lch i SAVPTR
+    sas [740000]
+    jmp FAK_OK
+    lch i SAVPTR
+    sad [740000]
+    jmp FAKFIN
+    ior [2]                     // the left button, after the rotate
+FAK_OK,
+    ral 77
+    jmp X_READ+1
+
+FAKFIN,
+    lch i SAVPTR
+    sza
+    jmp MERGE2                  // the second half
+    lac [jsp RDC]
+    dac X_READ
+    jmp X_READ
+
+MERGE,
+    szf i 5
+    jmp ERR                     // not line mode
+    lac PGM
+    sza
+    jmp ERR
+    lac [jmp FAKRED]
+    dac X_READ
+    law MINIT
+    dac SAVPTR
+    jmp BEG
+
+MINIT,
+    740074                      // control space, control backspace
+    777474
+    777777
+
+MERGE2,
+    law MCHARS+2
+    dac SAVPTR
+    lac P
+    dac GETPTR
+MLOOP,
+    lac SAVPTR                  // the line kept for the second half
+    sad [200000+MCHARS+0d25]
+    jmp MERR                    // too long
+    lch i GETPTR
+    dch i SAVPTR
+    sas [73]
+    jmp MLOOP
+    law 7400                    // a space and control space over the return
+    dch SAVPTR
+    dch i SAVPTR
+    dch i SAVPTR
+    lac [747400]                // the series' end
+    dch i SAVPTR
+    dch i SAVPTR
+    dch i SAVPTR
+    law MCHARS
+    dac SAVPTR
+    jmp X_READ
+
+MERR,
+    lac [jsp RDC]
+    dac X_READ
+
+// TV78 p23.
+    jmp ERR
+
+SAVPTR,
+    0
+GETPTR,
+    0
+MCHARS,
+    0743474                     // " K +740074, control K and control space
+    0007432                     // "  I+007400, space and control I
+    table 0d25                  // 75 characters
+// END
+
+// Finish, the record and the dictionary written back, then thor (TV78 p24).
+// A count of 1-4 edits that file instead.
+C11,
+// BEGIN
+    lac REDONLY
+    sza
+    jmp SINOFF                  // read-only, nothing written
+
+    szf i 5
+    jsp ST1
+
+    jsp WR
+
+// The dictionary goes to record 1 as the paged text's directory, by WPD (TV78 p24).
+// The file's lock is put back by prot where TV78 opened it again (.OPEN.), since perm takes it off
+// for good.
+    lac DCHG                    // not written when unchanged
+    sza
+    jsp WPD
+    lac REOPEN
+    sza i
+    jmp SINOFF
+    lio WHATFL
+    ZCPROT
+
+// TV78 p25, without the disk kludge's IOT 77.
+SINOFF,
+    law RO_EOF
+    lio REDONLY
+    szi
+    jda TTAC
+    jsp TT
+    0734547                     // \nTVEDIT ENDS....
+    0262532
+    0450026
+    0372544
+    0757575
+    0750074
+    lac MAX
+    jda TDEC                    // the records used
+    jsp TT
+    0004326                     //  RECORDS.\nCH
+    0244043
+    0254475
+    0732431
+    0007477
+    lac WHATFL
+    jda TDEC
+    lio [73]
+    ZCTYPE
+    lac R                       // 0 or a count
+    sza
+    jmp SWAPFL
+    ZCTHOR
+    jmp SET
+
+SWAPFL,
+    cma
+    lia
+    sub [5]
+    spa
+    dio WHATFL
+    jmp SET
+
+RO_EOF,
+    0736143                     // \n(READ-ONLY MODE)
+    0262225
+    0624037
+    0355200
+    0364025
+    0265574
+// END
+
+// The finish forced when the file is full.
+AUTOQUIT,
+    jsp TT
+    0737327                     // \n\nFILE IS FULL.\nEVERYTHING O.K. NOW,\n
+    0323526                     //            QUITTING FOR YOUR OWN PROTECTION\n
+    0003244
+    0002746
+    0353575
+    0732647
+    0264352
+    0453132
+    0373000
+    0407534
+    0750037
+    0405067
+    0730000
+    0000000
+    0000000
+    0000000
+    0424632
+    0454532
+    0373000
+    0274043
+    0005240
+    0464300
+    0405037
+    0004143
+    0404526
+    0244532
+    0403773
+    0747777
+    jmp C11
+// END
+
+// A key with the right button, typed in the upper case (TV78 p27).
+// A space or a tab is typed as it is, and a case key is an error.
+ALT,
+// BEGIN
+    lac REDONLY
+    sza
+    jmp ERR
+    lac CHR
+    sza
+    sad [710000]
+    jmp NONALT
+    sas [720000]
+    sad [700000]
+    jmp ERR
+    dzm SW1
+    szf 6
+    jmp .+4
+    idx SW1
+    szf i 5                     // P is no pointer in line mode, and LOAD sets it
+    jsp ADJ
+    stf 6
+
+    lac CHR
+    dac SAV
+    lac [700000]
+    dac CHR
+    jsp TEX
+    lac SAV
+    dac CHR
+    jsp TEX
+    lac [720000]
+    dac CHR
+    jsp TEX
+    lac SW1
+    sza i
+    jmp ALX
+    clf 6
+    lac P
+    dac PP
+    lch i PP
+    sad [730000]
+    jmp ALX
+    law i 7777
+    dch i P
+ALX,
+    jmp DM
+
+NONALT,
+    jsp TEX
+    jmp DM
+// END
+
+// Puts CHR in REG at the pointer, over the character there or, in insert mode, before it
+// (TV78 p28-29).
+// In read-only mode it goes to ERR.
+// Called via jsp.
+// AC and IO are not preserved.
+TEX,
+// BEGIN
+    dap TXT
+    lac REDONLY
+    sza
+    jmp ERR
+    stf 3
+    idx MODIFY
+    szf 5
+    jsp LOAD
+    szf 6
+    jmp INS
+
+DEP,
+    lch i P
+    jda SKPCAS
+    jmp DEP
+    sas [710000]
+    jmp .+5
+    lac CHR
+    sad [710000]
+    jmp TXT-1
+    jmp INS-1
+
+    sad [730000]
+    jmp INS-1
+    lac CHR
+    sas [700000]
+    sad [720000]
+    jmp INS-1
+    dch P
+    idx PN
+TXT,
+    jmp .
+
+    jsp BS
+INS,
+    szf 4
+    jmp ERR                     // REG is full
+// The line is moved right a character, and CHR put in.
+    lac P
+    dac PP
+    cli
+    lch i PP
+    swp
+    dch PP
+    sas [73]
+    jmp .-4
+    lac PP
+    sad RL2
+    stf 4
+    lac CHR
+    dch i P
+    sas [70]
+    sad [72]
+    jmp TXT                     // a case key
+    idx PN
+    jmp TXT
+// END
+
+// Moves P past case codes and 77s to the next character, then back one (TV78 p30).
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+ADJ,
+// BEGIN
+    dap AJX
+    lch i P
+    jda SKPCAS
+    jmp ADJ+1
+    jsp BS
+AJX,
+    jmp .
+// END
+
+// Moves P back a character.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+BS,
+    dap .+6
+    law i 1
+    add P
+    idc
+    idc
+    dac P
+    jmp .
+
+// Loads REG with the line at S from BF1, under NX1 (TV78 p31).
+// A page mark is refused, at ERR.
+// Called via jsp.
+// AC and IO are not preserved.
+LOAD,
+// BEGIN
+    dap LOADX
+    lac PGM
+    sza i
+    jmp LOAD2
+    clf 3
+    stf 5
+    jmp ERR                     // writing on a page mark
+
+// TV78's LD2, renamed, since LDL also has an LD2 (TV78 p31, p56).
+LOAD2,
+    law 1
+    dac PN
+    clf 5
+    cla
+    dch RL2
+    lac i S
+    cma
+    dac N
+    law REG
+    dac T2
+    dac P
+
+    lac i NX1
+    dac i T2
+    idx NX1
+    idx T2
+    isp N
+    jmp .-5
+
+    clf 4
+    lch RL2
+    sad [730000]
+    stf 4
+    jsp ADJ
+LOADX,
+    jmp .
+// END
+
+// Stores REG in BF1 as the line at S, sets line mode, and checks the room (TV78 p32).
+// Called via jsp.
+// AC and IO are not preserved.
+ST1,
+// BEGIN
+    dap SX1
+    stf 5
+    jsp CLN
+    law i REG-1
+    add RL
+    dac i S
+    cma
+    dac N
+    add NX1
+    dac NX1
+    dac T2
+    law REG
+    dac T1
+    lac i T1
+    dac i T2
+    idx T1
+    idx T2
+    isp N
+    jmp .-5
+    jsp VCK
+SX1,
+    jmp .
+
+// Stores REG in BF2 as the line at S, and moves S past it.
+// Called via jsp.
+// AC and IO are not preserved.
+ST2,
+    dap SX2
+    stf 5
+    jsp CLN
+    law i REG-1
+    add RL
+    dac i S
+    cma
+    dac N
+    law REG
+    dac T1
+    idx S
+    lac i T1
+    dac i NX2
+    idx T1
+    idx NX2
+    isp N
+    jmp .-5
+    jsp VCK
+SX2,
+    jmp .
+// END
+
+// Cleans up REG (TV78 p33-35).
+// The case codes are made the fewest, the line ends in the lower case, and its last word is filled
+// with 77.
+// RL is its last word, and flag 4 is set when the line is full.
+// Flags 2 and 6 serve as the state here, and the other flags are saved and put back.
+// Called via jsp.
+// AC and IO are not preserved.
+CLN,
+// BEGIN
+    dap CL4
+    sci iif                     // TV78 p33 CDF, the flags saved in IO, untouched here
+    clf 7
+    dzm CSW
+    law REG
+    dac WP
+    dac RP
+CL1,
+    lch i RP
+    sma
+    jmp CL2
+    ral 1
+    spa
+    jmp CL3
+    rar 1
+CL2,
+    clf 6
+    dch i WP
+    jmp CL1
+
+CL3,
+    rar 1
+    sad [770000]
+    jmp CL1
+    sad [700000]
+    jmp CL5
+    sad [720000]
+    jmp CL7
+    sad [740000]
+    hlt                         // a call key in the line cannot happen, as TV78 has it
+    sas [730000]
+    jmp CL2
+
+// The line's end (TV78 p34).
+    szf 6
+    jmp CL3_2
+    szf i 2
+    jmp CL3_1
+    lac [727300]
+    dch i WP
+CL3_1,
+    dch i WP
+    jmp CL3_3
+
+CL3_2,
+    szf i 2
+    jmp CL3_1
+    dch WP
+CL3_3,
+    lac WP
+    dap RL
+    sad RL2
+    idx CSW
+    law i 7777
+    and WP
+    sad [600000]
+    jmp .+4
+    law i 7777
+    dch i WP
+    jmp .-6
+    scf ifi                     // TV78 p34 CTF, the flags put back
+    clf 4
+    lac CSW
+    sza
+    stf 4
+CL4,
+    jmp .
+
+// TV78 p35.
+CL5,
+    szf 2
+    jmp CL1
+    stf 2
+    szf 6
+    jmp .+3
+    stf 6
+    jmp CL2+1
+
+    lac WP
+    sas RL1
+    jmp CL6
+    lac [700000]
+    dch WP
+    jmp CL1
+
+CL6,
+    law i 1
+    add WP
+    idc
+    idc
+    dac WP
+    clf 6
+    jmp CL1
+
+CL7,
+    szf i 2
+    jmp CL1
+    clf 2
+    szf 6
+    jmp CL6
+    stf 6
+    jmp CL2+1
+
+RP,
+    0
+WP,
+    0
+RL,
+    0
+CSW,
+    0
+// END
+
+// Makes room in LNK for a line at S, and moves the markers of the record's later pages down a
+// line (TV78 p36).
+// VCK must be called soon after.
+// Entry: IO is the new line's words.
+// Called via jsp.
+// AC and IO are not preserved.
+BNL,
+// BEGIN
+    dap BN2
+    lac S
+    dac T4
+    idx SL                      // VCK checks it
+
+    swp
+    lio i T4
+    dac i T4
+    idx T4
+    sas SL
+    jmp .-5
+
+    law DIC
+    add CP
+    dac T4
+BN1,
+    idx T4
+    sad PL
+    jmp BN2
+    lac i T4
+    cli
+    rcr 377
+    sas CR
+BN2,
+    jmp .
+    idx i T4
+    idx DCHG
+    jmp BN1
+// END
+
+// The return in insert mode, the line split at the pointer (TV78 p37).
+CRI,
+// BEGIN
+    jsp TEX
+    dzm BOF
+    lac P
+    dac PP
+    law SVR
+    dac T1
+CRI2,
+    lch i PP                    // the rest of the line kept in SVR
+    sad [730000]
+    jmp CRI3
+    sad [740000]
+    jmp DM
+    dch i T1
+    jmp CRI2
+
+CRI3,
+    dch i T1
+    jsp ST2                     // the left half
+    idx WS
+    law SVR
+    dac P
+    jsp ADJ
+    lch i P
+    sad [730000]
+    jmp C8                      // nothing right of the pointer, as control I
+
+    lio [1]                     // the right half a line of its own
+    jsp BNL
+    law REG
+    dac P
+    law SVR
+    dac PPP
+
+    lch i PPP
+    dch i P
+    sas [73]
+    jmp .-3
+
+    idx MODIFY
+    jsp ST1
+    jsp SETSW
+    jmp DM
+// END
+
+// Moves down a line (TV78 p38).
+// Called via jsp.
+// AC and IO are not preserved.
+DOWN,
+// BEGIN
+    dap DWX
+    szf 5
+    jmp .+3
+    jsp ST2
+    jmp DWX1
+
+    lac PGM
+    sza
+    idx CP
+    jsp DNL
+DWX1,
+    jsp SETSW
+    lac EOR
+    sza i
+DWX,
+    jmp .
+    jsp GNR
+    jmp DWX1
+// END
+
+// Moves up a line (TV78 p39).
+// When the move is from the next record's first line and the first record has no line left, there is
+// no place to stop, so the pointer comes back.
+// Called via jsp.
+// AC and IO are not preserved.
+UP,
+// BEGIN
+    dap UPX
+    szf 5
+    jmp .+3
+    jsp ST1
+    jmp UPX1
+
+    law LNK+1                   // the record's first line?
+    sad S
+    jmp UPREC
+    jsp UPL
+
+UPX1,
+    jsp SETSW
+    lac EOR
+    sza i
+    jmp .+3
+    jsp GNR
+    jmp UPX
+    lac PGM
+    sza i
+    jmp UPX
+    law i 1
+    add CP
+    dac CP
+UPX,
+    jmp .
+
+UPREC,
+    lac BOF
+    sza
+    hlt                         // cannot happen, as TV78 has it
+    jsp GLR
+    jmp UPX1
+// END
+
+// DPYOFF, which blanks the display, is commented out in the listing and left out here (TV78 p40).
+
+// Fills a block with -0 (TV78 p40).
+// Entry: AC is the address, IO is the words.
+// Called via jda.
+// AC and IO are not preserved.
+CLEAR,
+// BEGIN
+    0
+    dap CLRX
+    cmi
+    dio CLRN
+    law i 0
+    dac i CLEAR
+    idx CLEAR
+    isp CLRN
+    jmp .-4
+CLRX,
+    jmp .
+
+CLRN,
+    0
+// END
+
+// The display (TV78 p41-58).
+// Every command ends here.
+// The window is rebuilt when WS is set, a line is added for ADLDPY, and the line in REG is sent
+// again when flag 3 is set.
+// Then the cursor is set, and control goes back to BEG.
+DM,
+// BEGIN
+    dzm R
+    dzm RPT
+    lac WS
+    sza
+    jsp DM1
+    lac ADLDPY
+    sza
+    jsp ADDLIN
+    szf 3
+    jsp DM4
+    szf 5
+    jmp DM9
+    jmp D11
+
+DMX,
+    lac DAD
+    sub [DPY0]
+    jda LEN
+    jmp BEG
+
+DP,
+    0
+DPP,
+    0
+SD,
+    0
+LPN,
+    0
+DN,
+    0
+DNN,
+    0
+S3A,
+    0
+NAD,
+    0
+LF5,
+    0
+LW,
+    0
+PN1,
+    0
+PN2,
+    0
+DL,
+    table 060                   // the line being sent
+DLK,
+    table 040                   // the window's lines' words
+
+// The display list's start as it is in core 3, DPY0 to DPY5.
+// DPYSET sends all of it, and later its line position is sent alone, or its character position and
+// cursor.
+HDR,
+    747614                      // upper left
+    640576
+    400012
+    747672
+LNVEC,
+    table 012, 0777777
+CHVEC,
+    table 025, 0777777
+CHCUR,
+    747617                      // the character pointer
+    402604                      // MM4's cursor
+    102615
+    005000
+    102415
+    747614                      // upper left
+    640576
+    400012
+    747672
+
+// TV78's eight-word BKTR blocks are bktr's three, from, to and count, the program's side as UX
+// plus its address.
+// Word 4, the display's used length, is LEN's.
+HDRINF,
+    UX+HDR
+    DPY0
+    DPY5-DPY0
+CHRPOS,
+    UX+CHVEC
+    DPY2
+    DPY4-DPY2
+LINPOS,
+    UX+LNVEC
+    DPY1
+    012
+
+// Adds a line at the window's foot for a line added at the file's end (TV78 p42).
+// Too many words or lines makes the window new instead, at DM.
+// Called via jsp.
+// AC and IO are not preserved.
+// BEGIN
+ADDLIN,
+    dap ADLXIT
+    dzm ADLDPY
+    idx WL2
+    idx DAD
+    sub [DPY6]
+    sma
+    jmp TILT                    // too many words
+    idx LW
+    sas [LWMAX+1]
+    jmp ADDOK
+
+TILT,
+    law 7777                    // too many lines
+    dac WL1
+    dac WS
+    jmp DM
+
+ADDOK,
+    law 1
+    add SD
+    dap .+2
+    law 1
+    dac .
+    lac S3A
+    add i SD
+    dac ADLINF+1
+    lio [ADLINF]
+    ZCBKTR
+ADLXIT,
+    jmp .
+
+ADLINF,
+    UX+[737777]
+    0
+    1
+// END
+
+// Makes a new window about S and sends it to the display (TV78 p43-45).
+// Called via jsp.
+// AC and IO are not preserved.
+DM1,
+// BEGIN
+    dap D3X
+    dzm WS
+    dzm ADLDPY
+    clf 3
+    szf i 5
+    stf 3
+D20,
+    law LNK+1                   // the window's limits
+    sad S
+    jmp D21-2
+    lac S
+    sub WL1
+    sma
+    jmp D205
+    law i 24
+    add S
+    dac WL1
+    law LNK
+    sub WL1
+    spa
+    jmp D21
+    law LNK+1
+    dac WL1
+    jmp D21
+
+D205,
+    lac WL2
+    sub S
+    sma
+    jmp .+3
+    lac S
+    dac WL1
+D21,
+    lac SL
+    sub WL1
+    lia
+    sub [LWMAX]
+    spa i
+    lio [LWMAX]
+    cmi
+    dio DN                      // the lines' limit
+    dzm LW
+
+// TV78 p44.
+    law DLK
+    dac T4                      // DLK's index
+    add S
+    sub WL1
+    dac SD
+    lac [DPY5]
+    dac DAD
+    law i DPY6-DPY5
+    dac DNN                     // the words' limit
+    lac S
+    dac T1
+    lac NX2
+    dac T2
+    dzm DCP
+
+    law LNVEC
+    dac DP
+    lio [12]
+    jda CLEAR
+    lio [LINPOS]                // TV78 p44 NWINF
+    ZCBKTR
+D18,
+    lac T1
+    sad WL1
+    jmp D19-7
+    sub [1]
+    dac T1
+    lac T2
+    sub i T1
+    dac T2                      // the line's address
+    lac i T2
+    sad [747600]
+    idx DCP
+    jmp D18
+    law i 1
+    add WL1
+    dac T3                      // LNK's index
+    law 1                       // the page's number
+    add CP
+    sub DCP
+    dac DCP
+D19,
+    idx T3                      // the window sent
+    sad S
+    jmp D23
+    lio T2
+    jsp DM2
+    idx DN
+    lac [730000]
+    dch i DP
+    jmp D19
+
+// TV78 p45.
+D23,
+    lac DAD
+    dac S3A
+    szf i 5
+    jmp .+5
+    law i 1
+    add T3
+    dac T3
+    jmp .+7
+
+    law REG
+    lia
+    jsp DM2
+    isp DN
+    jmp .+2
+    jmp DM3-1
+
+    lac NX1
+    dac T2
+D24,
+    idx T3
+    sas SL
+    jmp .+4
+    dzm i T4
+    idx LW
+    jmp DM3-1
+
+    lio T2
+    jsp DM2
+    isp DN
+    jmp D24                     // TV78 p45 prints D04
+    idx T3
+DM3,
+    law i 1
+    add T3
+    dac WL2
+    sub S
+    sma
+    jmp D3X
+    law i 5
+    add WL1
+    dac WL1
+    jmp D20
+
+D3X,
+    jmp .
+
+// Sends the line at IO to the display's end (TV78 p46).
+// Too little room left ends the window, at DM3.
+// Called via jsp.
+// AC and IO are not preserved.
+DM2,
+    dap X2DX
+    jsp LDL
+    add [3]
+    dac i T4
+    dac CNT
+    add DAD
+    dac NAD
+    sub [DPY6]
+    sma
+    jmp DM3
+    lac CNT
+    add DNN
+    dac TNN
+    sma
+    jmp DM3
+    law i 3
+    dac TN
+    lio [777777]                // room to grow
+
+    dio i DPT
+    idx DPT
+    isp TN
+    jmp .-3
+
+    lac DAD
+    dac SENDER+1
+    lac CNT
+    dac SENDER+2
+    lio [SENDER]
+    ZCBKTR                      // the line to core 3
+    lac NAD
+    dac DAD
+    lac TNN
+    dac DNN
+    lac T2
+    add i T3
+    dac T2
+    idx T4
+    idx LW
+X2DX,
+    jmp .
+
+SENDER,
+    UX+DL
+    0
+    0
+CNT,
+    0
+// END
+
+// Sends the line in REG again, and moves the lines below when its words change (TV78 p47-49).
+// Called via jsp.
+// AC and IO are not preserved.
+DM4,
+// BEGIN
+    dap DM4X
+    clf 3
+    law REG
+    lia
+    jsp LDL
+    cma
+    add i SD
+    spa
+    jmp DM6
+    sza i
+    jmp DM5
+    cma
+    dac N
+    lio [777777]
+
+    dio i DPT
+    idx DPT
+    isp N
+    jmp .-3
+
+DM5,
+    lac [UX+DL]                 // TV78 p47 LAW DL
+    dac OPLIN
+    lac S3A
+    dac OPLIN+1
+    lac i SD
+    dac OPLIN+2
+    lio [OPLIN]
+    ZCBKTR
+DM4X,
+    jmp .
+
+OPLIN,
+    UX+DL
+    0
+    0
+
+// The line grew, so the lines below it are pushed down (TV78 p48).
+DM6,
+    cma
+    add [3]
+    dac T3
+    add DAD
+    sub [DPY6]
+    sma
+    jmp DM8
+    law i DLK-1
+    add SD
+    dac N
+    sad LW
+    jmp D15
+    lac SD
+    dac T2
+    cli
+
+    idx T2
+    lai
+    add i T2
+    lia
+    idx N
+    sas LW
+    jmp .-6
+
+    dio PUSH+2
+    lac i SD
+    add T3
+    dac i SD
+    lac DAD
+    dac PUSH
+    add T3
+    dac DAD
+    lac PUSH
+    sub PUSH+2
+    dac PUSH
+    add T3
+    dac PUSH+1
+    lio [PUSH]
+    ZCBTRI                      // TV78 p48 BKTR, up over itself, so from the high end
+    law i 3
+    jmp DM5-6
+
+PUSH,
+    0
+    0
+    0
+
+// TV78 p49.
+D15,
+    lac DAD
+    add T3
+    dac DAD
+    lac i SD
+    add T3
+    dac i SD
+    law i 3
+    jmp DM5-6
+
+DM8,
+    lac WL2                     // the window's foot line cut
+    sub S
+    sza                         // skip when the foot line is the open one
+    jmp .+4
+    idx WS                      // a new window
+    dzm WL2
+    jmp DM
+
+    add SD
+    dac T2
+    lac DAD
+    sub i T2
+    dac DAD
+    law i 1
+    add WL2
+    dac WL2
+    law i 1
+    add LW
+    dac LW
+    lac T3
+    jmp DM6+3
+// END
+
+// The line mode cursor, and the window moved to S (TV78 p50-51).
+DM9,
+// BEGIN
+    lac LF5
+    sza
+    jmp D16
+    idx LF5
+    law CHVEC                   // the line mode cursor put up, when not there already
+    lio [25]
+    jda CLEAR
+    lio [CHRPOS]                // TV78 p51 LPINF2
+    ZCBKTR
+    lio [LPINF]
+    ZCBKTR
+D16,
+    lac S
+    sub WL1
+    dac T2
+    spa
+    jmp .+5
+    lac WL2
+    sub S
+    sma
+    jmp .+3
+    idx WS
+    jmp DM
+
+    law DLK
+    add T2
+    sad SD
+    jmp DM99
+    sub SD
+    spa
+    jmp D10
+    cma
+    dac N                       // down the window
+D14,
+    lac [730000]
+    dch i DP
+    lac i SD
+    add S3A
+    dac S3A
+    idx SD
+    isp N
+    jmp D14
+DM99,
+    lio [LINPOS]                // the line cursor moved
+    ZCBKTR
+    jmp DMX
+
+// TV78 p51.
+D10,
+    dac N                       // up the window
+    law i 7777
+    dch DP
+    law i 1
+    add DP
+    idc
+    idc
+    dac DP
+    law i 1
+    add SD
+    dac SD
+    lac S3A
+    sub i SD
+    dac S3A
+    isp N
+    jmp D10+1
+    jmp DM99
+
+LPINF,
+    UX+MM5
+    DPY3
+    5
+// END
+
+// The character mode cursor at PN (TV78 p52-53).
+D11,
+// BEGIN
+    law DL
+    dac PP
+    lch i PP                    // past the first two
+    lch i PP
+    lac PN
+    cma
+    dac PN1                     // the characters to go
+    dzm PN2
+// A code below 60 is a character without a further look.
+D17,
+    lch i PP
+    sma
+    jmp D17A
+    ral 1
+    sma
+    jmp D17A
+    rar 1
+    jda SKPCAS
+    jmp D17
+    sad [710000]
+    jmp D17B
+D17A,
+    idx PN2
+    isp PN1
+    jmp D17
+    jmp D22
+
+D17B,
+    idx PN2                     // a tab, then the spaces it was spread to
+    isp PN1
+    jmp .+2
+    jmp D22
+    lch i PP
+    sad [730000]
+    jmp D22
+    sad [770000]
+    jmp D17
+    idx PN2
+    jmp .-6
+
+D22,
+    lac PN2
+    sub [77]
+    spa
+    jmp .+3
+    law 77
+    dac PN2
+    lac LF5
+    sza i
+    jmp D225
+    dzm LF5
+    law CHVEC
+    dac DPP
+    dzm LPN
+
+// TV78 p53.
+D225,
+    lac PN2
+    sad LPN
+    jmp DIX
+    sub LPN
+    spa
+    jmp D12
+    cma
+    dac N                       // right
+
+    cla
+    dch i DPP
+    isp N
+    jmp .-3
+
+DIX,
+    lac PN2                     // the cursor moved
+    dac LPN
+    lac MM4                     // TV78 p53 LAW MM4, the overwrite cursor
+    szf 6
+    lac MM4+1                   // the insert cursor
+    dac CHCUR+1                 // TV78 p53 INSINF
+    lio [CHRPOS]
+    ZCBKTR
+    jmp DMX
+
+D12,
+    dac N                       // left
+    law i 7777
+    dch DPP
+    law i 1
+    add DPP
+    idc
+    idc
+    dac DPP
+    isp N
+    jmp D12+1
+    jmp DIX
+// END
+
+// The line for the display is made in DL (TV78 p54-58).
+// BEGIN
+DPW,
+    0
+DPR,
+    0
+DPT,
+    0
+DVC,
+    0
+TB,
+    0
+DCP,
+    0
+DCS,
+    0                           // the case code in force in DL
+
+OLDTBS,
+    12
+    17
+    25
+    31
+    35
+    41
+    51
+    55
+    61
+    100
+NEWTBS,
+    11
+    21
+    31
+    41
+    51
+    61
+    71
+    101
+    111
+    121
+TABS,
+    NEWTBS
+
+// The tabs are changed, old for new and back.
+SETTAB,
+    law NEWTBS
+    sad TABS
+    law OLDTBS
+    dac TABS
+    law 1
+    xor FORMAT
+    dac FORMAT
+    idx WS
+    stf 3
+    jmp DM
+
+// Makes the display's line in DL from the line at IO (TV78 p54).
+// Tabs are spread, a line past 100 characters is flagged, and a page mark is shown with the page's
+// number.
+// A case code that no character needs, as the ones each key with the right button brings, is left
+// out, so DL holds any line.
+// Exit: AC is the line's words, and DPT is past its end.
+// Called via jsp.
+// IO is not preserved.
+LDL,
+    dap LDX
+    dio DPR
+    lac i DPR
+    sad [747600]
+    jmp LD5
+    law 1
+    dac DVC
+    lac TABS
+    dac TB
+    law DL
+    dac DPW
+    lac [007200]
+    dch i DPW
+    dch i DPW
+    lac [720000]
+    dac DCS
+// A code below 60 is a character, put without a further look.
+LD1,
+    lch i DPR
+    sma
+    jmp LD1A
+    ral 1
+    spa
+    jmp LD1B
+    rar 1
+LD1A,
+    dch i DPW
+    idx DVC
+    sas [100]
+    jmp LD1
+    jmp LD2
+
+LD1B,
+    rar 1
+    sad [770000]
+    jmp LD1
+    sad [700000]
+    jmp LD8
+    sad [720000]
+    jmp LD8
+    sad [730000]
+    jmp LD7
+    sad [710000]
+    jmp LD3-1                   // a tab
+    jmp LD1A
+
+// A case code.
+// One in force already is dropped, one right after another takes the other back, and one before the
+// line's first character replaces the start's.
+LD8,
+    sad DCS
+    jmp LD1
+    dac DCS
+    lac DVC
+    sad [1]                     // skip past the first character
+    jmp LD8A
+    lch DPW
+    xor DCS
+    sas [020000]                // skip when the code before is the other case's
+    jmp LD8B
+    law i 1
+    add DPW
+    idc
+    idc
+    dac DPW
+    jmp LD1
+
+LD8A,
+    lac DCS
+    dch DPW
+    jmp LD1
+
+LD8B,
+    lac DCS
+    dch i DPW
+    jmp LD1
+
+// A long line is flagged (TV78 p56).
+LD2,
+    lac [730000]
+    dch DPW
+    law i 3
+    dac DPT
+
+    law i 7777
+    dch i DPW
+    isp DPT
+    jmp .-3
+
+    law DL
+    dac DPR
+    dac DPT
+    law i 7777
+    dch i DPT
+    law 7777
+    and DPW
+    dac DPT
+    lio [707577]
+
+    lac i DPR
+    dio i DPR
+    swp
+    idx DPR
+    sas DPT
+    jmp .-5
+
+    dio i DPR
+    jmp LDX-3
+
+    cla
+    dch i DPW
+LD3,
+    idx DVC                     // a tab spread
+    sad [100]
+    jmp LD2
+LD4,
+    sub i TB
+    spa
+    jmp LD3-2                   // a space
+    sza i
+    jmp .+4
+    idx TB                      // the next tab
+LD3B,
+    lac DVC
+    jmp LD4                     // TV78 p56 prints HMP
+
+    lac [770000]                // the tab reached
+    dch i DPW
+    idx TB
+    lac DVC
+    sad [100]
+    jmp LD2
+    jmp LD1
+
+// A page mark, MM6 with the page's number in MM7 (TV78 p57).
+LD5,
+    law i 2
+    dac TB
+    dac DPT
+    dzm MM7
+    lio DCP
+LD6,
+    ril 1
+    cla
+    div [12]
+    nop
+    swp
+    add [10]
+    ior MM7
+    rar 77
+    dac MM7
+    isp TB
+    jmp LD6
+    isp DPT
+    jmp LD6+4
+    law MM7
+    dac TB
+
+    lch i TB                    // leading zeros blank
+    sas [100000]
+    jmp .+4
+    law i 7777
+    dch TB
+    jmp .-5
+
+    idx DCP
+    law DL                      // made in DL
+    dac DPT
+    law MM6
+    dac DPR
+    law i 11
+    dac DPW
+    lac i DPR
+    dac i DPT
+    idx DPR
+    idx DPT
+    isp DPW
+    jmp .-5
+    jmp LDX-2
+
+// The line's end (TV78 p58).
+LD7,
+    dch i DPW
+    law 7777
+    and DPW
+    dac DPT
+    law i 77                    // 777700
+    dch i DPW
+    dch i DPW
+    idx DPT
+    law i DL
+    add DPT                     // the length
+LDX,
+    jmp .
+// END
+// END
+
+// The error flag is put up at the display's end (TV78 p59).
+ERR,
+    lac DAD
+    dac ERINFO+1
+    lio [ERINFO]
+    ZCBKTR
+    lac DAD
+    add [MM10-MM1-DPY0]
+    jda LEN                     // TV78 p59 ERINFO+4
+    stf 2
+    dzm R
+    jmp BEG
+
+ERINFO,
+    UX+MM1
+    0
+    MM10-MM1
+
+// Takes the error flag down, and sets the display's length back to DAD (TV78 p59).
+// Called via jda.
+// AC is preserved, IO is not preserved.
+RRE,
+    0
+    dap REX
+    lac DAD
+    sub [DPY0]
+    jda LEN                     // TV78 p59 RREINF+4
+    clf 2
+    lac RRE
+REX,
+    jmp .
+
+// Sets the display's used length to AC when it is not the length given last (TV78's BKTR word 4).
+// It uses sim and then swm, since memo 39 takes them only in that order (M39 p116).
+// Called via jda.
+// AC and IO are not preserved.
+LEN,
+    0
+    dap LENX
+    lac LEN
+    sad DLL
+    jmp LENX
+    dac DLL
+    cla                         // the program's buffer
+    lio [DPY0]
+    ZCSIM
+    lio DLL
+    cla
+    ZCSWM
+LENX,
+    jmp .
+
+// Checks the record's room, and splits it in two when it has too many lines or words
+// (TV78 p60-62).
+// A record within its room returns at once.
+// So does any record in read-only mode, where nothing is written.
+// Called via jsp.
+// AC and IO are not preserved.
+VCK,
+// BEGIN
+    dap XVC
+    lac REDONLY
+    sza
+    jmp XVC
+
+    lac SL                      // too many lines
+    sub MSL
+    sma
+    jmp SPLIT
+
+// The words are the lines', a third of a word a line, and 3.
+// TV78's tail of the line lengths, three a word, is not written, but it bounds the stream (WR).
+    law i LNK+1
+    add SL
+    ral 1
+    cli swp
+    div [3]
+    nop
+    szi
+    add [1]
+    add NX2
+    sub [BF2]
+    add NX1LIM
+    sub NX1
+    add [3]                     // the words used
+    sub [260]                   // TV78 p60 SUB [261, one less so WR's stream fits
+    spa
+XVC,
+    jmp .                       // within the room
+
+SPLIT,
+    idx MODIFY
+// The next record never used is taken now, where TV78 p62 has IDX MAX.
+// The first half's record links to it.
+    lac MAX
+    add [1]
+    dac NEW
+    ral 377
+    dac NEWM
+    law i 130
+    lio MXF
+    szi
+    law i PACFAC
+    dac V2
+    lac CP
+    dac SVP
+    dzm V3
+    law LNK
+    dac V1
+VC2,
+    idx V1                      // the first half's lines counted off
+    isp V3
+    jmp .+4
+    idx V2
+    law i 3
+    dac V3
+
+    lac i V1
+    add V2
+    dac V2
+    spa
+    jmp VC2
+
+// The marker of S, for after (TV78 p61).
+    lac SL
+    dac OLDSL
+    lac V1
+    dac SL
+    lac S
+    sub SL
+    sma
+    jmp VC8
+    lio S                       // S in the first half
+    jsp BMK
+    dio RELOAD
+    jmp VC7
+VC8,
+    add [LNK+1]                 // S in the second half
+    lia
+    jsp BMK
+    lai
+    and [377]                   // TV78 p61 ADD [200, the second half the new record
+    ior NEWM
+    dac RELOAD
+VC7,
+    dzm MXF
+    lac CRFW
+    dac NEWFW
+    lac NEW
+    dac CRFW
+    jsp WR                      // the first half
+
+    law i LNK+1
+    add SL
+    dac V1                      // the first half's lines
+
+// The second half's pages go to the new record, their lines less V1 (TV78 p61-62).
+// The records are linked, not in order, so every marker is looked at, and no other record's moves.
+// TV78's search for a start, V4, and VC4 are left out.
+    law DIC
+    dac V3
+VC3,
+    idx V3
+    sad PL
+    jmp VC5
+    lac i V3
+    cli
+    rcr 377
+    sas CR                      // TV78 p61 prints SAS-CR
+    jmp VC3
+    rcl 377
+    and [377]
+    sub V1
+    sub [1]
+    spa                         // skip for a line of the second half
+    jmp VC3
+    add [1]
+    ior NEWM
+    dac i V3
+    jmp VC3
+
+// TV78 p62.
+VC5,
+    idx DCHG
+    idx MAX
+    sad MAXMAX
+    dac FULLSW                  // the file is full
+// The new record is linked between CR and the record after it (TV78 p62 IDX CR).
+    lac CR
+    dac CRBK
+    lac NEW
+    dac CR
+    lac NEWFW
+    dac CRFW
+    sza i
+    idx MXF
+    law LNK+1                   // the second half's links moved down
+    dac V1
+    dac S
+    lac i SL
+    dac i V1
+    idx V1
+    idx SL
+    sas OLDSL
+    jmp .-5
+    lac V1
+    dac SL
+    law BF2
+    dac NX2
+
+// TV78's SKT, which moves the later records down a place for the new one, is left out (TV78 p62).
+    jsp WR                      // the second half
+
+// The record after the new one takes it as its record before.
+    lac CRFW
+    sza i
+    jmp VC6
+    dac DFX+3
+    law 1
+    dac DFX+1
+    lio [DFX]
+    ZCDDSM
+    lac NEW
+    dac BF2+ZTRBK
+    law 2
+    dac DFX+1
+    lio [DFX]
+    ZCDDSM
+
+VC6,
+    dzm CR                      // S loaded again
+    lio RELOAD
+    jsp LMK
+    lac SVP
+    dac CP
+    idx WS                      // a new window
+    law 7777
+    dac WL2
+    lac S
+    sas [LNK+1]
+    sub [1]
+    sas [LNK+1]
+    sub [1]
+    dac WL1
+    jmp XVC
+
+V1,
+    0
+V2,
+    0
+V3,
+    0
+RELOAD,
+    0
+OLDSL,
+    0
+// END
+
+// TV78's SKT, which moves the file down a record with operation 1111 and IOT 4016, is left out
+// (TV78 p63-64).
+
+// Moves the lines between BF1 and BF2 so S is NEWS, page marks counted as lines (TV78 p65-66).
+// UPL and DNL move them a line at a time.
+// Called via jsp.
+// AC and IO are not preserved.
+ALIGN,
+// BEGIN
+    dap AGNX
+AGN1,
+    lac S
+    sad NEWS
+    jmp AGN3
+    sub NEWS
+    spa
+    jmp AGN2
+    jsp UPL
+    jmp AGN1
+
+AGN2,
+    jsp DNL
+    jmp AGN1
+
+AGN3,
+    jsp SETSW
+AGNX,
+    jmp .
+
+// Moves the line above S from BF2's end to BF1's start, and S to that line (TV78 p39, p65).
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+UPL,
+    dap UPLX
+    law i 1
+    add S
+    dac S
+    lac i S
+    cma
+    dac AGNN
+    add NX2
+    dac NX2
+    dac AGT2
+    lac NX1
+    add AGNN
+    dac NX1
+    dac AGT1
+
+    lac i AGT2
+    dac i AGT1
+    idx AGT1
+    idx AGT2
+    isp AGNN
+    jmp .-5
+UPLX,
+    jmp .
+
+// Moves the line at S from BF1's start to BF2's end, and S to the next (TV78 p38, p66).
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+DNL,
+    dap DNLX
+    lac i S
+    cma
+    dac AGNN
+
+    lac i NX1
+    dac i NX2
+    idx NX1
+    idx NX2
+    isp AGNN
+    jmp .-5
+    idx S
+DNLX,
+    jmp .
+
+AGT1,
+    0
+AGT2,
+    0
+// ALIGN's N of TV78 p66, renamed from the program's N (TV78 p4).
+AGNN,
+    0
+// END
+
+// Sets EOF, EOR, PGM and BOF from the line at S, in line mode (TV78 p67).
+// Called via jsp.
+// AC and IO are not preserved.
+SETSW,
+    dap STSWX
+    dzm EOF
+    dzm EOR
+    dzm PGM
+
+    szf i 5
+    jmp STSWX
+
+    dzm BOF
+    lac CRBK                    // TV78 p67 LAW 2 and SAS CR, none before
+    sza
+    jmp .+4                     // TV78 p67 prints JMP ,+4
+    law LNK+1
+    sad S
+    idx BOF
+
+    lac [747600]
+    sas i NX1
+    jmp STSWX
+    law 1
+    add NX1
+    dap .+1
+    lac .
+    sza i
+    jmp STSWX+1
+    sad [777777]
+    jmp STSWX+3
+    sas [1]
+    hlt                         // cannot happen, as TV78 has it
+    idx PGM
+STSWX,
+    jmp .
+
+    idx EOR
+    jmp STSWX
+
+    idx EOF
+    jmp STSWX
+
+// Loads the line a marker names, reading its record when not in core, in line mode (TV78 p68).
+// Entry: IO is the marker.
+// Called via jsp.
+// AC and IO are not preserved.
+LMK,
+    dap LMX
+    lai
+    cli
+    rcr 377
+    ril 377
+    dio MS
+    sad CR
+    jmp .+3
+    lia
+    jsp GET
+
+    lac MS
+    add LNK
+    dac NEWS
+    sub SL
+    spa
+    jmp .+3
+    lac SL                      // no line there, in a record cut
+    dac NEWS
+    jsp ALIGN
+    stf 5
+LMX,
+    jmp .
+
+MS,
+    0
+
+// Makes the marker of a line of CR.
+// Entry: IO is the line's address in LNK.
+// Exit: IO is the marker.
+// Called via jsp.
+// AC is not preserved.
+BMK,
+    dap .+6
+    lai
+    sub LNK
+    rar 377
+    lio CR
+    rcl 377
+    jmp .
+
+// The disk (TV78 p69-74).
+
+// Moves to the next record, CR written back first (TV78 p69).
+// An empty record is passed over.
+// Called via jsp.
+// AC and IO are not preserved.
+// BEGIN
+GNR,
+    dap GNX
+    jsp WR
+    lac CP
+    dac SVP
+    lac CRFW                    // TV78 p69 IDX CR, the record linked after
+    dac CR
+    jsp RR
+    law LNK+1
+    dac NEWS
+    jsp ALIGN
+    lac SVP
+    dac CP
+    dzm WL2
+    lac S
+    sas SL
+GNX,
+    jmp .
+    lac MXF
+    sza i
+    jmp GNR+2
+    jmp GNX
+
+// Moves to the last line of the record before, CR written back first (TV78 p69).
+// In the first record it moves to the record's first line.
+// Called via jsp.
+// AC and IO are not preserved.
+GLR,
+    dap GLX
+    lac CRBK                    // TV78 p69 LAW 2 and SAS CR, none before
+    sza
+    jmp GLRGO
+    law LNK+1
+    dac NEWS
+    jsp ALIGN
+    dzm R
+    jmp GLX
+
+GLRGO,
+    lac CP
+    dac SVP
+    jsp WR
+    lac CRBK                    // TV78 p69 LAW I 1 and ADD CR, the one before
+    dac CR
+    jsp RR
+    lac SVP
+    dac CP
+    law i 1
+    add SL
+    dac NEWS
+    sad LNK
+    jmp GLR+1
+    jsp ALIGN
+    law 7777
+    dac WL1
+GLX,
+    jmp .
+
+// Reads a record, CR written back first (TV78 p70).
+// Entry: IO is the record.
+// Called via jsp.
+// AC and IO are not preserved.
+GET,
+    dap GTX
+    dio NCR
+    lac CR
+    sza
+    jsp WR
+    lac NCR
+    dac CR
+    jsp RR
+GTX,
+    jmp .
+
+// Reads record CR as lines into BF2, S past its last, its links in CRBK and CRFW (TV78 p71).
+// ALIGN then moves the pointer to its line.
+// The paged text's record is read into BF1 and its stream made into TV78's lines from BF2.
+// The lines grow behind the stream's reading, at most four codes each, so the lines LNK holds never
+// reach the word being read.
+// A line starts in the lower case.
+// A 70 is put before its first character of the upper case, and a 72 before the return of a line
+// that ends in the upper case.
+// A page mark becomes TV78's, and a call in the text, two escapes, is dropped.
+// Some records have lines that LNK or REG cannot hold, or that leave no room to move REG's longest
+// between BF2 and BF1.
+// Such a record is cut at the line that does not fit, and the program is put in read-only mode with
+// a message.
+// The record's end after the lines is 747600 and 0, or 777777 for the file's last record.
+// Called via jsp.
+// AC and IO are not preserved.
+RR,
+    dap RRX
+    dzm MXF
+    dzm MODIFY
+    lac MAX
+    sub CR
+    spa
+    hlt                         // cannot happen, as TV78 has it
+    lac CR
+    dac DFR+3
+    lio [DFR]                   // TV78 p71 LAW DFR and DISK
+    ZCDDSM
+    lac BF1+ZTRBK
+    dac CRBK
+    lac BF1+ZTRFW
+    dac CRFW
+    sza i
+    idx MXF                     // the last record
+    lac [742677]                // an end past the room, should the stream have none
+    dac BF1+ZTRSW
+    law LNK+1
+    dac SL
+    lac [600000+BF2-1]
+    dac LCD                     // the lines' pointer, before BF2's first character
+    law BF1
+    dac LCS                     // the stream's
+    lac [720000]
+    dac LCSC
+RR1,
+    lac [720000]                // a line, in the lower case
+    dac LCDC
+    law 7777
+    and LCD
+    add [1]
+    dac RRA                     // its first word
+RR2,
+    jsp LCP
+    sad [740000]
+    jmp RR7
+    lac [720000]                // the return, after a 72 when the line is in the upper case
+    sas LCDC
+    dch i LCD
+    lac [730000]
+    dch i LCD
+    jsp FIL
+    sub RRA
+    add [1]                     // the line's words
+RR9,
+    dac RRT
+    sub [100]
+    sma                         // skip when REG holds it
+    jmp RRCUT
+    law 7777
+    and LCD
+    sub [7777-100]
+    sma                         // skip when the longest line can be moved
+    jmp RRCUT
+    lac SL
+    sad MSL
+    jmp RRCUT                   // LNK is full
+    lac RRT
+    dac i SL
+    idx SL
+    jmp RR1
+
+RR7,
+    lch i LCS                   // the escape
+    sad [260000]
+    jmp RR8                     // the record's end
+    sas [410000]
+    jmp RR2                     // a call, dropped
+    lac [747600]                // a page mark, a line of its own
+    dac i RRA
+    law 1
+    add RRA
+    dac LCD
+    law 1
+    dac i LCD
+    lac LCD
+    ior [600000]
+    dac LCD
+    law 2
+    jmp RR9
+
+RRCUT,
+    idx REDONLY                 // the line dropped, and the rest
+    jsp TT
+    0734326                     // \nRECORD CUT, TOO LONG FOR TVEDIT.
+    0244043
+    0250024
+    0464567
+    0004540
+    0400035
+    0403730
+    0002740
+    0430045
+    0472625
+    0324575
+    0747777
+    lac SL
+    sad [LNK+1]
+    jmp RRBL
+    jmp RR10
+
+RR8,
+    lac SL
+    sas [LNK+1]
+    jmp RR10
+    lac CRBK
+    ior CRFW
+    sza
+    jmp RR10
+RRBL,
+    lac [737777]                // a blank line, for a record cut to none or a file with none
+    dac i RRA
+    idx RRA
+    law 1
+    dac i SL
+    idx SL
+RR10,
+    lac RRA
+    dac NX2
+    lac SL
+    dac S
+    law 7776
+    dac NX1
+    dac NX1LIM
+    lac [747600]
+    dac i NX1
+    cla
+    lio MXF
+    szi
+    cma
+    dac 7777
+    idx WS
+RRX,
+    jmp .
+
+RRA,
+    0
+RRT,
+    0
+
+// Copies a line's codes from the pointer LCS to the pointer LCD, to its return or an escape, which
+// is read and not put.
+// LCSC and LCDC are the case codes in force in the two.
+// A case code is put before the first character that needs it.
+// A case code that no character needs is dropped, as are 77s.
+// Called via jsp.
+// AC is the return or the escape, left-justified.
+// IO is preserved.
+LCP,
+    dap LCPX
+LC1,
+    lac LCSC
+    sad LCDC                    // skip while the cases differ
+    jmp LC5
+    lch i LCS
+LC2,
+    sad [770000]
+    jmp LC1
+    sad [700000]
+    jmp LC4
+    sad [720000]
+    jmp LC4
+    sad [730000]
+    jmp LCPX
+    sad [740000]
+    jmp LCPX
+    sza i
+    jmp LC3                     // a space, without a case
+    sad [710000]
+    jmp LC3                     // a tab
+    dac LCT
+    lac LCSC
+    sad LCDC
+    jmp .+3
+    dac LCDC
+    dch i LCD
+    lac LCT
+LC3,
+    dch i LCD
+    jmp LC1
+
+LC4,
+    dac LCSC
+    jmp LC1
+
+// The cases agree, so a code below 60 is put without a further look.
+LC5,
+    lch i LCS
+    sma
+    jmp LC6
+    ral 1
+    spa
+    jmp LC7
+    rar 1
+LC6,
+    dch i LCD
+    jmp LC5
+
+LC7,
+    rar 1
+    jmp LC2
+
+LCPX,
+    jmp .
+
+// Fills the word at LCD with 77s.
+// Called via jsp.
+// AC is the word's address, IO is preserved.
+FIL,
+    dap FILX
+FIL1,
+    lac LCD
+    and [600000]
+    sad [600000]
+    jmp FIL2
+    law i 7777
+    dch i LCD
+    jmp FIL1
+
+FIL2,
+    law 7777
+    and LCD
+FILX,
+    jmp .
+
+LCS,
+    0
+LCD,
+    0
+LCSC,
+    0
+LCDC,
+    0
+LCT,
+    0
+
+// Writes the lines back as record CR, when changed and not read-only (TV78 p72-73).
+// The lines, all moved to BF2, are made into the paged text's stream in place, three codes a word.
+// The stream's case is kept from line to line and changed only before a character that needs it.
+// A page mark is the escape and 41, and the end is the escape and 26, filled with 77.
+// The rest of the stream's room is cleared and the tail set to the words used, the lines, and the
+// records before and after.
+// Called via jsp.
+// AC and IO are not preserved.
+WR,
+    dap WRX
+    lac MAX
+    sub CR
+    spa
+    hlt                         // cannot happen, as TV78 has it
+
+    lac MODIFY                  // not written when unchanged
+    sza i
+    jmp WRX
+
+    lac REDONLY                 // or read-only
+    sza
+    jmp WRX
+
+    lac SL
+    dac NEWS
+
+    jsp ALIGN                   // every line to BF2
+
+// TV78's end words at NX2 and tail of line lengths are the stream's end and tail (TV78 p67-68).
+    lac [600000+BF2-1]
+    dac LCD
+    lac [720000]
+    dac LCDC                    // the stream's case
+    law BF2
+WR1,
+    dac WRR
+    sad NX2
+    jmp WR9
+    dac LCS
+    lac i WRR
+    sad [747600]
+    jmp WR7                     // a page mark
+    lac [720000]
+    dac LCSC                    // the line's case
+    jsp LCP
+    sas [730000]
+    hlt                         // a call in the line cannot happen, as TV78 has it in CLN
+    dch i LCD                   // the return ends the line
+    law 7777
+    and LCS
+    add [1]                     // the next line's word
+    jmp WR1
+
+WR7,
+    lac [740000]
+    dch i LCD
+    lac [410000]
+    dch i LCD
+    law 2
+    add WRR
+    jmp WR1
+
+WR9,
+    lac [740000]                // the end
+    dch i LCD
+    lac [260000]
+    dch i LCD
+    jsp FIL
+    dac T1
+    sub [BF2+ZTRSW]
+    sma
+    hlt                         // cannot happen, VCK keeping it within (TV78 p73)
+    lac T1
+    sub [BF2-1]
+    dac BF2+ZTRUS               // the words used
+WR10,
+    idx T1                      // the room past the stream cleared
+    sad [BF2+ZTRSW]
+    jmp WR11
+    dzm i T1
+    jmp WR10
+
+WR11,
+    law i LNK+1
+    add SL
+    dac BF2+ZTRLN
+    lac CRBK
+    dac BF2+ZTRBK
+    lac CRFW
+    dac BF2+ZTRFW
+
+    lac CR
+    dac DFW+3
+    lio [DFW]                   // TV78 p73 LAW DFW and DISK
+    ZCDDSM
+
+WRX,
+    jmp .
+
+WRR,
+    0
+
+// The disk blocks for ddsm (TV78 p74).
+// Each is the file, 1 to read or 2 to write, the buffer, the record and the number of records.
+// DFX serves the split's back link and WPD.
+DFR,
+    1
+    1
+    BF1
+    0                           // CR
+    1
+
+DFW,
+    1
+    2
+    BF2
+    0                           // CR
+    1
+
+DFX,
+    1
+    1
+    BF2
+    0
+    1
+// END
+
+// Reads the page directory into the dictionary and goes to page 1, or ends with a message when
+// the file is not a paged text (TV78 p75-77).
+// Reached by jmp.
+RPD,
+// BEGIN
+    dzm DCHG
+    law 1
+    dac DF1+1
+    lio [DF1]                   // TV78 p75 LAW DF1 and DISK
+    ZCDDSM
+
+// The paged text's directory is read into BF1, in place of TV78's in FD (TV78 p75).
+// TV78's FORMAT word and the check of it are left out, since the tabs are the new ones.
+    lac BF1+ZTDMK
+    sas [ZTDMV]
+    jmp PDX
+    lac BF1+ZTDNX
+    sub [1]
+    dac MAX
+    lac BF1+ZTDFR
+    dac FDFR
+    law 1
+    dac FORMAT
+    law NEWTBS
+    dac TABS
+    lac BF1+ZTDNP
+    sub [1]
+    spa
+    jmp PDX                     // no page
+    add [DIC+2]
+    dac PL
+    sub MPL
+    sma
+    jmp PDX
+
+// Each page's start is made a marker.
+// Page 1's line from 0 becomes the line from 1, and a later page's the line after its mark, 377 at
+// most.
+    law DIC+1
+    dac T2
+    law BF1+ZTDPG
+    dac T3
+    law 1
+    dac T4
+RP1,
+    lac T2
+    sad PL
+    jmp RP3
+    lac i T3                    // the record
+    ral 377
+    dac T1
+    idx T3
+    lac i T3                    // the line
+    add T4
+    dac TN
+    sub [400]
+    spa
+    jmp RP2
+    law 377
+    dac TN
+RP2,
+    lac TN
+    ior T1
+    dac i T2
+    idx T2
+    idx T3
+    law 2
+    dac T4
+    jmp RP1
+
+RP3,
+    law DIC
+    dac DIC
+    law i 1
+    dac R
+
+    lac REDONLY
+    sza
+    jmp RPDX
+
+// TV78 p76.
+    lac MAXMAX
+    sub MAX
+    sza i
+    jmp FILFUL                  // the file is full, so read-only
+    spa i
+    jmp RPDX
+    idx REDONLY
+    jsp TT
+    0737340
+    0404144
+    0007673
+    0452651
+    0450035
+    0403730
+    0264300
+    0453122
+    0370041
+    0315244
+    0322422
+    0350027
+    0323526
+    0757477
+    jmp NORYT
+
+// TV78's PDX1, "FILE OUT OF ORDER", comes from the FORMAT word and is left out (TV78 p77).
+PDX,
+    jsp TT
+    0733740
+    0450022
+    0004143
+    0404126
+    0430045
+    0265145
+    0002732
+    0352673
+    0737477
+PDXX,
+    ZCTHOR
+    jmp SET
+
+FILFUL,
+    idx REDONLY                 // read-only
+    jsp TT
+    0737327
+    0323526
+    0003244
+    0002746
+    0353575
+    0734135
+    0530045
+    0512440
+    0415200
+    0404300
+    0464426
+    0003540
+    0373026
+    0430027
+    0323526
+    0747777
+
+NORYT,
+    jsp TT
+ROMESS,
+    0732440
+    0374575
+    0002740
+    0430043
+    0262225
+    0624037
+    0355200
+    0364025
+    0267373
+    0747777
+    ZCTHOR
+
+RPDX,
+    jsp DPYSET                  // edit on, if the user goes on
+    jmp C7
+
+DF1,
+    1                           // the page directory's disk block
+    0
+    BF1                         // TV78 p77 FD
+    1
+    1
+// END
+
+// Writes the dictionary to record 1 as the paged text's directory (TV78 p24).
+// The directory is its mark, the pages, the first record never used, the first record freed as read,
+// and each page's start, its record and its line from 0.
+// A later page's marker names the line after its mark.
+// A mark that ended the record before has its line found there, by the record's link back, then that
+// record's lines.
+// Called via jsp.
+// AC and IO are not preserved.
+WPD,
+// BEGIN
+    dap WDX
+    law BF1
+    dac T1
+    law i 260
+    dac T2
+    dzm i T1
+    idx T1
+    isp T2
+    jmp .-3
+
+    lac [ZTDMV]
+    dac BF1+ZTDMK
+    lac PL
+    sub [DIC+1]
+    dac BF1+ZTDNP
+    lac MAX
+    add [1]
+    dac BF1+ZTDNX
+    lac FDFR
+    dac BF1+ZTDFR
+
+    law DIC+1
+    dac T2
+    law BF1+ZTDPG
+    dac T3
+    law 1
+    dac T4                      // the line's move, 1 for page 1, 2 after
+WD1,
+    lac T2
+    sad PL
+    jmp WD4
+    lac i T2
+    cli
+    rcr 377
+    dac i T3                    // the record
+    idx T3
+    cla
+    rcl 377                     // the line, from 1
+    sub T4
+    spa
+    jmp WD2                     // the mark ends the record before
+    dac i T3
+    jmp WD3
+
+WD2,
+    law i 1
+    add T3
+    dac T1
+    lac i T1
+    dac DFX+3
+    law 1
+    dac DFX+1
+    lio [DFX]
+    ZCDDSM
+    lac BF2+ZTRBK
+    dac i T1
+    dac DFX+3
+    lio [DFX]
+    ZCDDSM
+    lac BF2+ZTRLN
+    sub [1]
+    dac i T3
+WD3,
+    idx T2
+    idx T3
+    law 2
+    dac T4
+    jmp WD1
+
+WD4,
+    law 2
+    dac DF1+1
+    lio [DF1]
+    ZCDDSM
+WDX,
+    jmp .
+// END
+
+// The program's start (TV78 p78).
+// The opening is shown, then the channel and the option are read.
+SET,
+// TV78's LAW 1, PRIORT and UNDUP are left out (TV78 p78).
+// Every key is given as it is struck (ssdt 0).
+    lio [0]
+    ZCSSDT
+    dzm DLL
+    dzm EOR
+    dzm EOF
+    dzm PGM
+    dzm CP
+    dzm CR
+    dzm RPT
+    dzm NUM
+    dzm MXF
+    dzm MODIFY
+    dzm LF5
+    dzm FULLSW
+    law 1
+    dac BOF
+    dac WS
+    law 7777
+    dac WL1
+    clf 7
+    stf 5
+
+SET1,
+    lac WHATFL
+SET2,
+    ior [720010]
+    dac SHOWFL
+// TV78's BEGMES word 4, MM1-MM10, is negative, so taken as the opening's words (TV78 p81).
+    lio [BEGMES]
+    ZCBKTR
+    lac [MM2-MM10]
+    jda LEN
+
+// A digit 0-4 with the left button chooses the channel.
+// Any other key is the option.
+FILOOP,
+    jsp RDC
+    and [600377]
+    dac SETCHR
+    sad [214]
+    jmp NEWFIL
+    and [600374]
+    sas [210]
+    jmp N_O_R_
+    lac SETCHR
+NEWFIL,
+    and [7]
+    dac WHATFL
+    jmp SET2
+
+N_O_R_,
+// finf takes only an internal file of 1-3, and any other is an illegal call.
+// Another channel is therefore taken as not open (TV78 p78).
+    lac WHATFL
+    sub [1]
+    spa
+    jmp STUPID
+    sub [3]
+    sma
+    jmp STUPID
+    lac WHATFL
+    dac FILE1                   // every disk block's file
+    dac DFR
+    dac DFW
+    dac DF1
+    dac DFX                     // TV78 p78 also sets DF3, SKT's
+
+// TV78 p79.
+    dzm REDONLY
+    dzm REOPEN
+    lio [FILE1]                 // TV78 p79 LAW FILE1 and FIFO
+    ZCFINF
+    lac FILE1+6                 // TV78 p79 FILE1+1, finf's status, 0 not open
+    sza i
+    jmp STUPID
+
+    lac FILE1+7                 // finf's records, for FIFO's count times 5 (TV78 p79)
+    dac MAXMAX
+    lac SETCHR
+    sas [72]                    // the lower case key alone edits a protected file
+    sad [240]
+    jmp N_OR_O                  // o, old
+    sad [237]
+    jmp N_OR_O                  // n, new
+    sas [243]
+    jmp FILOOP                  // not r either
+    idx REDONLY                 // r, read only
+    jmp RPD
+
+N_OR_O,
+    lio WHATFL                  // TV78 p79 LAC FILE1+1 and ISFO I 4000
+    ZCISFO
+    jmp INUSE
+MLTUSR,
+    lac FILE1+6
+    sad [0170000]               // TV78 p79 SPA, finf's 170000 a protected file
+    jmp W_PROT
+N_O_GO,
+    law 237
+    sas SETCHR
+    jmp RPD                     // old
+    jsp BUFSET                  // new
+    jsp DPYSET
+    jmp DM
+
+// A protected file, edited when ! is typed, read only for a return (TV78 p80).
+W_PROT,
+    law 72
+    sad SETCHR
+    jmp FORCE
+    jsp TT
+    0732732
+    0352600
+    0324400
+    0504332
+    0452662
+    0414340
+    0452624
+    0452625
+    0757477
+    jsp TT
+    0734552
+    0412600
+    0702072
+    0767020
+    0720045
+    0400040
+    0472643
+    0624332
+    0252600
+    0414340
+    0452624
+    0457300
+    0004043
+    0006624
+    0430100
+    0274043
+    0004326
+    0222562
+    0403735
+    0520036
+    0402526
+    0757374
+    idx REDONLY
+WP_LUP,
+    jsp RDC
+    and [600077]
+    sad [73]
+    jmp RPD                     // read-only
+    sas [76]                    // !
+    jmp WP_LUP
+FORCE,
+    dzm REDONLY
+    idx REOPEN                  // the lock put back at the finish
+    lio WHATFL                  // TV78 p80 LAC WHATFL and .ALLW.
+    ZCPERM
+    jmp N_O_GO
+
+INUSE,
+    dio OWNER                   // ZCISFO's IO, the user that has the file
+    idx REDONLY
+    jsp TT
+    0730000
+    0000000
+    0000000
+    0000000
+    0614143
+    0403000
+    0747777
+    lac OWNER                   // TV78 p80 LAI
+    jda TOCT
+    jsp TT
+    0557477
+    law ROMESS
+    jda TTAC
+    ZCTHOR                      // stopped, then read only
+    jmp RPD
+
+// The opening's bktr block, to DPY0 (TV78 p81).
+BEGMES,
+    UX+MM10
+    DPY0
+    MM2-MM10
+
+OWNER,
+    0                           // the user that has the file open, from ZCISFO
+SETCHR,
+    0
+WHATFL,
+    1                           // the internal file, 1 at first
+// finf's eight words are the file, the magic number, the name, the status and the records.
+// TV78's FILE1 has six, for FIFO (TV78 p81).
+FILE1,
+    1
+    table 7
+
+STUPID,
+    jsp TT
+    0737341
+    0352622
+    0442600
+    0404126
+    0370024
+    0312237
+    0372635
+    0007477
+    lac WHATFL
+    jda TOCT
+    ZCTHOR
+    jmp SET1                    // and start over
+
+// Makes a new text, one blank line on page 1 (TV78 p82).
+// Called via jsp.
+// AC and IO are not preserved.
+BUFSET,
+    dap BFSX
+    law DIC+1
+    dac T2
+    lac [1001]
+    dac i T2
+    idx T2
+    dac PL
+    law DIC
+    dac DIC
+    dzm FD+1
+    law 1
+    dac FORMAT
+    lac [737777]
+    dac BF1+255
+    law BF1+255
+    dac NX1
+    add [1]
+    dac NX1LIM
+    lac [747600]
+    dac BF1+256
+    dac FD
+    law i 0
+    dac BF1+257
+    law BF2
+    dac NX2
+    law LNK+1
+    dac S
+    dac SL
+    law 1
+    dac LNK+1
+    dac CP
+    idx SL
+    law 2
+    dac CR
+    dac MAX
+    dac MXF
+// The record has no record before or after it, and none is freed (TV78 p82).
+// It is written at the finish even when nothing is typed, since the file's record 2 holds no text
+// yet.
+    dzm CRBK
+    dzm CRFW
+    dzm FDFR
+    idx MODIFY
+    idx DCHG
+BFSX,
+    jmp .
+
+// Lays out core 3's display list, its positions blank (TV78 p83).
+// Called via jsp.
+// AC and IO are not preserved.
+DPYSET,
+    dap DPYSTX
+    law LNVEC
+    lio [37]                    // CHVEC too
+    jda CLEAR
+    lio [HDRINF]                // TV78 p83 DST1 to DST5
+    ZCBKTR
+DPYSTX,
+    jmp .
+
+// The display's control words and text, as TV78 has them (TV78 p84-85).
+MM1,
+    747617                      // the error flag
+    600576
+    000377
+    000377
+    040100
+    010370
+    010370
+    004100
+    002377
+    002377
+
+MM10,
+    747614                      // upper left
+    640576
+    400012
+    747672                      // text
+    747773                      // the opening
+    737272
+    0
+    704547
+    262532
+    450077
+    747673
+    730000
+    0
+    0
+    0
+    747614
+    077400
+    077400
+    077400
+
+    747672                      // old or new file
+    737200
+// TV78 p84's TEXT, the letters in the lower case as six-bit codes, three a word.
+    0000000
+    0000000
+    0001111
+    0621662
+    0171073
+    0730000
+    0000000
+    0005032
+    0353500
+    0262532
+    0450024
+    0317577
+SHOWFL,
+    0
+    0737300
+    0000000
+    0000045
+    0524126
+    0004041
+    0453240
+    0377575
+    0757573
+    0730000
+    0000000
+    0000000
+    0004000
+    0620026
+    0253245
+    0004035
+    0250027
+    0323526
+    0730000
+    0000000
+    0000000
+    0430062
+    0004326
+    0222562
+    0403735
+    0520041
+    0262634
+    0730000
+    0000000
+    0000037
+    0006200
+    0244326
+    0224526
+    0003726
+    0500027
+    0323526
+
+// TV78 p85.
+MM2,
+MM4,
+    402604                      // the overwrite cursor
+    501002                      // the insert cursor
+
+MM5,
+    747617                      // the line mode pointer
+    011000
+    104605
+    404405
+    104405
+
+MM6,
+    747617                      // a page mark
+    077400
+    077400
+    747672
+    007041
+    223026
+    000072
+MM7,
+    0                           // the page's number
+    757773
+
+// TV78's calls, as routines over memo 39's.
+
+// Reads the next character (TV78's READ, IOT 7).
+// Called via jsp.
+// AC is read's IO, with the source in bits 0-8, the buttons in 10 and 11 and the code in 12-17.
+// IO is not preserved.
+RDC,
+// BEGIN
+    dap RDX
+    ZCREAD
+    lai
+RDX,
+    jmp .
+// END
+
+// Types the codes that follow the call, three a word, to the escape 74, a 77 typing nothing,
+// and returns to the word after the escape's (TV78's .TT., IOT 17, and its TEXT).
+// Called via jsp, the codes inline.
+// AC and IO are not preserved.
+// BEGIN
+TT,
+    and [7777]
+    lia
+    jsp TTY
+    dap TT8
+TT8,
+    jmp .
+
+// Types the codes at AC as TT does (TV78's .TTAC., IOT 117).
+// Called via jda.
+// AC and IO are not preserved.
+TTAC,
+    0
+    dap TTX
+    lio TTAC
+    jsp TTY
+TTX,
+    jmp .
+
+// Types the codes from the word at IO to the escape, by type.
+// Called via jsp.
+// AC is the address of the word after the escape's, IO is not preserved.
+TTY,
+    dap TYX
+    dio TYP
+TY1,
+    lch i TYP
+    sad [770000]
+    jmp TY1
+    sad [740000]
+    jmp TY2
+    ral 77
+    lia
+    ZCTYPE
+    jmp TY1
+
+TY2,
+    lac TYP
+    and [7777]
+    add [1]
+TYX,
+    jmp .
+
+TYP,
+    0
+
+// Types AC in octal (TV78's .TOCT., IOT 15).
+// Called via jda.
+// AC and IO are not preserved.
+TOCT,
+    0
+    dap TOX
+    law 10
+    dac TNB
+    lio TOCT
+    jsp TNM
+TOX,
+    jmp .
+
+// Types AC in decimal (TV78's .TDEC., IOT 16).
+// Called via jda.
+// AC and IO are not preserved.
+TDEC,
+    0
+    dap TDX
+    law 12
+    dac TNB
+    lio TDEC
+    jsp TNM
+TDX,
+    jmp .
+
+// Types IO, a number not less than 0, in the radix in TNB, without leading zeros.
+// A digit's code is 10 plus the digit.
+// Called via jsp.
+// AC and IO are not preserved.
+TNM,
+    dap TNX
+    law TND
+    dac TNQ
+TN1,
+    ril 1                       // div's dividend shifted a place, as LD6 has it
+    cla
+    div TNB
+    nop                         // cannot fail, AC being 0
+    dio i TNQ                   // the digit
+    lia
+    idx TNQ
+    lai
+    sza
+    jmp TN1
+
+TN2,
+    law i 1
+    add TNQ
+    dac TNQ
+    lac i TNQ
+    add [10]
+    lia
+    ZCTYPE
+    lac TNQ
+    sas [TND]
+    jmp TN2
+TNX,
+    jmp .
+
+TNB,
+    0
+TNQ,
+    0
+TND,
+    table 7
+// END
+
+    constants
+    assert . <= SVR, "the program runs into the saved line and the buffers"
+
+start 0

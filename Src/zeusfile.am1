@@ -1,0 +1,1491 @@
+// Memo 39's file calls and disk's slots, in core 6 (ZBCHR) after table C's code, since banks 0 and
+// ZBEXT have no room for them.
+// Included by zeustabc.am1, before its constants.
+// zfcal serves the calls, entered from the trap at level 16 through the call's entry in zfct, the
+// program's registers at 70-72 of bank 0.
+// disk and ddsm queue a request on the internal file's slot (zeus.ah's ZFSL), which the program
+// does not wait for.
+// The other calls put a request in the user's area (ZFRQ), or for the Interpreter's class 15 calls
+// in the mailbox.
+// A privileged program's request goes in its user's area.
+// The call then orders the Iceberg (zfpoc, in bank 0) and waits with the PC on the call.
+// ZCIFD wakes the caller, which gives the call again and collects the answer.
+// zfstk, which zwake calls for each user at level 17, moves the slots on at the tick.
+// It takes a slot's records a track at a time, through the user's one disk request (ZUD...), marked
+// ZUDSL in ZUDIF so the calls leave it to the tick.
+// Level 2 and zstrt give a slot's seek and transfer as they give a call's.
+// A program waiting while its slot's access is in place is brought in for the transfer, and its
+// wait is given back after (ZUDPW).
+// A request that fails is flushed, its slot emptied and a report left in ZFFL for the Error
+// phantom.
+// Routines here reach bank 0's words through pointers tagged with ZBEXEC, bank ZBEXT's with ZBEXT,
+// and bank 1's through ZUP.
+// Called from bank 0 or ZBEXT by jsp i, they return by jmp i.
+// They call bank 0's routines only by leaving through them.
+
+// The calls, each entered from the call table at its jsp, which gives zfcal the address of the word
+// after it, the kind.
+// A kind is ZFPV for a privileged call, its form in bits 6-11 and the Iceberg's request in bits
+// 12-17.
+// The forms are these.
+//   1    IO the internal file
+//   2    six words, the internal file, the magic number and the name
+//   3    finf's eight words
+//   4    make's five words, the magic number and the name
+//   5    three words, the internal file, the magic number and the segments
+//   6    as 1, the protection set
+//   7    as 2, the internal file not used
+//   010  disk
+//   011  ddsm
+//   012  spsc
+//   013  isfo, answered here without the Iceberg
+// ZFSV marks a slave call (M39 p107-108), the call it names made in the name of a slave track the
+// program holds (zfslv).
+#define ZFPV 0400000
+#define ZFSV 0200000
+zfct,
+    jsp zfcal; 01000                // disk
+    jsp zfcal; 01100                // ddsm
+    jsp zfcal; 01200+ZIOCLS         // spsc
+    jsp zfcal; 0200+ZIOREN          // renm
+    jsp zfcal; 0200+ZIOMOP          // open
+    jsp zfcal; 0100+ZIOCLS          // clos
+    jsp zfcal; 0600+ZIOPRO          // prot
+    jsp zfcal; 0100+ZIOPRO          // perm
+    jsp zfcal; 0300+ZIOINF          // finf
+    jsp zfcal; 01300                // isfo
+    jsp zfcal; 0400+ZIOMAK          // make
+    jsp zfcal; 0500+ZIOEXT          // extn
+    jsp zfcal; 0500+ZIORED          // redc
+    jsp zfcal; ZFPV+0300+ZIOINF     // guts
+    jsp zfcal; ZFPV+0400+ZIOMAK     // scrt
+    jsp zfcal; ZFPV+0500+ZIOEXT     // sext
+    jsp zfcal; ZFPV+0500+ZIORED     // sred
+    jsp zfcal; ZFPV+0700+ZIODES     // skil
+    jsp zfcal; ZFPV+0200+ZIOREN     // sren
+    jsp zfcal; ZFPV+0200+ZIOMOP     // sopn
+    jsp zfcal; ZFPV+0100+ZIOCLS     // scls
+    jsp zfcal; ZFPV+0600+ZIOPRO     // sprt
+    jsp zfcal; ZFPV+0100+ZIOPRO     // sper
+    jsp zfcal; ZFSV+0200+ZIOREN     // slrn
+    jsp zfcal; ZFSV+0200+ZIOMOP     // slop
+    jsp zfcal; ZFSV+0100+ZIOCLS     // slcl
+    jsp zfcal; ZFSV+0600+ZIOPRO     // slpr
+    jsp zfcal; ZFSV+0100+ZIOPRO     // slpe
+    jsp zfcal; ZFSV+01000           // sldo
+    jsp zfcal; ZFSV+01100           // sldd
+
+// The internal files' tables, and each file's slot table's offset, by file number.
+zfift,
+    uif1:1; uif2:1; uif3:1
+zfsbt,
+    0; ZNUSER; 2*ZNUSER
+
+// Serves the file calls.
+// Called via jsp from an entry of zfct, and never returns there.
+// Checks that fail make a program's call illegal (M39 p118).
+// The Interpreter's privileged call returns without its skip instead.
+    local zfc3, zfc4, zfc5, zfc6, zfc7, zfc8, zfca, zfcb, zfcc, zfcd, zfce
+    addlocal zfcf, zfcg, zfch, zfcj, zfck, zfcp, zfcq, zfcr, zfcs, zfct1, zfcv, zfcw
+    addlocal zfis, zfis1, zfis2, zfis3, zfis4
+zfcal,
+    dap zfc3
+    lac i [zcur:ZBEXEC]
+    dac zfu
+zfc3,
+    lac .
+    dac zfdc
+    jsp zfslv
+    lac zfdc
+    and [077]
+    dac zfop
+    lac zfdc
+    and [07700]
+    dac zffm
+    sad [01000]                 // skip unless disk
+    jmp zfdk
+    sad [01100]                 // skip unless ddsm
+    jmp zfdd
+    sad [01300]                 // skip unless isfo
+    jmp zfis
+
+// The block is at the program's IO.
+// The destination is a program's area or, for the Interpreter's privileged call, the mailbox, for
+// the user in its AC.
+// A privileged program's class 15 call (zdfpv, in bank ZBDSV) comes back at zfc0 as a slave call
+// does, the user its AC names in the slave's place.
+    lac i [072]
+    and [7777]
+    dac zfba
+    ior [ZBUSER<<0d12]
+    dac zfb
+    lac zfdc
+    spa                         // skip for a program's call
+    jmp zfc4
+zfc0,
+    lac zfu
+    dac zfus
+    sub [ZNUSER]
+    sma                         // skip for a user, since only users have slots and areas
+    jmp i [zxill:ZBEXT]
+    jsp zfare
+    dac zfd
+    lac zfsvo
+    sza i                       // skip for a call in another user's name
+    jmp zfc5
+    lac zfsvu
+    dac zfus
+    jmp zfc5
+zfc4,
+    lac zfu
+    sas [ZINTP]                 // skip for the Interpreter
+    jmp i [zdfpv:ZBDSV]
+    lac i [070]
+    dac zfus
+    spa                         // skip when not negative
+    jmp zfno
+    sub [ZNUSER]
+    sma                         // skip for a user
+    jmp zfno
+    lac [(ZBTAB<<0d12)|ZIMB]
+    dac zfd
+
+// A request under way is waited on, and one answered for this call is collected.
+zfc5,
+    lac zfd
+    add [ZIMST]
+    dac zfst
+    lac i zfst
+    sad [1]                     // skip unless under way
+    jmp zfwt
+    sas [2]                     // skip when answered
+    jmp zfc6
+    lac i zfd
+    sad zfop                    // skip unless this call's
+    jmp zfcol
+
+// A new request, its words by the form.
+zfc6,
+    dzm zff
+    dzm zfn
+    dzm zfmg
+    dzm zfnp
+    lac zffm
+    sad [0100]                  // skip unless clos or perm
+    jmp zfca
+    sad [0600]                  // skip unless prot
+    jmp zfcb
+    sad [01200]                 // skip unless spsc
+    jmp zfcc
+    sad [0400]                  // skip unless make
+    jmp zfcd
+    sad [0300]                  // skip unless finf
+    jmp zfcf
+
+// renm, open, KILL, extn and redc have the internal file and the magic number first.
+    sad [0500]                  // skip unless extn or redc
+    jmp zfc7
+    lio [6]
+    jmp zfc8
+zfc7,
+    lio [3]
+zfc8,
+    jsp zfbck
+    lio [0]
+    jsp zfbw
+    dac zff
+    lio [1]
+    jsp zfbw
+    sza i                       // skip when given
+    lac [0777777]               // 0, none, made one no file has, so bad magic number
+    dac zfmg
+    lac zffm
+    sad [0700]                  // skip unless KILL, whose internal file is not used
+    jmp zfce
+    jsp zffck
+    lac zffm
+    sad [0500]                  // skip unless extn or redc
+    jmp zfcg
+    lac zfop
+    sas [ZIOMOP]                // skip for open, whose file need not be open
+    jsp zfopn
+zfce,
+    law 2
+    dac zfnp
+    jmp zfpst
+zfcg,
+    jsp zfopn
+    lio [2]
+    jsp zfbw
+    dac zfn
+    jmp zfpst
+
+// finf answers immediately for a file not open, with magic number 0 and word 6 0 (M39 p95-96).
+zfcf,
+    lio [010]
+    jsp zfbck
+    lio [0]
+    jsp zfbw
+    dac zff
+    jsp zffck
+    jsp zfiw
+    sza                         // skip when not open
+    jmp zfpst
+    dzm zfw2
+    lio [1]
+    jsp zfbs
+    lio [6]
+    jsp zfbs
+    lio [7]
+    jsp zfbs
+    jmp zfok
+
+// isfo, beyond memo 39, is for TVEDIT's "(PROG n)" check (TV78 page 79).
+// IO is the internal file, which must be open.
+// A file has one pool entry whoever opens it, so another user's internal file word naming the same
+// entry means that user has the file open also.
+// isfo skips when no other user does, else IO is the first such user's number, its drum track.
+// It is a program's call only.
+// zfn holds the user looked at and zfw2 the entry, since isfo posts no request.
+zfis,
+    lac zfu
+    dac zfus
+    sub [ZNUSER]
+    sma                         // skip for a user
+    jmp i [zxill:ZBEXT]
+    lac i [072]
+    dac zff
+    jsp zffck
+    jsp zfopn
+    and [07777]
+    dac zfw2
+    dzm zfn
+zfis1,
+    lac zfn
+    sad zfu                     // skip unless the caller
+    jmp zfis3
+    dac zfus
+    law 1
+    dac zff
+zfis2,
+    jsp zfiw
+    and [07777]
+    sad zfw2                    // skip unless the same entry
+    jmp zfis4
+    idx zff
+    sas [4]                     // skip past internal file 3
+    jmp zfis2
+zfis3,
+    idx zfn
+    sas [ZNUSER]                // skip past the last user
+    jmp zfis1
+    jmp i [ztsys:ZBEXEC]
+zfis4,
+    lac zfn
+    dac i [072]
+    jmp i [ztpx:ZBEXEC]
+
+// make has the name in words 1-4.
+zfcd,
+    lio [5]
+    jsp zfbck
+    law 1
+    dac zfnp
+    jmp zfpst
+
+// clos, prot and perm have in IO the internal file.
+// clos of a file not open does nothing (M39 p76).
+zfcb,
+    law ZDFPW
+    dac zfn
+zfca,
+    lac i [072]
+    dac zff
+    jsp zffck
+    lac zfop
+    sas [ZIOCLS]                // skip for clos
+    jmp zfch
+    jsp zfiw
+    sza i                       // skip when open
+    jmp zfok
+    jmp zfpst
+zfch,
+    jsp zfopn
+    jmp zfpst
+
+// spsc closes internal file 2, then does as thor (M39 p115).
+zfcc,
+    law 2
+    dac zff
+    jsp zfiw
+    sza i                       // skip when open
+    jmp i [zxthr:ZBEXT]
+
+// The request goes into the destination, its state last, and the Iceberg is ordered (zfpoc).
+zfpst,
+    lac zfd
+    dac zfp
+    lac zfop
+    dac i zfp                   // ZIMOP
+    idx zfp
+    dzm i zfp                   // ZIMRS
+    idx zfp
+    lac zfus
+    dac i zfp                   // ZIMUS
+    idx zfp
+    lac zff
+    dac i zfp                   // ZIMIF
+    idx zfp
+    lac zfn
+    dac i zfp                   // ZIMN
+    law i 4
+    dac zfcn
+    lac zfnp
+    dac zfcm
+zfcj,
+    idx zfp                     // ZIMNM, from the block's words at zfnp, or 0
+    lio zfcm
+    lac zfnp
+    sza                         // skip with no name
+    jsp zfbw
+    dac i zfp
+    idx zfcm
+    isp zfcn
+    jmp zfcj
+    idx zfp
+    lac zfmg
+    dac i zfp                   // ZIMMG
+    law 1
+    dac i zfst                  // ZIMST
+    lac zfu
+    ior [ZOFIL]
+    ior zfsvo
+    dac zfw
+    lac zfu
+    sas [ZINTP]                 // skip for the mailbox
+    jmp zfck
+    lac zfus
+    ior [ZOICE]
+    dac zfw
+zfck,
+    lio zfw
+    jmp i [zfpoc:ZBEXEC]
+
+// The answer goes into the block, finf's words, make's magic number, or extn's and redc's refusal.
+// spsc goes on to thor.
+zfcol,
+    dzm i zfst
+    lac zfd
+    add [ZIMRS]
+    dac zfp
+    lac i zfp
+    dac zfrs
+    lac zffm
+    sad [0300]                  // skip unless finf
+    jmp zfcp
+    sad [0400]                  // skip unless make
+    jmp zfcq
+    sad [0500]                  // skip unless extn or redc
+    jmp zfcr
+    sad [01200]                 // skip unless spsc
+    jmp i [zxthr:ZBEXT]
+    jmp zfdon
+zfcq,
+    lac zfrs
+    sza i                       // skip when refused
+    jmp zfcs
+    lac [0777777]
+    dac zfw2
+    lio [0]
+    jsp zfbs
+    jmp zfdon
+zfcs,
+    lac zfd
+    add [ZIMMG]
+    dac zfp
+    lac i zfp
+    dac zfw2
+    lio [0]
+    jsp zfbs
+    jmp zfdon
+zfcr,
+    lac zfrs
+    sza i                       // skip when refused
+    jmp zfdon
+    lac [0777777]
+    dac zfw2
+    lio [2]
+    jsp zfbs
+    jmp zfdon
+zfcp,
+    lio [0]
+    jsp zfbw
+    dac zff
+    lac zfd
+    add [ZIMMG]
+    dac zfp
+    lac i zfp
+    dac zfw2
+    lio [1]
+    jsp zfbs
+    lac zfd
+    add [ZIMNM]
+    dac zfcm
+    law 2
+    dac zfcn
+zfct1,
+    lac i zfcm
+    dac zfw2
+    lio zfcn
+    jsp zfbs
+    idx zfcm
+    idx zfcn
+    sas [6]                     // skip past the name's last word
+    jmp zfct1
+    lac zfd
+    add [ZIMN]
+    dac zfp
+    lac i zfp
+    dac zfw2
+    lio [7]
+    jsp zfbs
+    jsp zfiw
+    and [ZIFWR]
+    sza i                       // skip when it may be written
+    jmp zfcv
+    lac [0570000]
+    jmp zfcw
+zfcv,
+    lac [0170000]
+zfcw,
+    dac zfw2
+    lio [6]
+    jsp zfbs
+
+// Done.
+// A privileged call skips unless refused.
+// When refused, its AC is the Iceberg's result (zeus.ah's ZIE...), or ZIEILL for a call refused
+// here.
+// Memo 39 gives no result for that, so ZIEILL is the recreation's.
+zfdon,
+    lac zfdc
+    sma                         // skip for a privileged call
+    jmp i [ztpx:ZBEXEC]
+    lac zfrs
+    sza i                       // skip when refused
+    jmp i [ztsys:ZBEXEC]
+    dac i [070]
+    jmp i [ztpx:ZBEXEC]
+zfok,
+    dzm zfrs
+    jmp zfdon
+zfwt,
+    law ZWICE
+    jmp i [ztwt:ZBEXEC]
+zfno,
+    law ZIEILL
+    dac zfrs
+    jmp zfdon
+zfil,
+    lac zfdc
+    spa                         // skip for a program's call
+    jmp zfno
+    jmp i [zxill:ZBEXT]
+    endloc
+
+// Checks a slave call (ZFSV, M39 p107-108).
+// The program's AC must be a track it holds as a slave (bank ZBDSV's zdmms), else the call is
+// illegal.
+// zfsvu is the track, which is the slave's user number.
+// zfsvo is the Iceberg order's bits naming the slave, the track plus one in bits 0-5.
+// disk and ddsm are made as the slave's (zfu), on its slot and its core image.
+// For any other call zfsvo is 0.
+// Called via jsp.
+// AC and IO are not preserved.
+    local zfsv1, zfsvx
+zfslv,
+    dap zfsvx
+    dzm zfsvo
+    lac zfdc
+    and [ZFSV]
+    sza i                       // skip for a slave call
+    jmp zfsvx
+    lac i [070]
+    dac zfsvu
+    spa                         // skip for a track not negative
+    jmp i [zxill:ZBEXT]
+    sub [ZNDPY]
+    sma                         // skip for a track with a buffer
+    jmp i [zxill:ZBEXT]
+    lac zfsvu
+    add [zdmms:ZBDSV]
+    dac zfq
+    lac i zfq
+    sub [1]
+    sas zfu                     // skip when the caller holds it
+    jmp i [zxill:ZBEXT]
+    lac zfsvu
+    add [1]
+    ral 6s
+    ral 6s
+    dac zfsvo
+    lac zfdc
+    and [07700]
+    sad [01000]                 // skip unless sldo
+    jmp zfsv1
+    sas [01100]                 // skip for sldd
+    jmp zfsvx
+zfsv1,
+    lac zfsvu
+    dac zfu
+zfsvx,
+    jmp .
+    endloc
+
+// Makes the call illegal (zfil) unless the block's first IO words are within the 4K.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local zfbkx
+zfbck,
+    dap zfbkx
+    lai
+    add zfba
+    sub [010001]
+    sma                         // skip when within the 4K
+    jmp zfil
+zfbkx,
+    jmp .
+    endloc
+
+// Returns the block's word IO, from 0, in AC (zfbw), or puts zfw2 into it (zfbs).
+// Called via jsp.
+// AC is the word, IO is preserved.
+    local zfbwx, zfbsx
+zfbw,
+    dap zfbwx
+    lai
+    add zfb
+    dac zfq
+    lac i zfq
+zfbwx,
+    jmp .
+zfbs,
+    dap zfbsx
+    lai
+    add zfb
+    dac zfq
+    lac zfw2
+    dac i zfq
+zfbsx,
+    jmp .
+    endloc
+
+// Makes the call illegal unless the internal file zff is 1-3 (zffck).
+// zfiw returns the file's word for user zfus in AC, 0 when closed.
+// zfopn returns the same, and makes the call illegal when the file is closed.
+// Called via jsp.
+// AC is not preserved after zffck.
+// IO is not preserved.
+    local zff1, zffx, zfiwx, zfopx
+zffck,
+    dap zffx
+    lac zff
+    sub [1]
+    spa                         // skip from 1
+    jmp zfil
+    sub [3]
+    sma                         // skip through 3
+    jmp zfil
+zffx,
+    jmp .
+zfiw,
+    dap zfiwx
+    lac zff
+    add [zfift-1]
+    dap zff1
+zff1,
+    lac .
+    add zfus
+    dac zfq
+    lac i zfq
+zfiwx,
+    jmp .
+zfopn,
+    dap zfopx
+    jsp zfiw
+    sza i                       // skip when open
+    jmp zfil
+zfopx,
+    jmp .
+    endloc
+
+// Returns the address of user zfus's request area (ZFRQ) in AC.
+// Called via jsp.
+// IO is preserved.
+    local zfa1, zfa2, zfarx
+zfare,
+    dap zfarx
+    lac zfus
+    sza i                       // skip past user 0
+    jmp zfa2
+    cma
+    dac zfw2
+    cla
+zfa1,
+    add [ZFRQW]
+    isp zfw2
+    jmp zfa1
+zfa2,
+    add [ZFRQ]
+zfarx,
+    jmp .
+    endloc
+
+// disk and ddsm (M39 p71-74) have five words, the internal file, the operation, the buffer, the
+// first record and the count of records.
+// The internal file must be open.
+// The operation is 0 seek, 1 read or 2 write, and a write is to a file the program may write.
+// The buffer is within the 4K or, for a user in core five's group, within core five, 50000-57777
+// (M39 p104).
+// A seek does nothing in this recreation, since the service seeks before each transfer.
+// The request goes on the file's slot, its first record started when the user has no request under
+// way (zfsgo).
+// A slot still busy is waited for (ZWDQ), the PC on the call.
+// disk returns immediately, and ddsm waits past the call until the slot is free.
+// A request for no records is flushed, ZBC.
+    local zfk0, zfk1, zfk2, zfk3, zfk9
+zfdd,
+    law 1
+    jmp zfk0
+zfdk,
+    cla
+zfk0,
+    dac zfdm
+    lac zfu
+    dac zfus
+    dac zfgu
+    sub [ZNUSER]
+    sma                         // skip for a user, since only users have slots
+    jmp i [zxill:ZBEXT]
+    lac i [072]
+    and [7777]
+    dac zfba
+    ior [ZBUSER<<0d12]
+    dac zfb
+    lio [5]
+    jsp zfbck
+    lio [0]
+    jsp zfbw
+    dac zff
+    dac zfgf
+    jsp zffck
+    jsp zfopn
+    dac zfv
+    lio [1]
+    jsp zfbw
+    sza i                       // skip unless a seek
+    jmp i [ztpx:ZBEXEC]
+    sad [1]                     // skip unless a read
+    jmp zfk1
+    sas [2]                     // skip for a write
+    jmp zfil
+    lac zfv
+    and [ZIFWR]
+    sza i                       // skip when it may be written
+    jmp zfil
+    lac [ZFSWR]
+zfk1,
+    and [ZFSWR]
+    dac zfw
+    jsp zfgsl
+    sza                         // skip when the slot is free
+    jmp zfk9
+    lio [2]
+    jsp zfbw
+    dac zfv                     // the buffer
+    lio [3]
+    jsp zfbw
+    dac zfgr                    // the first record
+    lio [4]
+    jsp zfbw
+    dac zfn
+    sza                         // skip for no records
+    jmp zfk2
+    jsp zfgmg
+    lio [ZFRZB]
+    jsp zffl
+    jmp i [ztpx:ZBEXEC]
+zfk2,
+    spa                         // skip when not negative
+    jmp zfil
+    sub [ZFSMX+1]
+    sma                         // skip through ZFSMX
+    jmp zfil
+    lac zfgr
+    spa                         // skip from record 0
+    lac [0777777-ZFSC5]         // below it, a record past any file's end
+    dac zfgr
+    lac zfv
+    sub [ZBCF<<0d12]
+    spa                         // skip from core five's first word
+    jmp zfk3
+    dac zfv
+    lac zfu
+    add [zx5g:ZBEXT]
+    dac zfq
+    lac i zfq
+    sza i                       // skip when the user is in core five's group
+    jmp zfil
+    lac zfgr
+    ior [ZFSC5]
+    dac zfgr
+zfk3,
+    lac zfv
+    and [0770000]
+    sza                         // skip for an address in the 4K, or core five's
+    jmp zfil
+    lac zfn
+    ral 4s
+    dac zfw2
+    ral 2s
+    add zfw2
+    ral 1s
+    add zfw2                    // ZDRWD, 0d176, words a record
+    add zfv
+    sub [010001]
+    sma                         // skip when the buffer ends within its bank
+    jmp zfil
+    lac zfn
+    ral 6s
+    ral 6s
+    ior zfv
+    ior zfw
+    dac i zfgs
+    lac zfgs
+    add [ZFSR-ZFSL]
+    dac zfgq
+    lac zfgr
+    dac i zfgq
+    lio zfu
+    jsp zfsgo
+    lac zfdm
+    sza i                       // skip for ddsm
+    jmp i [ztpx:ZBEXEC]
+    lac zff
+    dac zfgf
+    jsp zfgsl
+    sza i                       // skip while the slot is busy
+    jmp i [ztpx:ZBEXEC]
+    jsp zfwtc
+    law ZWTPC
+    ior i zfq
+    dac i zfq                   // the PC goes past the call, for a stop's note (zxstw)
+    law ZWDQ
+    jmp i [ztwn:ZBEXEC]
+zfk9,
+    jsp zfwtc
+    law ZWDQ
+    jmp i [ztwt:ZBEXEC]
+    endloc
+
+// Puts the slot the running program waits on into its ZUWTC.
+// That is the internal file zff and, for a slave call, the slave whose slot it is, its track plus
+// one in bits 0-5 (zfsvo).
+// Called via jsp.
+// zfq is left the word's address.
+// AC is not preserved, IO is preserved.
+    local zfwtx
+zfwtc,
+    dap zfwtx
+    lac i [zcur:ZBEXEC]
+    dac zfq
+    ZUP(uwtc, zfq, zfq)
+    lac zff
+    ior zfsvo
+    dac i zfq
+zfwtx,
+    jmp .
+    endloc
+
+// Returns the slot of internal file zfgf, 1-3, of user zfgu, its address in zfgs and its word in
+// AC.
+// Called via jsp.
+// AC is the word, IO is preserved.
+    local zfgs1, zfgsx
+zfgsl,
+    dap zfgsx
+    lac zfgf
+    add [zfsbt-1]
+    dap zfgs1
+zfgs1,
+    lac .
+    add zfgu
+    add [ZFSL]
+    dac zfgs
+    lac i zfgs
+zfgsx,
+    jmp .
+    endloc
+
+// Puts the magic number of the file open as internal file zfgf of user zfgu, from its entry in the
+// pool, into zfgm, 0 when the file is closed.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local zfgm1, zfgmx
+zfgmg,
+    dap zfgmx
+    dzm zfgm
+    lac zfgf
+    add [zfift-1]
+    dap zfgm1
+zfgm1,
+    lac .
+    add zfgu
+    dac zfgp
+    lac i zfgp
+    sza i                       // skip when open
+    jmp zfgmx
+    and [7777]
+    ior [ZBTAB<<0d12]
+    add [ZOFMG]
+    dac zfgp
+    lac i zfgp
+    dac zfgm
+zfgmx,
+    jmp .
+    endloc
+
+// Flushes a request of user zfgu (M39 p119-120), the reason in IO.
+// The reason, the record zfgr and the file's magic number zfgm go into the user's report (ZFFL),
+// not yet posted, and the tick is asked to look, which posts it (zfstk).
+// In this recreation a report already waiting keeps the new one out.
+// Called via jsp.
+// AC and IO are not preserved.
+    local zfflx
+zffl,
+    dap zfflx
+    dio zfgw
+    lac zfgu
+    ral 1s
+    add [ZFFL+1]
+    dac zfgp
+    lac i zfgp
+    sza                         // skip when no report waits
+    jmp zfflx
+    lac zfgm
+    and [7777]
+    dac zfgm
+    lac zfgw
+    ral 6s
+    ral 6s
+    ior zfgm
+    dac i zfgp
+    lac zfgu
+    ral 1s
+    add [ZFFL]
+    dac zfgp
+    lac zfgr
+    and [0377777]
+    ior [ZFPST]
+    dac i zfgp
+    law 1
+    dac i [zwkrq:ZBEXEC]
+zfflx,
+    jmp .
+    endloc
+
+// Starts user IO's next disk slot's records, when the user has no request under way.
+// The slots are taken in turn from the file after the one started last.
+// A slot whose record cannot start is flushed (zfst1) and the next is tried.
+// Called via jsp at level 16 or 17.
+// AC and IO are not preserved.
+    local zfg1, zfg8, zfgx, zfgn
+zfsgo,
+    dap zfgx
+    dio zfgu
+    ZUP(udst, zfgu, zfgp)
+    lac i zfgp
+    sza                         // skip with no request under way
+    jmp zfgx
+    ZUP(udif, zfgu, zfgp)
+    lac i zfgp
+    and [3]
+    dac zfgf
+    law i 3
+    dac zfgn
+zfg1,
+    idx zfgf
+    sad [4]                     // skip unless past file 3
+    law 1
+    dac zfgf
+    jsp zfgsl
+    sza i                       // skip when busy
+    jmp zfg8
+    jsp zfst1
+    sza i                       // skip when it was flushed
+    jmp zfgx
+zfg8,
+    isp zfgn
+    jmp zfg1
+zfgx,
+    jmp .
+
+zfgn, 0                         // slots left to look at, as a negative count
+    endloc
+
+// Moves zfgp on from one of a user's request words to the same user's in the next table of
+// zeus.ah's, ZUDOP to ZUDRS in their order.
+// AC is not preserved, IO is preserved.
+#define ZFNXT lac zfgp; add [ZUSERS]; dac zfgp
+
+// Starts slot zfgs's next records, of internal file zfgf of user zfgu, as many as are left up to
+// their track's end (zmslt).
+// The file must still be open, writable for a write, and the first record within the file.
+// That record is found through the open file's blocks as the disk calls find it (zeus1301.am1,
+// zj2), and the others are in the file with it, since a file is complete segments.
+// The request becomes ZDQUE, marked ZUDSL, and level 2 is asked to seek.
+// Otherwise the request is flushed, with FNP, NWR or WBN.
+// Called via jsp.
+// AC is 0 when started, 1 when flushed.
+// IO is not preserved.
+    local zft1, zft2, zft3, zft4, zft5, zft6, zft7, zft8, zft9, zftx
+    addlocal zfge, zfgb, zfgk, zfgt, zfgd, zfgn2, zfgsg
+zfst1,
+    dap zftx
+    lac zfgs
+    add [ZFSR-ZFSL]
+    dac zfgq
+    lac i zfgq
+    and [0777777-ZFSC5]
+    dac zfgr
+    jsp zfgmg
+    lac zfgf
+    add [zfift-1]
+    dap zft1
+zft1,
+    lac .
+    add zfgu
+    dac zfgp
+    lac i zfgp
+    dac zfgv
+    sza                         // skip when the file was closed
+    jmp zft2
+    law ZFRFN
+    jmp zft9
+zft2,
+    lac i zfgs
+    sma                         // skip for a write
+    jmp zft3
+    lac zfgv
+    and [ZIFWR]
+    sza                         // skip when it may no longer be written
+    jmp zft3
+    law ZFRNW
+    jmp zft9
+
+// The record through the open file's blocks.
+zft3,
+    lac zfgv
+    and [7777]
+    ior [ZBTAB<<0d12]
+    dac zfge
+    add [ZOFMD]
+    dac zfgp
+    lac i zfgp
+    dac zfgd
+    lac zfge
+    add [ZOFNB]
+    dac zfgp
+    lac i zfgp
+    cma
+    dac zfgn2
+    lac zfge
+    add [ZOFBK]
+    dac zfgp
+    lac zfgr
+    sub [1]
+    spa                         // skip from record 1
+    jmp zft8
+    dac zfgk
+zft4,
+    lac i zfgp
+    dac zfgw
+    and [7777]
+    dac zfgsg
+    lac zfgw
+    rar 6s
+    rar 6s
+    and [77]
+    dac zfgb
+    ral 3s
+    dac zfgw
+    ral 1s
+    add zfgw
+    add zfgb                    // its records, 25 a segment, 16 + 8 + 1
+    dac zfgb
+    lac zfgk
+    sub zfgb
+    spa                         // skip when the record is past this block
+    jmp zft5
+    dac zfgk
+    idx zfgp
+    isp zfgn2
+    jmp zft4
+    jmp zft8
+
+// The record is in this block.
+// Its track is the block's first segment's first track plus the record over 5.
+zft5,
+    lac zfgsg
+    ral 2s
+    add zfgsg
+    dac zfgt
+zft6,
+    lac zfgk
+    sub [ZDRTK]
+    spa                         // skip while a track's records remain
+    jmp zft7
+    dac zfgk
+    idx zfgt
+    jmp zft6
+zft7,
+    idx zfgk
+
+// The request, its state last, and level 2 asked.
+    ZUP(udop, zfgu, zfgp)
+    lac i zfgs
+    and [ZFSWR]
+    sza                         // skip for a read
+    law 1
+    dac i zfgp
+    ZFNXT                       // ZUDMD
+    lac zfgd
+    dac i zfgp
+    ZFNXT                       // ZUDTK
+    lac zfgt
+    dac i zfgp
+    ZFNXT                       // ZUDRC
+    lac zfgk
+    dac i zfgp
+    ZFNXT                       // ZUDCT
+    lio zfgk
+    jsp i [zmslt:ZBCON]
+    dac i zfgp
+    ZFNXT                       // ZUDAD
+    lac i zfgs
+    and [7777]
+    dac i zfgp
+    lac i zfgq
+    and [ZFSC5]                 // core five's mark goes with the address
+    ior i zfgp
+    dac i zfgp
+    ZUP(udif, zfgu, zfgp)
+    lac zfgf
+    ior [ZUDSL]
+    dac i zfgp
+    ZUP(udrs, zfgu, zfgp)
+    dzm i zfgp
+    ZUP(udst, zfgu, zfgp)
+    law ZDQUE
+    dac i zfgp
+    idx i [zdkqn:ZBEXEC]        // after the store, so level 2's count never misses it
+    isb (ZCHDSK<<6)
+    cla
+    jmp zftx
+zft8,
+    law ZFRWB
+zft9,
+    lia
+    jsp zffl
+    dzm i zfgs
+    law 1
+zftx,
+    jmp .
+
+zfge, 0                         // the open file's entry
+zfgb, 0                         // a block's records
+zfgk, 0                         // the record in the file, from 0, then on the track, from 1
+zfgt, 0                         // the track
+zfgd, 0                         // the module
+zfgn2, 0                        // blocks left, as a negative count
+zfgsg, 0                        // the block's first segment
+    endloc
+
+// Looks at user IO's disk slots for the tick, from zwake at level 17, before the user's state is
+// seen to.
+// When a slot's request has ended, the slot is moved on past its records and their words.
+// The slot is emptied when it is done, or when the transfer failed.
+// A request that failed is flushed with DMU, named by its first record.
+// The request becomes ZDNONE.
+// The program, waiting since the transfer (ZWDSK), is given back the wait it was brought in from
+// (ZUDPW), or made active at the head when it had none.
+// A program that level 2 gave the transfer to still has its wait, which is left to zwake.
+// A slot emptied asks the tick to look again (zwkrq) when its user's track is held by a master
+// (bank ZBDSV's zdmms).
+// The master may wait on the slot (zfwq), and was looked at before the slave in this look, or not
+// at all in zwak1's.
+// The slot's user is seen to after this, in the same look.
+// In a build with ZNOSLVLK no slot asks.
+// When a slot's access is in place, a waiting program is brought in, its wait kept in ZUDPW.
+// For a program waiting for the Iceberg, whose wake would be missed, or a dormant one, the request
+// is instead dropped back into its slot, which zdcan keeps.
+// Then, with no request under way, the next record is started, unless the program is dormant or
+// waits for the Iceberg.
+// For one waiting for the Iceberg the tick looks again.
+// A report not yet posted is posted.
+// Called via jsp i, IO the user.
+// AC is what zwake is to do, 1 post ZOFLU, 2 put the user at the head (zenqh), 4 drop its request
+// (zdcan).
+// IO is not preserved.
+    local zfk1, zfk2, zfk3, zfk4, zfk5, zfk6, zfk7, zfk8, zfk9, zfka, zfkb, zfkr
+zfstk,
+    dac zfkx
+    dio zfgu
+    dzm zfkf
+    lac zfgu
+    sub [ZNUSER]
+    sma                         // skip for a user, since only users have slots
+    jmp zfkr
+    ZUP(ust, zfgu, zfgp)
+    lac i zfgp
+    dac zfks
+    sza i                       // skip when logged in
+    jmp zfk9
+    sas [ZSDORM]                // skip when dormant
+    jmp zfk1
+    ZUP(udpw, zfgu, zfgp)
+    dzm i zfgp
+zfk1,
+    ZUP(udst, zfgu, zfgp)
+    lac i zfgp
+    sza i                       // skip with a request
+    jmp zfk5
+    dac zfgw
+    ZUP(udif, zfgu, zfgp)
+    lac i zfgp
+    sma                         // skip for a slot's
+    jmp zfk9
+    and [3]
+    dac zfgf
+    lac zfgw
+    sad [ZDDON]                 // skip unless its record ended
+    jmp zfk2
+    sas [ZDRDY]                 // skip when its access is in place
+    jmp zfk9
+    lac zfks
+    sad [ZSDORM]                // skip unless dormant
+    jmp zfk3
+    sas [ZSWAIT]                // skip when waiting
+    jmp zfk9
+    ZUP(uwt, zfgu, zfgp)
+    lac i zfgp
+    sad [ZWDSK]                 // skip unless in a disk call, which zwake sees to
+    jmp zfk9
+    sad [ZWICE]
+    jmp zfk3
+    dac zfgw
+    ZUP(udpw, zfgu, zfgp)
+    lac zfgw
+    dac i zfgp
+    ZUP(ust, zfgu, zfgp)
+    law ZSACT
+    dac i zfgp
+    law 2
+    dac zfkf
+    jmp zfk9
+zfk3,
+    law 4
+    dac zfkf
+    jmp zfk9
+
+// Its record ended.
+zfk2,
+    jsp zfgsl
+    lac zfgs
+    add [ZFSR-ZFSL]
+    dac zfgq
+    lac i zfgq
+    dac zfgr
+    ZUP(udrs, zfgu, zfgp)
+    lac i zfgp
+    sza i                       // skip when it failed
+    jmp zfk4
+    jsp zfgmg
+    lio [ZFRDM]
+    jsp zffl
+    dzm i zfgs
+    jmp zfk6
+zfk4,
+    lac i zfgs
+    sub [ZFSC1]
+    dac i zfgs
+    and [ZFSCN]
+    sza                         // skip when the slot's last record is done
+    jmp zfka
+    dzm i zfgs
+#ifndef ZNOSLVLK
+    lac zfgu
+    sub [ZNDPY]
+    sma                         // skip for a track with a buffer, which a master may hold
+    jmp zfkb
+    lac zfgu
+    add [zdmms:ZBDSV]
+    dac zfgp
+    lac i zfgp
+    sza i                       // skip when a master holds it, since the master may wait on the
+                                // slot (zfwq)
+    jmp zfkb
+    law 1
+    dac i [zwkrq:ZBEXEC]        // the tick looks again
+#endif
+    jmp zfkb
+zfka,
+    lac i zfgs
+    add [ZDRWD]
+    dac i zfgs
+zfkb,
+    idx i zfgq
+    ZUP(udct, zfgu, zfgp)
+    lac i zfgp
+    sub [ZDRWD]
+    dac i zfgp
+    sza                         // skip when all its records are counted
+    jmp zfk4
+zfk6,
+    ZUP(udst, zfgu, zfgp)
+    dzm i zfgp
+    ZUP(udpw, zfgu, zfgp)
+    lac i zfgp
+    dac zfgw
+    dzm i zfgp
+    lac zfks
+    sas [ZSWAIT]                // skip when waiting
+    jmp zfk5
+    ZUP(uwt, zfgu, zfgp)
+    lac i zfgp
+    sas [ZWDSK]                 // skip when waiting since its transfer
+    jmp zfk5
+    lac zfgw
+    sza i                       // skip when it gives back a wait
+    jmp zfk7
+    dac i zfgp
+    jmp zfk5
+zfk7,
+    ZUP(ust, zfgu, zfgp)
+    law ZSACT
+    dac i zfgp
+    dac zfks
+    law 2
+    dac zfkf
+
+// The next record, unless the program cannot take its transfer now.
+zfk5,
+    lac zfks
+    sza i                       // skip when logged in
+    jmp zfk9
+    sad [ZSDORM]                // skip unless dormant
+    jmp zfk9
+    sas [ZSWAIT]                // skip when waiting
+    jmp zfk8
+    ZUP(uwt, zfgu, zfgp)
+    lac i zfgp
+    sas [ZWICE]                 // skip when waiting for the Iceberg
+    jmp zfk8
+    law 1
+    dac i [zwkrq:ZBEXEC]
+    jmp zfk9
+zfk8,
+    lio zfgu
+    jsp zfsgo
+
+// A report to post.
+zfk9,
+    lac zfgu
+    ral 1s
+    add [ZFFL]
+    dac zfgp
+    lac i zfgp
+    sma                         // skip when not yet posted
+    jmp zfkr
+    and [0377777]
+    dac i zfgp
+    lac zfkf
+    ior [1]
+    dac zfkf
+zfkr,
+    lac zfkf
+    jmp i zfkx
+
+zfkx, 0
+zfkf, 0                         // what zwake is to do
+zfks, 0                         // the user's state
+    endloc
+
+// Returns AC 1 when the slot user IO waits on (ZUWTC) is free, else 0, for zwake.
+// The slot is the user's or, for a slave call, that of the slave its bits 0-5 name.
+// Called via jsp i.
+// IO is not preserved.
+    local zfq1, zfq2, zfqx
+zfwq,
+    dac zfqx
+    dio zfgu
+    ZUP(uwtc, zfgu, zfgp)
+    lac i zfgp
+    rar 6s
+    rar 6s
+    and [077]
+    sza i                       // skip for a slave's slot
+    jmp zfq2
+    sub [1]
+    dac zfgu
+zfq2,
+    lac i zfgp
+    and [3]
+    sza i                       // skip for a file
+    jmp zfq1
+    dac zfgf
+    jsp zfgsl
+    sza i                       // skip when busy
+    jmp zfq1
+    cla
+    jmp i zfqx
+zfq1,
+    law 1
+    jmp i zfqx
+
+zfqx, 0
+    endloc
+
+// Clears the bits of bank ZBEXT's zxaw for user zxu's internal files whose slots are busy, for
+// zxact.
+// They are "active" bits 1-3 (M39 p68, ZAKF1-3).
+// Called via jsp i.
+// AC and IO are not preserved.
+    local zfa3, zfa4, zfax, zfab
+zfact,
+    dac zfax
+    lac i [zxu:ZBEXT]
+    dac zfgu
+    sub [ZNUSER]
+    sma                         // skip for a user
+    jmp i zfax
+    lac [ZAKF1]
+    dac zfab
+    dzm zfgf
+zfa3,
+    idx zfgf
+    jsp zfgsl
+    sza i                       // skip when busy
+    jmp zfa4
+    lac zfab
+    cma
+    and i [zxaw:ZBEXT]
+    dac i [zxaw:ZBEXT]
+zfa4,
+    lac zfab
+    rar 1s
+    dac zfab
+    lac zfgf
+    sas [3]                     // skip past file 3
+    jmp zfa3
+    jmp i zfax
+
+zfax, 0
+zfab, 0                         // the file's bit
+    endloc
+
+// Empties user IO's disk slots at a logout (zclgo).
+// Its report and its wait to give back are dropped, and a file call's request is no longer under
+// way.
+// Called via jsp i.
+// AC and IO are not preserved.
+    local zfl1, zflx
+zfclr,
+    dac zflx
+    dio zfgu
+    lac zfgu
+    sub [ZNUSER]
+    sma                         // skip for a user
+    jmp i zflx
+    dzm zfgf
+zfl1,
+    idx zfgf
+    jsp zfgsl
+    dzm i zfgs
+    lac zfgf
+    sas [3]                     // skip past file 3
+    jmp zfl1
+    lac zfgu
+    ral 1s
+    add [ZFFL]
+    dac zfgp
+    dzm i zfgp
+    idx zfgp
+    dzm i zfgp
+    ZUP(udpw, zfgu, zfgp)
+    dzm i zfgp
+    lac zfgu
+    dac zfus
+    jsp zfare
+    add [ZIMST]
+    dac zfgp
+    dzm i zfgp
+    jmp i zflx
+
+zflx, 0
+    endloc
+
+// Clears the files' tables in core 6 at the start (zxinit), ZFTB to ZFTBE.
+// They are not in the span's image, and core keeps what an earlier run left.
+// Called via jsp i.
+// AC is not preserved, IO is preserved.
+    local zfi1, zfix
+zfini,
+    dac zfix
+    lac [ZFTB]
+    dac zfgp
+zfi1,
+    dzm i zfgp
+    idx zfgp
+    sas [ZFTBE]                 // skip past the tables
+    jmp zfi1
+    jmp i zfix
+
+zfix, 0
+    endloc
+
+// The words.
+zfu, 0                          // the caller
+zfus, 0                         // the user the request is for
+zfdc, 0                         // the call's kind, from zfct
+zfsvu, 0                        // a slave call's slave, or the user a privileged program's class
+                                // 15 call names, and its bits for the Iceberg's order
+zfsvo, 0
+zfop, 0                         // its request to the Iceberg
+zffm, 0                         // its form
+zfba, 0                         // the block's address in the 4K
+zfb, 0                          // and in the user bank
+zfd, 0                          // the request's destination, an area or the mailbox
+zfst, 0                         // its ZIMST's address
+zff, 0                          // the internal file
+zfn, 0                          // ZIMN
+zfmg, 0                         // the magic number
+zfnp, 0                         // the name's first word in the block, 0 for none
+zfrs, 0                         // the answer's result
+zfdm, 0                         // 1 for ddsm
+zfv, 0
+zfp, 0
+zfq, 0
+zfw, 0
+zfw2, 0
+zfcn, 0
+zfcm, 0
+zfgu, 0                         // the slots' user, file, slot and record
+zfgf, 0
+zfgs, 0
+zfgq, 0
+zfgr, 0
+zfgm, 0                         // the file's magic number, for a report
+zfgp, 0
+zfgv, 0
+zfgw, 0
