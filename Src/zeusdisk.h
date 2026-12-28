@@ -3,7 +3,8 @@
 
 // Zeus's layout of the IBM 1301 disk and the character code its texts are in.
 // It gives the reserved areas of cylinder 0, the file control record, the allotment array, the
-// account list, the accounting file, a binary's directory, the saved worlds and a paged text file.
+// account list, the accounting file, a binary's directory, a tape file, the saved worlds and a
+// paged text file.
 // Included by zeus.ah for the in-core section and the phantoms, and by the host tool zeusdisk.c.
 // Every number is octal with a leading 0, so am1 and C read it alike.
 // Nothing here may use the syntax of only one of them.
@@ -108,13 +109,32 @@
 
 // A binary's parts, code its program reads into core itself when the code is wanted.
 // LOAD reads the block alone.
-// Part k, from 1, is record ZDPTR+k of the file, record k of the segment's last track, filled out
-// with 0.
-// On am1's tape it is the words of bank k.
+// Part k, from 1, is a record of the file, filled out with 0.
+// It is record ZDPTR+k, in the segment's last track, when the block ends by record ZDPTR.
+// A longer block's parts are in the file's second segment, part k its record k and so the file's
+// record ZDPLR+k.
+// On am1's tape a part is the words of bank k.
 // Its first word is its mark, k in bits 2-5 and in bits 6-17 the address of two words of the block.
-// There zeusdisk put writes the file's module and that track's number on the module.
-#define ZDPTN 05                // parts at most
-#define ZDPTR 024               // the records before them, which the block may not reach past
+// There zeusdisk put writes the file's module and the number on the module of part 1's track.
+// Part 6 is record 1 of the next track.
+// Under Zeus the program PARTS, zeusparts.am1, puts the parts in the file and writes the two words.
+#define ZDPTN 05                // parts at most, of a block that ends by record ZDPTR
+#define ZDPTR 024               // the records before them
+#define ZDPLN 011               // parts at most, of a longer block
+#define ZDPLR 031               // the records before them, the first segment
+
+// A tape file, a read-in paper tape's words, which a program writes in place of punching them.
+// Record 1 is its directory.
+// The tape's words, its loader's among them, follow from record ZDTFR on, ZDRWD a record.
+// zeusdisk get writes them as a .rim.
+// The directory's words 0 and 1 are 0, so it is never taken for a text's.
+// The program writes ZDTMH before the first of the tape's words and ZDTMV after the last, so a file
+// left half written is known, and the program may write over it.
+#define ZDTMK 02                // the mark, in the word where a binary's directory has its mark
+#define ZDTMV 0532716           // a finished tape
+#define ZDTMH 0532561           // a tape being written
+#define ZDTCT 03                // the tape's words, counted
+#define ZDTFR 02                // the record its words start in
 
 // The master file.
 // File n, from 1, is file control record (n-1)%2 of the master file's record (n-1)/2, at its word 0

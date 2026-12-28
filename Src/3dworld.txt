@@ -1,0 +1,1906 @@
+                  
+BEGIN
+
+BEGIN
+ Array .DT,.T,.T1($D9)
+q_{Z}@LEQZ_{x,y}@LEQ.&z+3*x+y-4@GEQ;@GEQ
+Q{DT};Q{T};Q{T1}
+
+Integer x,y,z,absmag
+
+integer ox,oy,oz;
+	comment coords of observer;
+
+integer ra,pa,ya;
+ 
+	comment x->y, y->z, x->z, oritentation of observer
+	;
+
+integer wxv,wyv,wzv;
+	comment x,y,z vel of observer in world coords ;
+
+integer asx,asy,asz;		< acceleration in ship coords
+
+integer snra, snpa, snya;	< sin of above
+
+integer csra, cspa, csya;	< cos of above
+
+hip = 200	< height of instrument panel
+
+hof = 500	< height of ofset of line of view
+
+pi=311040/2;
+
+clo=sma@ORspa@ORszo@ORi
+
+org 0
+
+	jmp trats
+ts:	$d 1000-100	< time step in ms
+
+	p			< pointer to patch space
+
+< parameters of plane
+
+cdz:	377777		< coeff of drag in z 
+cdx:	377777		< drag in x
+cdy:	377777		< drag in y
+cly:	377777		< coeff of lift
+lmax:	100000		< max lift, kinda
+ll:	100000		< level lift, same scale as lmax
+m:	2000			< mass of plane
+maxpwr:	1000			< max engine power
+
+
+
+BEGIN	<SIN AND COS ROUTINES -- FIXED PT.
+
+<sine-cosine subroutine Adams associates
+<calling sequence= number in AC, jda sin or jda cos.
+<NOTA BENE:
+<Argument must be between plus and minus 2@PI,
+<with binary point to right of bit 3.
+<Answer has binary point to right of bit 0.  Time = 2.35 ms.
+
+<Translated to THOR! format 14 Feb. 1966; D.Poole.
+
+Comment    To use with the floating pt. package, use following
+	code:
+	
+	jda fix	<Convert to fixed pt.
+	scl 777	<Put binary pt. after bit 3.
+	scl 37
+	jda  sin	< --- or cos.
+	cli
+	jda floatf	<Reconvert to floating pt.
+ 
+;;
+
+
+mult=mul;	2s=3; 3s=7
+
+^cos:	0
+	dap csx
+	lac [62210
+	add cos
+	dac sin
+	jmp .+4
+
+^sin:	0
+	dap csx
+	lac sin
+	spa
+si1:	add [311040
+	sub [62210
+	sma
+	jmp si2
+	add [62210
+
+
+si3:	ral 2s
+	mult [242763
+	dac sin
+	mult sin
+	dac cos
+	mult [756103
+	add [121312
+	mult cos
+	add [532511
+	mult cos
+	add [144417
+	mult sin
+	scl 3s
+	dac cos
+	xor sin
+	sma
+	jmp csx-1
+	lac [377777
+	lio sin
+	spi
+	cma
+	jmp csx
+
+	lac cos
+csx:	jmp .
+
+si2:	cma
+	add [62210
+	sma
+	jmp si3
+	add [62210
+	spa
+	jmp .+3
+	sub [62210
+	jmp si3
+
+	sub [62210
+	jmp si1
+
+END   <HEERE ENDETH SINE AND COSINE.
+
+
+Comment
+ 		PLOT ROUTINES 18 Dec 65 srr
+
+visible symbols: plt, prs
+276 words program
+30 words constants
+;
+
+< generates vectors for philco displays
+< call:
+<   x in ac
+<   y in io
+<   jda plt
+<   law <pen>   where <pen> is the "pen" or line type code
+<   (return)
+
+< "pen" codes are*
+<   0,1  same as last call
+<   2    pen down- - visible line
+<   3    pen up - - no line
+<   4    dashed line (length of dash is in pld)
+<   5    dotted lines (distance between dots in pld)
+<   6	plot point only
+<   7  unused - same as 2 currently
+
+< negative pen codes have the same effect as their positive
+<  counterparts, except that the origin of the coordinate 
+<  system is set to (x,y).  
+
+<  the coordinates are integers.  1 is the smallest amount of
+<  motion visible, and the largest  useable coordinates
+< are + or - 777.
+
+comment
+	To initialize buffer, etc. and to clear display
+do:
+ 	jsp prs	< plot reset subroutine
+	(return)
+
+	History: written in the dark ages of ODIN,
+	added to library Dec 65 by S. R. Russell
+;
+
+1s=1;2s=3;3s=7;4s=17;5s=37;6s=77;7s=177;8s=377;9s=777
+swm = iot 46;sim = iot 346
+BEGIN
+
+< plot visible line
+
+^plot3:	0
+	dap pp5
+	law [law 3
+	dap ppp
+	lac plot3
+	dac plt
+	jmp plott1
+
+< plot invisible line
+
+^plot2:	0
+	dap pp5
+	law [law 2
+	dap ppp
+	lac plot2
+	dac plt
+	jmp plott1
+
+< plot
+
+^plt:	0		<x
+	dap pp5
+	dap ppp
+	idx pp5
+plott1:	dio @TEXpny	< new y coord
+	jsp psv		< set to vector mode
+
+< calculate actual line, and max coord. chg.
+
+	lac plt		< new x coord to ac
+	sub @TEX^plx	< old x coord
+	dac @TEXpdx	< delta x
+	lac @TEXpny	< new y coord
+	sub @TEX^ply	< last y coord
+	dac @TEXpdy	< delta y
+
+< compute max coord difference
+
+	spa		< abs(delta y)
+	cma
+	dac @TEXppt
+	lac @TEXpdx	< abs ( delta x )
+	spa
+	cma
+	sub @TEXppt	< max
+	sma
+	jmp pp1
+	lac @TEXppt
+	jmp pp2
+pp1:	add @TEXppt
+pp2:	dac @TEXpmc	< max coord change
+
+< switch on line type
+
+ppp:	xct .		< pen parameter from call to ac
+	spa		< abs (pen)
+	cma
+	sub [2		< <2
+	spa
+	jmp pp3		< yes, use old type
+	add [2
+	dac @TEXpap	< abs(pen)
+	dzm @TEXpv4	< mode flipper for dashed lines
+pp3:	lac @TEXpap
+	and [7
+	add [psw
+	dap . 1
+	jmp .
+
+< pen code switch
+
+psw:	jmp pdn	< error, make visible
+	jmp pdn		< "
+	jmp pdn		< visible line
+	jmp pup		< invisible line
+	jmp pda		< dashed line
+	jmp pdt		< dotted line
+	jmp pup		< point plot only
+	jmp pdn		< usused
+
+< dotted lines
+
+pdt:	law 1
+	jmp pl1
+
+< dashed lines
+
+pda:	law 2
+	dac @TEXpv4	< vector type flipper for  dashes
+	law 2
+pl1:	dac @TEXpvt
+	lac @TEXpmc	< calc no of vectors for dotted and
+	scr 9s		< dashed lines
+	scr 8s
+	div pld
+	hlt		< program trouble
+	sar 1s
+	sal 1s		< make no of vectors odd so that
+				< dashed
+	add [1		< lines begin and end with visible
+	jmp pl3	< lines
+
+< invisible lines
+
+pup:	law 2
+	jmp pl2
+
+< visible lines
+
+pdn:	cla
+pl2:	dac @TEXpvt
+	lac @TEXpmc	< calc no of vectors for visible or
+			< invisible 
+	scr 9s		< lines
+	scr 8s
+	div [177
+	hlt
+	add [1
+pl3:	dac @TEXpnv
+
+
+< generate vectors for philco finally
+
+	lac @TEXpdx
+	jda pcv	< compute new vector
+	dac @TEXpdx
+	dio @TEXpix
+	lac @TEXpdy
+	jda pcv	< compute new y components
+	dac @TEXpdy
+	dio @TEXpiy
+
+< assemble vector into philco format
+
+	lai
+	spa		< make sigh magnitude
+	xor [177
+	rcr 8s
+	lac @TEXpix
+	spa		< make sign magnitude
+	xor [177
+	rcr 8s
+	law 1
+	sas @TEXpnv
+	jmp plott2
+	xct ppp
+	sas [6
+	jmp plott2
+	law 1
+	jmp plott3
+
+plott2:	lac @TEXpvt
+	xor @TEXpv4
+	dac @TEXpvt
+plott3:	rcr 2s
+	jsp ppw	< put philco word in buffer
+
+< end of vector calculation
+
+	law i 1
+	add @TEXpnv	< reduce count of vectors to produce
+	sza
+	jmp pl3	< go make another
+
+< done, reset origin or update current position
+
+	xct ppp	< get pen code
+	sma
+	jmp pp4
+	dzm @TEXplx	< reset origin to current position
+	dzm @TEXply
+	jmp pp5
+
+< update current position
+
+pp4:	lac plt
+	dac @TEXplx
+	lac @TEXpny
+	dac @TEXply
+pp5:	jmp .		< exit
+
+< subroutine to compute philco vector
+< call :
+<   lac pdx  (component of vector remaining to be generated)
+<   jda pcv
+<   dac pdx  ( new component of vector remaining )
+<   dio pix  ( component of philco vector to be generated )
+
+pcv:	0
+	dap pcr
+	lac @TEXpnv	< divide with rounding
+	sar 1s		< the component remaining to be
+				< generated
+	lio pcv
+	spi
+	cma
+	add pcv
+	scr 9s
+	scr 8s
+	div @TEXpnv	< by the number of vectors yet to be
+			< generated
+	hlt		< plot routines confused
+	lia		< exit with result in io
+	cma
+	add pcv	< and new component remaining in ac
+pcr:	jmp .
+
+pld:	40	< length of dashed lines
+
+< philco buffer loading routines for ODIN srr 14 nov 64
+
+< call: jsp psv to set to vector mode
+<   jsp pst to set to typewriter mode
+
+pst:	lio [747610	< philco ctl wd to set typewriter
+				< mode only
+	jmp ps1
+
+psv:	lio [747614	< philco ctl wd to set vector mode
+				< only
+ps1:	dap psr
+	lai
+	sad @TEXpcm	< new mode same as current one?
+	jmp psr	< yes don't bother with ctl word
+	dac @TEXpcm	< no note, and put in buffer
+	jsp ppw	< put ctl word in buffer
+psr:	jmp .
+
+
+comment
+
+< put philco word
+< call!
+<  word in io
+<  jsp ppw
+
+ppw:	dap ppr
+	lac pbl
+	sad pbe	< end of philco buffer
+	jmp ppr	< if end, don't do anything
+<	eem		< to get to ODIN
+	dio i pbl	< core 3 buffers
+<	lem		< get out quick
+	idx pbl	< fix pointer
+	sub pbb	< beginning of buffer
+<	lia		< tell ODIN about new word
+<	swm
+ppr:	jmp .
+
+< philco reset
+< call!
+<    jsp prs
+<    return
+< resets all the buffer pointers, etc
+
+^prs:	dap prr
+	lac pbb	< beginning of buffer
+	dac pbl	< current location pointer
+	dzm @TEXpcm	< set current mode undefined
+	cli@ORcla
+	swm		< reset THOR
+	lio pbb
+	sim		< some more
+	cli@ORcla	< reset to center of screen
+	jda pps
+prr:	jmp .
+
+;
+
+lpb = 507;
+
+array pbbb(lpb);
+
+pbb:	30000		< philco buffer beginning
+<pbl:	0		< philco buffer location for next word
+pbe:	30000+lpb		< philco buffer end
+
+< buffered block transfer ppw and prs
+
+^pin:	dap prr
+	jmp pic
+
+^ppw:	dap ppr
+	lac pbl
+	sad [dio pbbb lpb
+	jmp ppr
+pbl:	dio .
+	idx pbl
+ppr:	jmp .
+
+^prs:	dap prr
+	lac pbl
+	sub [dio pbbb
+	dac blktr 2
+	sza i
+	jmp pic
+	lio [blktr
+	iot 317
+	cla
+	lio pbb
+	sim
+	lio blktr 2
+	swm
+pic:	law pbbb
+	dap pbl
+	cla@ORcli
+	jda pps
+prr:	jmp .
+
+< block xfr params
+
+blktr:	ior pbbb
+	and i
+	0
+
+<   philco position spot
+<   has the same effect as a call on plot with the pen up
+<   but uses a philco type II vector control word
+<   which may save space, and may be what you want.  
+<   It should be used on immediately after reseting the
+<   buffer,
+<   in any case, but not otherwise unless you know you
+<   need it.
+
+<  call!
+<     x in ac, y in io
+<     jda pps
+<     return
+
+pps:	0
+	dap pxr
+	dio @TEXpy2
+	lai
+	sar 4s		< remove 4 low order bits
+	sal 4s
+	dac @TEXphy	< high order part for type 2 word
+	lac @TEXpy2	< remove 4 low order bits of x
+	sar 4s
+	sal 4s
+	dac @TEXphy
+	law 2		< assemble type 2 word
+	rcr 2s
+	lac @TEXphy
+	dac @TEXply	< set plot to new coords
+	sar 4s
+	scr 6s
+	law 1
+	rcr 1s
+	lac @TEXphx
+	dac @TEXplx
+	sar 4s
+	scr 6s
+	law 6
+	rcr 3s
+	jsp ppw	< put position word in buffer
+
+	lac pps	< get plot to make v1 word
+	lio @TEXpy2
+	jda plt
+	law i 3	< and reset origin
+pxr:	jmp .
+
+END
+
+< of PLOT ROUTINES
+
+
+BEGIN 
+	comment
+	disp3 , a program to call plot after transfroming
+	a point from the world to the observer
+	or something like that
+	;
+ 
+	integer ^u,^v,^w,hw,apmag;
+		comment coords of object in observer system,
+			hw is w/2 for tests, apmag is apparant
+			magnitude of object
+		;
+
+	global hip,hof,.T,T
+
+tm _ .T
+
+^amul:	stf 1	<Entry to rotate only.
+	skp i
+^disp3:	clf 1	<Entry to translate and rotate.
+	dap ret
+	szf 1
+	jmp foo1
+	lac x	<Translate to observer system.
+	sub ox
+	dac x
+	lac y
+	sub oy
+	dac y
+	lac z
+	sub oz
+	dac z
+foo1:	clo		<Rotate to observer system.
+	lac T{3,1}	<T is the rotation matrix.
+	mul x
+	dac w
+	lac T{3,2}
+	mul y
+	add w
+	dac w
+	lac T{3,3}
+	mul z
+	add w
+	dac w
+szf 1
+jmp foo2
+	sub [20	<Point invisible if too close or
+	spa		< behind observer.
+	jmp invis
+	add [20
+	dac w
+	sar 1s
+	dac @TEXuc	
+	lac w
+	mul [177700-hip*100-hof*100
+	dac @TEXvc1
+	lac w
+	mul [177700-hip*100+hof*100
+	dac @TEXvc2
+
+
+foo2:	lac T{1,1}
+	mul x
+	dac u
+	lac T{1,2}
+	mul y
+	add u
+	dac u
+	lac T{1,3}
+	mul z
+	add u
+	dac u
+szf 1
+jmp foo3
+	spa
+	cma
+	sub uc
+	sma
+	jmp invis
+
+foo3:	lac T{2,1}
+	mul x
+	dac v
+	lac T{2,2}
+	mul y
+	add v
+	dac v
+	lac T{2,3}
+	mul z
+	add v
+	dac v
+szo
+hlt		< overflow, matrix too big, or something
+		< anyway, can@LQt happen
+szf 1
+jmp ret
+	spa
+	jmp fooo
+	sub vc1
+	sma
+	jmp invis
+	jmp fooo1
+
+fooo:	add vc2
+	spa
+	jmp invis
+
+fooo1:
+
+ 
+	lac u	<Transform from observer to 
+	div w	< screen coordinates.
+	hlt
+	sar 7s	<Scale to an integer for plot.
+       	dac u
+	lac v
+	div w
+	hlt
+	sar 7s
+	add [hip/2+hof/2
+	dac v
+	
+	lac u
+	lio v
+	jda plt
+	law 6
+
+invis:
+ret:	jmp .
+
+END	< of plot3
+
+
+BEGIN
+	comment normalize angle and compute sin and cos
+	call:
+		jsp nacs
+		(loc of angle)
+		(return - sin in ac, cos in io)
+	;
+ 
+^nacs:	dap nacr
+	dap i1
+	idx nacr
+i1:	lac .
+	dap i2
+	dap i3
+	dap i4
+i2:	lac .
+	sma
+	sub [311040
+	spa
+	add [311040
+i3:	dac .
+	jda cos
+	dac @TEXt
+i4:	lac .
+ 	jda sin
+	lio t
+nacr:	jmp .
+ 
+END 	< of nacs
+
+
+< main computation
+ 
+trats:	law 0
+	dac ox
+	law 0
+	dac oy
+	law 0
+	dac oz
+	dzm wxv
+	dzm wyv
+	dzm wzv
+	dzm ra
+	law 0
+	dac pa
+	law 0
+	dac ya
+	law .T
+	dap .+1
+	dzm .
+	idx .-1
+	sas [dzm .T+11
+	jmp .-3
+	lac [177777
+	dac T{1,1}
+	dac T{2,2}
+	dac T{3,3}
+	jsp pin
+
+sox _ 14
+mlp:
+	iot 1514	<time for waiting at end
+	dio @TEXlastim
+
+	jsp prs	< reset plot and xfr image to core 3
+
+
+
+< look at keyboard for a while
+
+comment  who put this mess here???
+BRIAN (Damn his dishonest code) TOLLIVER, that's who !!!
+;
+
+
+< look at keyboard for a while
+
+kbl:	iot 2014
+	ral 77
+	sma
+	jmp nkb
+	iot 714
+	lai			< fine, high-quality character
+	and [77
+	add [cmtbl
+	dap . 1
+	lac .
+	sza		< if zero, reset everything
+	jmp chg
+	dzm pr
+	dzm rr
+	dzm yr
+	dzm xv
+	dzm yv
+	dzm zv
+	law nst2
+	dac vs 1
+	dac vs 2
+	dac vs 3
+	dac vs 4
+	dac vs 5
+	dac vs 6
+	jmp nkb
+
+chg:	cli
+	rcl 5s
+	spa
+	xor [377777
+	swp			< var number in ac
+	sir 5s		< signed increment in io
+	add [vs
+	dap sti
+	add [vsc-vs
+	dap vsi
+	add [pr-1-vsc
+	dap vval
+	sni i
+	jmp st1		< go change state
+	law nst2		< reset to zero
+	jmp sti
+
+st1:	lai		< add increment to current state
+	add i sti	< and check bounds
+	spa
+	cla
+	sub [nst-1
+	sma
+	cla
+	add [nst-1
+sti:	dac .	<state
+	add [sit	< numerical value
+	dap . 1
+	lac .
+vsi:	mul .	< scale of variable
+vval:	dac .	< value of variable
+	jmp kbl	< drain off buffer
+
+< move velocity into ship coords
+
+ascl = 5s	< shift from acc to vel
+vscl = 2s;	< scale for vel
+
+nkb:	lac wxv
+	sal ascl
+	dac x
+	lac wyv
+	sal ascl
+	dac y
+	lac wzv
+	sal ascl
+	dac z
+	jsp amul
+
+< ship velocities now in  u,v,w
+
+	lac u
+	dac @TEXwndx
+	lac v
+	dac @TEXwndy
+	lac w
+	dac @TEXairspeed
+	mul w
+scl vscl
+scl vscl
+	dac @TEXz2		< vel^2
+	mul w		< vel^3
+scl vscl
+	mul cdz		< coeff of drag
+	dac asz
+	lac zv		< throttle setting
+	mul maxpwr
+	sub asz		< -drag
+	dac asz
+	lac m		< mass
+	mul t{3,2}	< g component
+	cma
+	add asz
+	dac asz
+	dac z
+
+
+	lac v		< y comp of wind
+	scr 1s
+	div w		< z comp of wind
+	jmp nolift
+	dac @TEXdbg1
+	sal 1s
+	lia
+	sub lmax
+	sma
+	jmp nolift
+	lai
+<	cma
+	add ll
+	spa
+	jmp nolift
+	mul cly		< lift
+	mul z2
+	dac asy
+	dac @TEXasp2
+	lac w
+	spa
+nolift:	dzm asy		< no lift if flying backward
+	lac v
+	mul v
+scl vscl
+scl vscl
+	mul v
+scl vscl
+	mul cdy
+	cma
+	add asy
+	dac asy
+	lac m
+	mul t{2,2}	< g
+	cma
+	add asy
+	dac asy
+	dac y
+
+
+	lac m
+	mul t{1,2}
+	cma
+	dac asx
+	lac u
+	mul u
+scl vscl
+scl vscl
+	mul u
+scl vscl
+	mul cdx
+	cma
+	add asx
+	dac asx
+	dac x
+
+	jsp trans		< move acceleration to world coords
+
+
+< now integrate vel in world coords
+< first get time since last integration
+
+	lac [077777
+	dac @TEXeltime
+
+< acceleration now in u,v,w	
+
+	lac u
+	mul eltime
+	add wxv
+	dac wxv
+	mul eltime
+	add ox
+	dac ox
+
+	lac v
+	mul eltime
+	add wyv
+	dac wyv
+	mul eltime
+	add oy
+	dac oy
+	sma 
+	jmp yok
+	lac wyv
+	mul [-300000
+	dac wyv
+	dzm oy
+yok:
+	lac w
+	mul eltime
+	add wzv
+	dac wzv
+	mul eltime
+	add oz
+	dac oz
+
+< compute angles
+ 
+	lac rr
+	mul eltime
+	dac ra
+	lac pr
+	mul eltime
+	dac pa
+	lac yr
+	mul eltime
+	dac ya
+
+< compute sin and cos and set up rotation matirx
+ 
+	jsp nacs	< roll angle x->y plane
+	ra
+	dac snra
+	dio csra
+	jsp nacs	< pitch angle y->z plane
+	pa
+	dac snpa
+	dio cspa	
+	jsp nacs	< yaw angle x->z plane
+	ya
+	dac snya
+	dio csya
+	jmp calcd
+
+compass: dap compr	
+
+	law sox	< make x in center of window
+	lio [hip/2+hof/2
+	jda plot3
+	law i sox
+	lio [hip/2+hof/2
+	jda plot2
+	cla
+	lio [hip/2-sox+hof/2
+	jda plot3
+	cla
+	lio [hip/2+sox+hof/2
+	jda plot2
+
+	lac wndy
+	cma
+	sar 6s
+	add [hip/2+sox+hof/2
+	lia
+	lac wndx
+	sar 6s
+	jda plot2		< streamer
+
+	law 777	< make window frame
+	lia
+	jda plot3
+	law 777
+	lio [-777+hip
+	jda plot2
+	law i 777
+	lio [-777+hip
+	jda plot2
+	law 777
+	lia
+	cma
+	jda plot2
+	law 777
+	lia
+	jda plot2
+
+
+	lac t{3,2}	< artificial horiz
+	mul [-100
+	dac @TEXtc3
+	lac t{2,2}
+	mul t{2,2}
+	scl 1
+	dac tc1
+	lac t{1,2}
+	mul t{1,2}
+	scl 1s
+	add tc1
+	jda sqrt
+	dac tc1
+	sza
+	jmp .+3
+	cli@ORcla
+	jmp zwrd2
+	lac t{2,2}
+	scr 1s
+	div tc1
+	hlt
+	dac tc2
+	lac t{1,2}
+	scr 1s
+	div tc1
+	hlt
+	dac tc1
+	lio tc2
+	sar 9s
+	sar 2s
+	sir 9s
+	sir 2s
+
+zwrd2:	dac tc1
+	cmi
+	dio tc2
+	add [-777+hip/2
+	add tc3
+	swp
+	add [-300
+	jda plot3
+	lac tc1
+	lio tc2
+	cma@ORcmi
+	add [-777+hip/2
+	add tc3
+	swp
+	add [-300
+	jda plot2
+	lio [-777+hip/2
+	law i 350
+	jda plot3
+	lio [-777+hip/2
+	law i 340
+	jda plot2
+	lac tc2
+	lio tc1
+	cma
+	sir 2s
+	sar 2s
+	add [-777+hip/2
+	add tc3
+	swp
+	add [-300
+	dac tc2
+	dio tc1
+	jda plot3
+	lac tc2
+	lio tc1
+	jda plot2
+	law i 240
+	lio [-777+hip/2
+	jda plot3
+	law i 230
+	lio [-777+hip/2
+	jda plot2
+
+
+	lac t{3,1}		< compass
+	mul t{3,1}
+	scl 1s
+	dac tc1
+	lac t{3,3}
+	mul t{3,3}
+	scl 1s
+	add tc1
+	jda sqrt
+	dac tc1
+	sza
+	jmp .+3
+	cli@ORcla
+	jmp zwrd
+	lac t{3,1}
+	scr 1s
+	div tc1
+	hlt
+	dac tc2
+	lac t{3,3}
+	scr 1s
+	div @TEXtc1
+	hlt
+	lio @TEXtc2
+	sar 9s
+	sar 2s
+	sir 9s
+	sir 2s
+	cmi
+zwrd:	add [-777+hip/2
+	swp
+	add [500
+	jda plot3
+	lio [-777+hip/2
+	law 500	
+	jda plot2
+
+
+	lac yr		< rate of turn
+	sal 2s
+	dac tc2
+	spa
+	cma
+	sub [60000
+	spa
+	jmp nochc
+	lio yr
+	lac [60000
+	spi
+	cma
+	dac tc2
+nochc:	jsp nacs
+	tc2
+	sar 9s
+	sar 3s
+	sir 3s
+	sir 9s
+	cmi@ORcma
+	add [340
+	swp
+	add [-777+hip/2
+	swp
+	jda plot3
+	lio [-777+hip/2
+	law 340
+	jda plot2
+	law i 750
+	lia
+	law 340
+	jda plot3
+	law i 740
+	lia
+	law 340
+	jda plot2
+
+	lio [-640
+	law i 777
+	jda plot3
+	lac wndx
+	jda nout
+
+	lio [-700
+	law i 777
+	jda plot3
+	lac wndy
+	jda nout
+
+	lio [-740
+	law i 777
+	jda plot3
+	lac @TEXdbg1
+	jda nout
+
+	lio [-700
+	law i 100
+	jda plot3
+	lac asp2
+	jda nout
+
+	lio [-640
+	law 100
+	jda plot3
+	lac oy		< altimeter
+	jda nout
+
+	lio [-700		< rate of climb
+	law 100
+	jda plot3
+	lac wyv
+	jda nout
+
+	lio [-740
+	law 100
+	jda plot3
+	lac airspeed		< airspeed
+	jda nout
+compr:	jmp .
+
+
+< number output
+
+nout:	0
+	dap nrt
+	lac plx
+	dac @TEXnsx
+	array crs(3)
+	law crs
+	dac @TEXcrspt
+	law pot
+	dac @TEXpotpt
+	law 72
+	rar 77
+	dch i crspt
+	lac nout
+	sma
+	jmp numpos
+	cma
+	dac nout
+	law "  -
+	jmp .+2
+numpos:	cla
+	rar 77
+	dch i crspt
+	law i 5
+	dac @TEXispr
+nout1:	lio nout
+	cla
+	rcl 1
+	div i potpt
+	hlt
+	dio nout
+	add [10
+	rar 77
+	dch i crspt
+	idx potpt
+	isp ispr
+	jmp nout1
+	swp
+	add [10
+	rar 77
+	dch i crspt
+	lio [747670
+	jsp ppw
+	lio crs
+	jsp ppw
+	lio crs+1
+	jsp ppw
+	lio crs+2
+	jsp ppw
+	lio [747614
+	jsp ppw
+	law 200
+	add nsx
+	dac plx
+nrt:	jmp .
+pot:	$d100000
+	$d10000
+	$d1000
+	$d100
+	$d10
+
+
+	
+comment calc matrix for world to ship rotation
+	stored row-wise starting at tm.
+	;
+tm _ .DT
+
+calcd:	lac snra	<a(1,1)
+	mul snpa
+	mul snya
+sar 1s
+	dac tm
+	lac csra
+	mul csya
+sar 1s
+	sub tm
+	dac tm
+ 
+	lac snra	< a(1,2)
+	mul cspa
+sar 1s
+	dac tm 1
+ 
+	lac csra	< a(1,3)
+	mul snya
+sar 1s
+	dac tm 2
+	lac snra
+	mul snpa
+	mul csya
+sar 1s
+	add tm 2
+	dac tm 2
+
+	lac snra	< a(2,1)
+	mul csya
+sar 1s
+	dac tm 3
+	lac csra
+	mul snpa
+	mul snya
+sar 1s
+	add tm 3
+	cma
+	dac tm 3
+ 
+	lac csra	< a(2,2)
+	mul cspa
+sar 1s
+	dac tm 4
+
+	lac snra	< a(2,3)
+	mul snya
+sar 1s
+	dac tm 5
+	lac csra
+	mul snpa
+	mul csya
+sar 1s
+	sub tm 5
+	dac tm 5
+
+	lac cspa	< a(3,1)
+	mul snya
+	cma
+sar 1s
+	dac tm 6
+ 
+	lac snpa	< a(3,2)
+	cma
+sar 1s
+	dac tm 7
+	
+	lac cspa	< a(3,3)
+	mul csya
+sar 1s
+	dac tm 10
+ 
+
+
+	jsp mult
+	.DT;1;3
+	.T
+	.T1
+
+	law .t1
+	dap shove
+	law .T
+	dap shove+1
+shove:	lac .
+	dac .
+	idx shove
+	idx shove+1
+	sas [dac T{3,4}
+	jmp shove
+	jsp gs
+
+
+
+< now that observer is located, run through the world 
+< showing him what he can see
+	jsp compas
+	law otb
+	dap olp
+olp:	lac .	< x
+	dac x
+	idx olp
+	dap . 1
+	lac .	< y
+	dac y
+	idx olp
+	dap . 1
+	lac .	< z
+	dac z	
+	idx olp
+	dap . 1
+	lac .	< abs mag
+	dac absmag
+comment now make the object be a point, for now
+;
+	sza		< don display zero magintude
+	jsp disp3
+ndis:	idx olp
+	sas [lac fo
+	jmp olp
+
+< now wait for a civilized while
+
+	iot 1514
+	lai
+	sub lastim
+	spa
+	add [$d 60000
+	sub tS
+	sma
+	jmp mlp
+	cma
+	add [$d 100
+	lia
+	iot 316
+	lio [i
+	iot 2114
+	jmp mlp
+
+
+< misc arrays and tables for control
+
+vs:	repeat 7,	nst2
+
+< scale factors
+
+vsc:	1		< sink
+	377777	<pa
+	377777	<ra
+ 	377777	<ya
+	100000	<x
+	100000	<y
+	377777	<z
+
+< velocities
+
+	0		< sink
+pr:	0		< pitch rate
+rr:	0		< roll rate
+yr:	0		< yaw rate
+xv:	0		< x vel
+yv:	0		< y vel
+zv:	0		< z vel
+
+
+< character meaning table
+
+cmtbl:	
+begin
+c:
+
+< pitch
+
+org c+"  q;	20001
+org c+"  a;	20000
+org c+"  z;	30001
+
+< roll
+
+org c+"  e;	40001
+org c+"  d;	40000
+org c+"  c;	50001
+
+< yaw
+
+org c+"  w;	60001
+org c+"  s;	60000
+org c+"  x;	70001
+
+< x
+
+org c+"  u;	100001
+org c+"  j;	100000
+org c+"  m;	110001
+
+< y
+
+org c+"  i;	120001
+org c+"  k;	120000
+org c+"  ,;	130001
+
+< z
+
+org c+"  o;	140001
+org c+"  l;	140000
+org c+"  .;	150001
+
+org c+100
+
+end
+
+< sit state interpretation table
+
+sit:	-377777
+	-200000
+	-140000
+	-100000
+	-60000
+	-40000
+	-30000
+	-20000
+	-14000
+	-10000
+	-6000
+	-4000
+	-3000
+	-2000
+	-1400
+	-1000
+	-600
+	-400
+	0
+	400
+	600
+	1000
+	1400
+	2000
+	3000
+	4000
+	6000
+	10000
+	14000
+	20000
+	30000
+	40000
+	60000
+	100000
+	140000
+	200000
+	377777
+nst = .-sit
+nst2=nst/2
+
+
+
+
+^trans:	BEGIN  a _ {x,y} @LEQ.T+3*(x-1)+y-1@GEQ
+			global x,y,z,.T,u,v,w
+	dap r
+	clo
+	lac x
+	mul a{1,1}
+	dac u
+	lac y
+	mul a{2,1}
+	add u
+	dac u
+	lac z
+	mul a{3,1}
+	add u
+	dac u
+
+	lac x
+	mul a{1,2}
+	dac v
+	lac y
+	mul a{2,2}
+	add v
+	dac v
+	lac z
+	mul a{3,2}
+	add v
+	dac v
+
+	lac x
+	mul a{1,3}
+	dac w
+	lac y
+	mul a{2,3}
+	add w
+	dac w
+	lac z
+	mul a{3,3}
+	add w
+	dac w
+	szo
+	hlt		< overflow , matrix scale bad
+r:	jmp .
+
+	
+END
+
+
+
+^mult:	BEGIN
+	dap r
+	lac i r
+	dap aptr
+	dac @TEXsaptr
+	idx r
+	lac i r
+	dap @TEXar
+	idx r
+	lac i r
+	dac @TEXac
+	idx r
+	lac i r
+	dap bptr
+	dap b
+	idx r
+	lac i r
+	dap tptr
+	idx r
+	law i $D9
+	dac @TEXelcnt
+
+row: b:	law .
+	dap bptr
+
+col:	law i 3
+	dac @TEXcolcnt
+dot:	
+	law i 3
+	dac @TEXcnt
+	dzm @TEXtmp
+aptr:	lac .
+bptr:	mul .
+	scl 1s
+	add tmp
+	dac tmp
+	isp cnt
+	skp i
+	jmp dot1
+	lac ar
+	add aptr
+	dap aptr
+	law 3
+	add bptr
+	dap bptr
+	jmp aptr
+
+dot1:	lac tmp
+tptr:	dac .
+	idx tptr
+	isp elcnt
+	skp i
+r:	jmp .
+	lac saptr
+	dap aptr
+	law i $D5
+	add bptr
+	dap bptr
+	isp colcnt
+	jmp dot
+	
+	lac ac
+	add saptr
+	dap aptr
+	dap saptr
+	jmp row
+END
+
+
+BEGIN   N _ $D8;
+
+^sqrt:	0
+	dap r
+	law i n
+	dac @TEXcnt
+	lac sqrt
+	jmp l2
+l:	
+	lac sqrt
+	cli
+	scr 3
+	div x
+	lac [377777
+	add x1
+	sad x
+	jmp r
+l2:	dac @TEXx
+	sar 1
+	dac @TEXx1
+	isp cnt
+	jmp l
+	lac x
+r:	jmp .
+
+END
+	
+
+
+orth: 	0
+BEGIN  s1: dap sr
+	lac i sr
+	dap v1
+	idx sr
+	lac i sr
+	dap v2
+	idx sr
+	law i 3
+	dac @TEXcnt
+	lac orth
+v1:	mul . 	< v2 _ v2-k*v1
+	scl 1s	<Scaling.
+	cma
+v2:	add .
+	dac i v2
+	law 3
+	add v1
+	dap v1
+	law 3
+	add v2
+	dap v2
+	isp cnt
+	jmp v1
+sr:	jmp .
+
+^norm: s2:	0	<law [k	<k is a scalar close to 1.
+	dap s2r	<jda norm
+	lac i s2r	<[v		<v is a col. of a 3*3 matrix.
+	dap v
+	idx s2r
+	lac i s2	<Take sqrt; sqrt(1+@EPS) = 1+@EPS/2;
+	sub [200000	<Scaled 1.
+	sar 1
+	add [200000
+	dac @TEXtmp
+	law i 3
+	dac cnt
+v:	lac .	< v _ v/sqrt(k)
+	scr 1s
+	div tmp
+	hlt
+	dac i v
+	law 3
+	add v
+	dap v
+	isp cnt
+	jmp v
+s2r:	jmp .
+
+END
+
+^gs:	dap gsrtn	<Gramm - Schmidt normalizes .T;
+
+	jsp mult	<Mult. .T on left by its transpose;
+	.T;3;1	< the elements of the product are
+	.T		< useful things.
+	.T1
+
+	law T1{3,3}
+	jda norm	<Normalize col. 3.
+	T{1,3}
+	
+	lac T1{1,3}	<Make col. 1 orth. to col. 3;
+	jda orth
+	T{1,3}
+	T{1,1}
+
+	law T1{1,1}	<Normalize col. 1.
+	jda norm
+	T{1,1}
+	
+	lac T1{2,3}	<Make col. 2 orth. to col. 3;
+	jda orth
+	T{1,3}
+	T{1,2}
+
+	lac T1{2,1}	< ...also to col. 1;
+	jda orth
+	T{1,1}
+	T{1,2}
+
+	law T1{2,2}	<Norm. col. 2;
+	jda norm
+	T{1,2}
+
+gsrtn:	jmp .
+
+
+END	<of program block.
+
+
+Comment  This here is the Universe;
+
+otb:
+BEGIN	<Bury the junk symbols...
+BEGIN
+BEGIN
+
+3LINE _ {n,x0,y0,z0} @LEQ dx_(x0-x)/n;dy_(y0-y)/n
+	 dz_(z0-z)/n
+	repeat n,@LQx_x+dx;y_y+dy;z_z+dz;x;y;z;1';@GEQ
+
+LINE _ {n,x0,z0} @LEQy_0;3LINE{n,x0,0,z0}@GEQ
+
+3INIT _ {x0,y0,z0} @LEQx_x0;y_y0;z_z0;x;y;z;1;@GEQ
+
+INIT _ {x,z} @LEQ 3INIT{x,0,z} @GEQ
+
+Comment  Flagpole;
+px = -3000
+pz = 2400
+
+INIT{px,pz}		<Mast.
+3LINE{$D11,px,$D11*200,pz}
+
+3LINE{5,px,$D10*200,pz+600} <Pennant.
+3LINE{4,px,$D9*200,pz}
+
+INIT{px+300,pz-300}	<Base.
+LINE{3,px+300,pz+300}
+LINE{3,px-300,pz+300}
+LINE{3,px-300,pz-300}
+LINE{3,px+300,pz-300}
+
+Comment  Runway;
+	INIT{-500,0}
+	LINE{30,-500,27000}
+	INIT{500,0}
+	LINE{30,500,27000}
+
+Comment  Tetrahedron (?);
+
+tx _ 10000; tz _ 14000;
+tx;0;tz;1
+t _ 0; dt _ -20
+@DEL _ 4; @ALP _ 12; @EPS _ -4;
+n _ 4
+repeat n,@LQ t _ t+dt;tx+@DEL*t; 0;tz-@ALP*t;1
+	  tx-@DEL*t;0;tz-@ALP*t;1;tx;@EPS*t;tz-@ALP*t;1 '
+tx;0; z _ tz-n*@ALP*dt;z;1
+dx_(n*@DEL*dt)/2;tx-dx;y _(4*@EPS*dt)/2;y;z;1
+tx +dx;y;z;1
+
+
+Comment Gotham City;
+
+@ALP_ -1; @DEL _ 2;
+cx _ -50000; cz _ 30000;
+ dt _ 2000;
+
+<First Ave.
+
+t _ -dt;
+repeat 4, t _ t+dt;cx+@ALP*t;0;cz+@DEL*t;1
+
+	erx _ cx -@ALP*dt; erz _ cz -@DEL*dt
+<Main Street
+t _-3*dt; x _cx-@DEL*dt; z _ cz+@ALP*dt
+repeat 7,t _ t+dt;x+@ALP*t;0;z+@DEL*t;1
+xx _ x+@ALP*t; zz_ z + @DEL*t;
+
+<Whiskey Gulch.
+@PI _-3; @LAM _ 4;
+ddt _ dt
+t _ 0
+repeat 3,t _ t+ddt/2;rx _ xx+@PI*t;rx;0;rz_zz+@LAM*t;rz;1
+
+<Third Ave.
+x _ x - @DEL*dt;z _z +@ALP*dt
+t _-2*dt;
+repeat 5,t _ t+dt; x+@ALP*t;0;z + @DEL*t;1
+
+Comment The Great Highway;
+
+
+INIT {rx,rz}
+n1 _ 10
+LINE{n1,-340000,377777}
+
+n2 _ 4;
+LINE{n2,-377777,-200000}
+
+n3 _ 12; x _ 377777
+LINE {n3,0,-100000}
+
+n4 _ 4
+LINE {n4,erx,erz}
+
+
+END
+END
+END
+
+fo:
+
+p:	org . 100	< patch space
+
+symset 100,5000
+END
+!!
+end

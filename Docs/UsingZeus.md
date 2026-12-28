@@ -1,5 +1,9 @@
 # Using Zeus
 
+This is version 1.1\
+Edit date 28-Dec-2026\
+Add @LEQ and @GEQ
+
 Zeus is the time-sharing system that ran on Stanford's PDP-1D, recreated on the pidp1-mods emulator.
 Up to twenty people can the machine simultaneously, eight on simulated teletypes and
 twelve on Philco READ displays.
@@ -160,6 +164,7 @@ A teletype user types these for the characters a teletype does not have and sees
 | @ICT | Inclusion | @TEX | There exists |
 | @INT | Intersection | @UN | Union |
 | @LAM | Lambda | @VBR | Vertical bar |
+| @LEQ | Less than or equal | @GEQ | Greater than or equal |
 
 The backslash and the grave accent have no character and are dropped.
 

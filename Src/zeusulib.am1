@@ -15,6 +15,7 @@
 // zudtb and zurdb there.
 // It gets zurdb alone there when it has defined ZUINIDONE and included zeusuini.am1, which holds
 // the other two, where it has room.
+// One that defines ZUENDSPLIT includes zeusuend.am1, which holds zuend, where it has room.
 // One that defines ZUSEMI has a line end at the semicolon as well as at the return.
 // One that defines ZUNOCALL, the editor, types a text's lines with zutyb, which then passes a call
 // over.
@@ -23,6 +24,7 @@
 // 23-Dec-2026, Claude, ZUSEMI.
 // 23-Dec-2026, Claude, ZUNOCALL.
 // 24-Dec-2026, Claude, the comments cleaned for release.
+// 27-Dec-2026, Claude, zuend in zeusuend.am1, and ZUENDSPLIT.
 
 #ifdef ZUOPENER
 #ifdef ZUSTARTSPLIT
@@ -691,43 +693,9 @@ zuex,
 zueq, 0
     endloc
 
-// Ends the utility.
-// It closes the internal files zuopn opened, types the message at AC, IO codes of it, and gives
-// thor.
-// Started again where it stopped, the utility stops again.
-// A file the user opened before the utility stays open, so PASS leaves internal file 3, the
-// symbols, for the DDT's $T.
-// Called via jda zuend, which does not return.
-    local zun1, zun2, zun3, zunf, zunq
-zuend,
-    0
-    dio zuen
-    law zuopf
-    dac zunq
-    law 1
-    dac zunf
-zun2,
-    lac i zunq
-    sza i                       // skip when zuopn opened it
-    jmp zun3
-    lio zunf
-    ZCCLOS
-zun3,
-    idx zunq
-    idx zunf
-    sas [4]                     // skip past internal file 3
-    jmp zun2
-    lac zuend
-    lio zuen
-    jda zutyb
-zun1,
-    ZCTHOR
-    jmp zun1
-zunf,
-    0
-zunq,
-    0
-    endloc
+#ifndef ZUENDSPLIT
+#include "zeusuend.am1"
+#endif
 
 #endif
 

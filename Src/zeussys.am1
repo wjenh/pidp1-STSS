@@ -94,6 +94,7 @@ Zeus system tape
 // 23-Dec-2026, Claude, the command RAID6, in zeusintp.am1.
 // 23-Dec-2026, Claude, the command WISE, in zeusintp.am1.
 // 24-Dec-2026, Claude, the comments cleaned for release.
+// 26-Dec-2026, Claude, the installer's origin named, ZINST in zeus.ah.
 #define ZEUSTAPE
 #define ZIBANK 3
 #define ZEBANK 5
@@ -108,7 +109,7 @@ Zeus system tape
 // The installer, entered from read-in with breaks off.
 // It shares bank ZBBOOT with the bootstrap, between the bootstrap and core 6's span at ZCHRO.
 bank ZBBOOT
-0400/
+ZINST/
     local sc1, scx, sc6
 sbeg,
     lsm

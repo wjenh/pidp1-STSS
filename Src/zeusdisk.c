@@ -33,8 +33,10 @@
  *              words follow.
  *              A tape reaching past 7717 is refused.
  *              The tape's start is not kept, because memo 39's LOAD does not start a block.
- *              A tape's banks 1-5, when bank 0 holds its block, are the block's parts, at most
+ *              A tape's banks from 1, when bank 0 holds its block, are the block's parts, at most
  *              176 words each, which the program reads itself, as zeusdisk.h says.
+ *              A block has at most 5, or 9 when it is longer than 3344 words, and those are in a
+ *              second segment.
  *              -t takes the host file as an ASCII text, which becomes a paged text in the
  *              system's code.
  *              -p protects the file, with memo 39's write lock.
@@ -60,8 +62,10 @@
  *              takes for it, or as @ and its name when put takes no ASCII for it.
  *              A binary comes back as its first and last address and then one line for each
  *              word of its block, address and value.
- *              A file is a text when its record 1 is a page directory, and a binary when it is
- *              a binary's directory.
+ *              A tape file comes back as a read-in tape, a .rim, which the emulator's reader
+ *              takes as it takes am1's.
+ *              A file is a text when its record 1 is a page directory, a binary when it is a
+ *              binary's directory, and a tape when it is a finished tape's.
  *              Only -w gets any other file.
  *              -w writes every word of every record of any file instead, a line for each,
  *              record, word and value.
@@ -69,8 +73,8 @@
  * list       - lists the label, the accounts, the files, the free segments and the accounting
  *              file.
  *              A place left by an account removed under Zeus is listed among the accounts.
- *              Each file has its magic number and whether it is a text (PHILCO) or a binary
- *              (BIN) by its record 1.
+ *              Each file has its magic number and whether it is a text (PHILCO), a binary (BIN)
+ *              or a finished tape (TAPE) by its record 1.
  *              Each accounting entry has its console's memo 39 number.
  *
  * Words, addresses, lengths in words and segment numbers are written in octal, and counts,
@@ -94,6 +98,9 @@
  * 23-Dec-2026 Claude the place of an account removed under Zeus, shown and used again
  * 23-Dec-2026 Claude a binary's parts, from a tape's further banks
  * 24-Dec-2026 Claude the comments cleaned for release
+ * 26-Dec-2026 Claude a tape file, laid out in zeusdisk.h, which get writes as a .rim
+ * 27-Dec-2026 Claude the parts of a block longer than 3344 words, in a second segment
+ * 27-Dec-2026 Claude the names LEQ and GEQ
  */
 #include <stdlib.h>
 #include <stdio.h>
@@ -114,6 +121,7 @@
 #define FILEMAXSEG (ZDFMXB * ZDSGC)     // segments a file may have
 #define IMAGEWORDS 010000               // a user's 4K
 #define BINRECS ZDSGR                   // a binary file is one segment
+#define LONGRECS (ZDPLR + ZDSGR)        // and two when a long block has parts
 #define TEXTFILL 0777777                // a text's records never used, all ZPNOP
 #define SYSCHARGE "SYS"                 // the system's charge number, which no account has
 #define GONE "-"                        // a removed account's name and charge number (ZDARM)
@@ -126,6 +134,8 @@
 #define OPJMP 0600000
 #define TAPEEND 0400000                 // the loader's last word, with the start
 #define TAPESTOP 0200000                // and with this bit, a stop and no start
+#define EIGHTHHOLE 0200                 // punched in every line of a read-in tape's words
+#define BLANKLINES 120                  // lines of blank tape at each end, a foot
 
 typedef uint32_t Word;
 
@@ -218,6 +228,7 @@ static const Word sysToAscii[0200] =
 // The special characters' names, a copy of table C's zpnm in zeuschars.am1 (M39 p176).
 // An @ and a name gives its character, with its case bit, at the keyboard and in a text put.
 // The first entry a name matches is taken, and a code's entry is the first that has it.
+// LEQ and GEQ, less than or equal and greater than or equal, are not in table C.
 static const struct
 {
     const char *nameP;
@@ -228,6 +239,7 @@ static const struct
     { "STR", 0116 }, { "LQ", 0117 }, { "RQ", 0121 }, { "VBR", 0165 }, { "TEX", 0162 },
     { "FAL", 0157 }, { "CTS", 0103 }, { "UN", 0164 }, { "SCM", 0161 }, { "AND", 0166 },
     { "OR", 0163 }, { "NOT", 0160 }, { "ICT", 0105 }, { "ICE", 0102 }, { "INT", 0155 },
+    { "LEQ", 0063 }, { "GEQ", 0004 },
 };
 
 static const char *monthNames[] =
@@ -281,7 +293,7 @@ static void fmtDate(Word date, Word time, char *bufP);
 static bool readTape(const char *pathP, BankImage *banksP, int *blockP);
 static bool putParts(const char *pathP, const BankImage *banksP, Word *dataP, long blockRecs,
     int *placeP);
-static void placeParts(const Extent *eP, Word *dataP, int place);
+static void placeParts(const Extent *eP, Word *dataP, int place, bool isLong);
 static bool caseless(Word code);
 static Word codeToAscii(Word code);
 static Word readSpecialName(FILE *fP);
@@ -292,6 +304,7 @@ static int lineCodes(const Word *chP, long n, Word *upperP, Word *codesP);
 static bool endRecord(Word *recP, const Word *codesP, int nCodes, int nLines, int back);
 static Word *layoutText(const Word *chP, long n, long *nRecsP);
 static bool getText(Disk *dP, const Extent *eP, FILE *outfP);
+static bool putTape(const Word *wP, long nWords, FILE *outfP);
 static long extentRecords(const Extent *eP);
 static bool writeFileData(Disk *dP, const Extent *eP, const Word *dataP, long nWords, Word fill);
 static Word *readFileData(Disk *dP, const Extent *eP, long nRecs);
@@ -386,14 +399,14 @@ usage(void)
         "Names are 1-12 letters and digits. A charge number is a letter and three decimal\n"
         "digits, as G100.\n"
         "put puts am1's read-in tape as memo 39's binary block, at most to 7717, with banks\n"
-        "1-5 as parts its program reads itself, or with -t an ASCII text, paged at each form\n"
+        "1-9 as parts its program reads itself, or with -t an ASCII text, paged at each form\n"
         "feed, where @ and a name of table C's, as @TEX, gives that special character.\n"
         "-p protects the file, -m gives its magic number, 1-999, else the lowest free, -r\n"
         "gives a text at least that many records.\n"
         "-s does nothing.\n"
         "The charge number SYS, the system's, needs no account.\n"
         "get writes a file back, - for standard output, and -w writes every word. A file\n"
-        "is a text or a binary by its record 1.\n"
+        "is a text, a binary or a tape by its record 1, and a tape is written as a .rim.\n"
         "delete removes a file, and list lists the disk.\n");
 }
 
@@ -1422,12 +1435,12 @@ int startBank;
 }
 
 // Puts the parts of a tape, its banks from 1 when bank 0 holds the block, in their records of a
-// binary's words at dataP, whose block ends in record blockRecs.
+// binary's words at dataP, LONGRECS records, whose block ends in record blockRecs.
 // The address of the two words of the block their marks name goes to placeP, or -1 when the tape
 // has no parts.
-// Returns false, with a message, when a bank is not a part or the block reaches the parts' records.
+// Returns false, with a message, when a bank is not a part.
 // Notes:
-// - A bank is not a part when it is past ZDPTN or longer than a record.
+// - A bank is not a part when it is past the parts the block may have or longer than a record.
 // - Nor is it one when it does not begin with a mark of its number and of two words of the block,
 //   the same two for every part.
 static bool
@@ -1435,9 +1448,13 @@ putParts(const char *pathP, const BankImage *banksP, Word *dataP, long blockRecs
 {
 const BankImage *bP;
 Word mark;
+int before;
+int most;
 int place;
 int b;
 
+    before = (blockRecs > ZDPTR) ? ZDPLR : ZDPTR;
+    most = (blockRecs > ZDPTR) ? ZDPLN : ZDPTN;
     place = -1;
     for( b = 1; b < TAPEBANKS; ++b )
     {
@@ -1446,10 +1463,10 @@ int b;
         {
             continue;
         }
-        if( b > ZDPTN )
+        if( b > most )
         {
-            fprintf(stderr, "zeusdisk: %s holds words of bank %o, and a block has parts 1-%o\n",
-                pathP, b, ZDPTN);
+            fprintf(stderr, "zeusdisk: %s holds words of bank %o, and a block of %ld records has "
+                "parts 1-%o\n", pathP, b, blockRecs, most);
             return(false);
         }
         if( (bP->used - bP->low) > ZDRWD )
@@ -1467,29 +1484,24 @@ int b;
             return(false);
         }
         place = (mark & 07777);
-        memcpy((dataP + ((ZDPTR + b - 1) * ZDRWD)), (bP->words + bP->low),
+        memcpy((dataP + ((before + b - 1) * ZDRWD)), (bP->words + bP->low),
             ((bP->used - bP->low) * sizeof(Word)));
-    }
-    if( (place >= 0) && (blockRecs > ZDPTR) )
-    {
-        fprintf(stderr, "zeusdisk: %s has a block of %ld records, which reaches its parts'\n",
-            pathP, blockRecs);
-        return(false);
     }
     *placeP = place;
     return(true);
 }
 
-// Writes a binary's module and its parts' track into the two words at address place of the block
-// at dataP.
+// Writes a binary's module and its parts' first track into the two words at address place of the
+// block at dataP. The parts are in the file's second segment when isLong is true. allotExtent puts
+// two segments in one block, so the second is the one after the first.
 static void
-placeParts(const Extent *eP, Word *dataP, int place)
+placeParts(const Extent *eP, Word *dataP, int place, bool isLong)
 {
 Word *blockP;
 
     blockP = (dataP + ZDRWD + (place - (int)dataP[ZDBO1]));
     blockP[0] = eP->module;
-    blockP[1] = ((eP->first[0] * ZDSTK) + (ZDPTR / ZDRTK));
+    blockP[1] = ((eP->first[0] * ZDSTK) + ((isLong ? ZDPLR : ZDPTR) / ZDRTK));
 }
 
 // Returns true for a code with no case, which a stream carries without a case code.
@@ -2028,6 +2040,39 @@ bool ended;
     return(true);
 }
 
+// Writes a tape's words as a read-in tape, three lines a word, with blank tape at each end.
+// Returns false, with a message, when the host does not take them all.
+static bool
+putTape(const Word *wP, long nWords, FILE *outfP)
+{
+long n;
+int i;
+
+    for( i = 0; i < BLANKLINES; ++i )
+    {
+        putc(0, outfP);
+    }
+    for( n = 0; n < nWords; ++n )
+    {
+        for( i = 12; i >= 0; i -= 6 )
+        {
+            putc((int)(((wP[n] >> i) & 077) | EIGHTHHOLE), outfP);
+        }
+    }
+    for( i = 0; i < BLANKLINES; ++i )
+    {
+        putc(0, outfP);
+    }
+
+    // A tape has no checksum, so one cut short by a full host disk must not pass for whole.
+    if( (fflush(outfP) != 0) || ferror(outfP) )
+    {
+        fprintf(stderr, "zeusdisk: the tape could not be written\n");
+        return(false);
+    }
+    return(true);
+}
+
 // Returns the records a file's blocks hold.
 static long
 extentRecords(const Extent *eP)
@@ -2351,9 +2396,11 @@ long nChars;
 long length;
 long recs;
 long minRecs;
+long blockRecs;
 int block;
 int place;
 bool text;
+bool isLong;
 int prot;
 int acct;
 int fileNo;
@@ -2367,6 +2414,7 @@ int b;
     minRecs = 0;
     magic = 0;
     place = -1;
+    isLong = false;
     for( i = 1; (i < argc) && (argv[i][0] == '-'); ++i )
     {
         if( strcmp(argv[i], "-t") == 0 )
@@ -2473,7 +2521,7 @@ int b;
     else
     {
         if( !(banksP = calloc(TAPEBANKS, sizeof(BankImage)))
-            || !(dataP = calloc((BINRECS * ZDRWD), sizeof(Word))) )
+            || !(dataP = calloc((LONGRECS * ZDRWD), sizeof(Word))) )
         {
             fprintf(stderr, "zeusdisk: out of memory\n");
             free(banksP);
@@ -2499,17 +2547,17 @@ int b;
         dataP[ZDBMK] = ZDBMV;
         length = (bP->used - bP->low);
         memcpy((dataP + ZDRWD), (bP->words + bP->low), (length * sizeof(Word)));
-        if( (block == 0)
-            && !putParts(argv[i + 3], banksP, dataP,
-                (1 + ((length + ZDRWD - 1) / ZDRWD)), &place) )
+        blockRecs = (1 + ((length + ZDRWD - 1) / ZDRWD));
+        if( (block == 0) && !putParts(argv[i + 3], banksP, dataP, blockRecs, &place) )
         {
             free(banksP);
             free(dataP);
             return(1);
         }
         free(banksP);
-        nWords = (BINRECS * ZDRWD);
-        recs = BINRECS;
+        isLong = ((place >= 0) && (blockRecs > ZDPTR));
+        recs = isLong ? LONGRECS : BINRECS;
+        nWords = (recs * ZDRWD);
         fill = 0;
     }
     nSeg = ((recs + ZDSGR - 1) / ZDSGR);
@@ -2520,7 +2568,7 @@ int b;
     }
     if( place >= 0 )
     {
-        placeParts(&ext, dataP, place);
+        placeParts(&ext, dataP, place, isLong);
     }
     if( !writeFileData(dP, &ext, dataP, nWords, fill) || !writeAllot(dP, ext.module) )
     {
@@ -2572,6 +2620,7 @@ FILE *outfP;
 char name[ZDACNM + 1];
 char charge[ZDACCH + 1];
 long recs;
+long nWords;
 long r;
 int fileNo;
 int rslt;
@@ -2579,6 +2628,7 @@ int i;
 int w;
 bool raw;
 bool text;
+bool tape;
 
     rslt = 0;
     raw = false;
@@ -2613,13 +2663,15 @@ bool text;
     fP = fcrP(dP, fileNo);
     fcrExtent(fP, &ext);
     text = false;
+    tape = false;
+    nWords = 0;
     if( raw )
     {
         recs = extentRecords(&ext);
     }
     else if( extentRecords(&ext) > 0 )
     {
-        recs = 1;               // its directory, a text's or a binary's
+        recs = 1;               // its directory, a text's, a binary's or a tape's
     }
     else
     {
@@ -2644,9 +2696,32 @@ bool text;
             return(1);
         }
     }
+    else if( !raw && (dataP[ZDTMK] == ZDTMV) )
+    {
+        tape = true;
+        nWords = dataP[ZDTCT];
+        recs = ((ZDTFR - 1) + ((nWords + ZDRWD - 1) / ZDRWD));
+        free(dataP);
+        if( (nWords == 0) || (recs > extentRecords(&ext)) )
+        {
+            fprintf(stderr, "zeusdisk: tape %s does not hold the %lo words its directory gives\n",
+                name, nWords);
+            return(1);
+        }
+        if( !(dataP = readFileData(dP, &ext, recs)) )
+        {
+            return(1);
+        }
+    }
+    else if( !raw && (dataP[ZDTMK] == ZDTMH) )
+    {
+        fprintf(stderr, "zeusdisk: tape %s was not finished, which only -w gets\n", name);
+        free(dataP);
+        return(1);
+    }
     else if( !raw )
     {
-        fprintf(stderr, "zeusdisk: file %s is neither a text nor a binary, which only -w "
+        fprintf(stderr, "zeusdisk: file %s is not a text, a binary or a tape, which only -w "
             "gets\n", name);
         free(dataP);
         return(1);
@@ -2675,6 +2750,13 @@ bool text;
     else if( text )
     {
         if( !getText(dP, &ext, outfP) )
+        {
+            rslt = 1;
+        }
+    }
+    else if( tape )
+    {
+        if( !putTape((dataP + ((ZDTFR - 1) * ZDRWD)), nWords, outfP) )
         {
             rslt = 1;
         }
@@ -2821,6 +2903,10 @@ const char *kindP;
             else if( rec[ZDBMK] == ZDBMV )
             {
                 kindP = "BIN";
+            }
+            else if( rec[ZDTMK] == ZDTMV )
+            {
+                kindP = "TAPE";
             }
         }
         length = ((((long)fP[ZDFLH]) << 18) | fP[ZDFLL]);

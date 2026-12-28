@@ -1,7 +1,7 @@
 /*
- * passmodel is what passtape and tv2pass share. It holds a model of PASS, Zeus's assembler, and
- * the readers of the values the am1 sources define. zeuspass.am1's header describes PASS's
- * language.
+ * passmodel is what passtape, tv2pass and am1pass share.
+ * It holds a model of PASS, Zeus's assembler, and the readers of the values the am1 sources define.
+ * zeuspass.am1's header describes PASS's language.
  *
  * Every string and list is allocated on the Tool and freed together by toolDone.
  * A failure prints a message and ends the program with status 1.
@@ -9,6 +9,10 @@
  * Revision history:
  *
  * 24-Dec-2026 Claude initial version
+ * 25-Dec-2026 Claude the readers of PASS's names and am1's symbols moved here from tv2pass.c
+ * 26-Dec-2026 Claude the comments cleaned for release
+ * 27-Dec-2026 Claude and, or, variables, arrays and macros' names, each statement a separate
+ *             call, and the errors for a missing operand, a division by 0 and a bad SETTOP
  *
  */
 #ifndef PASSMODEL_H
@@ -25,6 +29,13 @@
 #define PASSNAMEMAX 6                   // the characters of a name that count
 #define PASSNAMESMIN 150                // PASS has more permanent names than this
 
+// The model's tokens for PASS's characters that ASCII lacks.
+// No ASCII text has them.
+#define TOKENAND "\001"
+#define TOKENOR "\002"
+#define TOKENVAR "\003"                 // there exists, before the name of a variable
+#define TOKENUPVAR "\004"               // the same, before one that is seen outside its block
+
 typedef int64_t Value;
 
 typedef struct PoolBlock PoolBlock;
@@ -36,7 +47,8 @@ typedef struct
     PoolBlock *blocksP;
 } Tool;
 
-// A string that grows. textP is NULL while it is empty.
+// A string that grows.
+// textP is NULL while it is empty.
 typedef struct
 {
     char *textP;
@@ -103,11 +115,12 @@ typedef struct
     Value value;
     int level;
     Ref *refsP;
+    const void *macroP;                 // the caller's, when the name is a macro's, else NULL
 } Symbol;
 
 typedef struct
 {
-    int line;                           // the text's line, from 1, or 0 when it has none
+    int line;                           // the model's line at the error, or 0 when it has none
     const char *codeP;                  // memo 39's code, three letters
     const char *nameP;
 } ModelError;
@@ -132,15 +145,15 @@ typedef struct
     int level;
     Value dot;                          // the location
     Value storage;                      // the storage pointer, where the next literal goes
-    int line;
+    int line;                           // the statement's place, a number of the caller's
     bool have[BLOCKWORDS];
     Value words[BLOCKWORDS];
     Value fixes[BLOCKWORDS];            // the sum of the forward references' values
+    bool isFixed[BLOCKWORDS];           // set when fixes has a value, since a sum may be 0
     bool isLiteral[BLOCKWORDS];
     int nWordLits[BLOCKWORDS];          // the literals whose addresses a word holds
     Value wordLit[BLOCKWORDS];          // and the first of them
     Value literalLow;                   // the lowest literal, or BLOCKWORDS when there is none
-    int belowLine;                      // the line of a literal below location 0, or 0
     Literal *poolP;                     // the literals an equal one shares
     int nPool;
     int maxPool;
@@ -201,9 +214,29 @@ void readDefines(Tool *toolP, const char *srcDirP, const char *nameP, Defines *d
 Value evalAm1(Tool *toolP, const char *textP, const Defines *definesP);
 bool scanPassCall(Tool *toolP, const char *lineP, PassEntry *entryP);
 bool scanPassEntry(Tool *toolP, const char *lineP, PassEntry *entryP);
+void readPassNames(Tool *toolP, const char *srcDirP, Strings *permanentsP, Defines *callsP);
+void readCallValues(Tool *toolP, const Defines *callsP, const Defines *headerP, Names *valuesP);
+void readMnemonics(Tool *toolP, const char *srcDirP, Names *valuesP);
 void lexPass(Tool *toolP, const char *textP, size_t length, Strings *tokensP);
 
+Value onesAdd(Value a, Value b);
 Model *modelNew(Tool *toolP, const Names *permP);
 void modelRun(Model *mP, const Strings *linesP);
+
+// A text's statements one at a time.
+// An expression is a list of tokens, its numbers in octal.
+void modelLabel(Model *mP, const char *nameP, bool up);
+void modelBegin(Model *mP);
+void modelEnd(Model *mP);
+void modelGlobal(Model *mP, const char *nameP);
+Value modelKnown(Model *mP, const Strings *tokensP);
+void modelOrg(Model *mP, const Strings *tokensP);
+void modelSettop(Model *mP, const Strings *tokensP);
+void modelAssign(Model *mP, const char *nameP, bool up, const Strings *tokensP);
+void modelStorage(Model *mP, const char *nameP, bool up, Value words);
+void modelWord(Model *mP, const Strings *tokensP);
+void modelMacro(Model *mP, const char *nameP, const void *macroP);
+const void *modelFindMacro(const Model *mP, const char *nameP);
+void modelFinish(Model *mP);
 
 #endif

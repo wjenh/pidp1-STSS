@@ -1,0 +1,1244 @@
+Zeus systape
+// SYSTAPE, the program of Zeus that makes the system tape from the binaries of the system's banks.
+// PASS makes the nine binaries from the texts of the banks, and PATCH gives the texts each other's
+// addresses.
+// Read in, the tape puts the new Zeus on the drum and starts it, as am1's tape of zeussys.am1 does.
+// SYSTAPE is an ordinary user program on memo 39's calls, kept on the disk as file 707 systape,
+// loaded by LOAD 707 SYSTAPE and started at 0.
+// It asks BANK 0? and so on for each bank's binary, answered with the file's magic number and name,
+// and types the addresses that the binary holds.
+// Then it asks TAPE FILE?.
+// A return alone punches the tape on the paper tape punch.
+// A name alone makes a file, and a number and name give a new file or one that holds a tape.
+// The tape's words then go to that file (zeusdisk.h, ZDTMK), from which zeusdisk get makes the tape
+// on the host.
+// The words come from one routine, nxw, for the punch, for the file and for the check.
+// They are am1's loader, a block for each bank and the start.
+// The file is always checked, and its mark says that it is a tape only after that.
+// A punched tape is checked when CHECK? is answered with YES, the tape mounted in the reader.
+// The check makes the words again from the binaries and compares.
+// It needs zeusulib.am1.
+// 26-Dec-2026, Claude, created.
+#include "zeus.ah"
+
+#define ANSC 0d72               // the codes asked of an answer (zurdb), three to a word
+#define KZERO 010               // the digits' codes begin here
+#define KDASH 062               // -
+#define PFWD 5                  // the words kept of a file, its magic number and its name
+#define NBKS 0d9                // the banks on the tape
+#define LDRW 0d41               // the loader's words
+#define TEND 0400000            // the bit of the tape's last word, which has the start
+#define HOLE8 0200
+#define TBLNK 020               // buffers of blank tape in a row, 17 feet, that mean no more tape
+#define PNONE 0777777           // the word put where a read puts its first
+#define PNONE2 0252525          // the one put there for the second read
+
+0/
+    jmp go                      // started at 0
+
+0100/
+
+go,
+    jsp zuini
+    dzm bk
+    law bfl
+    dac rp
+
+// A bank's binary, internal file 1.
+ask,
+    law 1
+    dac zuif
+    lio bk
+    jsp tbk
+    law mask
+    lio [2]
+    jda ans
+    sub [KZERO]
+    spa                         // skip from 0
+    jmp as8
+    sub [012]
+    sma                         // skip through 9
+    jmp as8
+    jsp opn
+    sza                         // skip when open
+    jmp ask
+    jsp dir
+    sza                         // skip for a binary
+    jmp as7
+
+// It must not be the file of a bank before it.
+    law bfl
+    dac ptr
+    dzm cnt
+as1,
+    lac cnt
+    sad bk                      // skip until this bank
+    jmp as2
+    lac i ptr
+    sad zumgt                   // skip for another file
+    jmp as6
+    lac ptr
+    add [PFWD]
+    dac ptr
+    idx cnt
+    jmp as1
+
+// The binary of bank ZBBOOT must have the installer, whose first word is lsm.
+as2,
+    lio bk
+    jsp bkn
+    sas [ZBBOOT]                // skip for that bank
+    jmp as4
+    law ZINST
+    sub bo1
+    spa                         // skip when the block begins by it
+    jmp as5
+    dac tmp
+    sub bln
+    sma                         // skip when the block reaches it
+    jmp as5
+    law ZDHIR
+    dac grc
+    lac tmp
+as3,
+    sub [ZDRWD]
+    spa                         // skip past the record
+    jmp asa
+    dac tmp
+    idx grc
+    lac tmp
+    jmp as3
+asa,
+    law ibuf
+    dac rbf
+    add tmp
+    dac ptr
+    lio grc
+    jsp rdr
+    sza                         // skip when read
+    jmp as7
+    lac i ptr
+    sas [lsm]                   // skip for the installer
+    jmp as5
+
+// The file is kept, and its addresses are typed.
+as4,
+    law zuob1+1
+    dac ptr
+asb,
+    lac i ptr
+    dac i rp
+    idx rp
+    idx ptr
+    sas [zuob1+1+PFWD]          // skip past the name
+    jmp asb
+    law nbuf
+    dac zupp
+    jsp zupbg
+    lio bo1
+    jsp pod
+    lio [KDASH]
+    jsp zupc
+    lac bo1
+    add bln
+    sub [1]
+    lia
+    jsp pod
+    lio [ZPCR]
+    jsp zupc
+    jsp tnb
+    idx bk
+    sas [NBKS]                  // skip past the last bank
+    jmp ask
+    jmp tpq
+
+as5,
+    law mins
+    lio [016]
+    jmp as9
+as6,
+    law mgiv
+    lio [020]
+    jda zutyb
+    lio cnt
+    jsp tbn
+    law mret
+    lio [1]
+    jmp as9
+as7,
+    law mbin
+    lio [016]
+    jmp as9
+as8,
+    law mque
+    lio [3]
+as9,
+    jda zutyb
+    jmp ask
+
+// The tape's file, internal file 2.
+// One with no records is new.
+tpq,
+    law 2
+    dac zuif
+    law mtpf
+    lio [013]
+    jda ans
+    sad [ZPCR]                  // skip unless a return alone
+    jmp pun
+    jsp opn
+    sza                         // skip when open
+    jmp tpq
+    lac zuwrt+1
+    sza i                       // skip when it may be written
+    jmp tq3
+    lac zurct+1
+    sza i                       // skip when it has records
+    jmp fil
+    law obuf
+    dac rbf
+    lio [1]
+    jsp rdr
+    sza                         // skip when read
+    jmp tq4
+
+// Its first record is a tape's directory, finished or not, or all 0.
+    lac obuf
+    ior obuf+1
+    sza                         // skip when both are 0
+    jmp tq4
+    lac obuf+ZDTMK
+    sad [ZDTMV]                 // skip unless a tape
+    jmp fil
+    sad [ZDTMH]                 // skip unless a tape being written
+    jmp fil
+    law obuf
+    dac ptr
+tq1,
+    lac i ptr
+    sza                         // skip for 0
+    jmp tq4
+    idx ptr
+    sas [obuf+ZDRWD]            // skip at the record's end
+    jmp tq1
+    jmp fil
+tq3,
+    law mwrt
+    lio [024]
+    jmp tq5
+tq4,
+    law mnew
+    lio [032]
+    jmp tq5
+pby,
+    law mpbs
+    lio [014]
+tq5,
+    jda zutyb
+    jmp tpq
+
+// The tape to the file.
+// The directory first says that a tape is being written, and only after the check that it is one.
+fil,
+    dzm dev
+    dzm wct
+    lio [ZDTMH]
+    jsp wdr
+    law ZDTFR
+    dac orc
+    jsp mak
+fi1,
+    lac op
+    sad [obuf]                  // skip until the record is full
+    jmp fi2
+    lio [0]
+    jsp fpt
+    jmp fi1
+fi2,
+    jsp cmp
+    sza                         // skip when the same
+    jmp fi3
+    lio [ZDTMV]
+    jsp wdr
+    law obuf
+    dac rbf
+    lio [1]
+    jsp rdr
+    sza                         // skip when read
+    jmp tff
+    lac obuf+ZDTMK
+    sas [ZDTMV]                 // skip for the mark
+    jmp tff
+    jsp twc
+    jmp fin
+fi3,
+    law mdif
+    lio [022]
+    jda zuend
+
+// The tape to the punch, a blank buffer first, blanks to fill the last, and another blank one.
+pun,
+    ZCPASK                      // skips when the punch is given
+    jmp pby
+    law 1
+    dac dev
+    dzm wct
+    jsp tcl
+    lio [tbuf]
+    ZCRPCH
+    jsp mak
+pu1,
+    lac tp
+    sas [tbuf]                  // skip at a buffer's start
+    jmp pu2
+    lac hlf
+    sza i                       // skip after an odd line
+    jmp pu3
+pu2,
+    lio [0]
+    jsp tpf
+    jmp pu1
+pu3,
+    jsp tcl
+    lio [tbuf]
+    ZCRPCH
+    ZCPREL
+    jsp twc
+
+// The punched tape's check, as often as it is asked for.
+chk,
+    law mchk
+    lio [7]
+    jda ans
+    sad [ZPCR]                  // skip unless a return alone
+    jmp fin
+    dac tmp
+    law wyes
+    dac ptr
+ck1,
+    lac tmp
+    sas i ptr                   // skip while they agree
+    jmp ck4
+    sad [ZPCR]                  // skip unless the answer's end
+    jmp ck2
+    idx ptr
+    jsp nsp
+    dac tmp
+    jmp ck1
+ck2,
+    ZCRASK                      // skips when the reader is given
+    jmp ck5
+    jsp cmp
+    dac tmp
+    ZCRREL
+    lac tmp
+    sza                         // skip when the same
+    jmp ck3
+    law mrgt
+    lio [023]
+    jmp ck6
+ck3,
+    law mdif
+    lio [022]
+    jmp ck6
+ck4,
+    law mque
+    lio [3]
+    jmp ck6
+ck5,
+    law mrbs
+    lio [015]
+ck6,
+    jda zutyb
+    jmp chk
+
+fin,
+    law mdon
+    lio [6]
+    jda zuend
+
+// Bank bk's binary cannot be opened or read.
+bad,
+    lio bk
+    jsp tbk
+    law mbad
+    lio [011]
+    jmp gvb
+
+// The tape's file cannot be lengthened, written or read.
+tff,
+    law mtff
+    lio [026]
+gvb,
+    dac tmp
+    dio cnt
+    ZCRREL
+    ZCPREL
+    lac tmp
+    lio cnt
+    jda zuend
+
+// Types the question at AC, IO codes of it, and reads the answer.
+// Called via jda.
+// AC is the answer's first code that is no space, the return for a return alone.
+// IO is not preserved.
+    local anx
+ans,
+    0
+    dap anx
+    lac ans
+    jda zutyb
+    law abuf
+    lio [ANSC]
+    jda zurdb
+    dio ansn
+    dio zugn
+    law abuf
+    dac zugp
+    dzm zugk
+    jsp nsp
+anx,
+    jmp .
+    endloc
+
+// Returns the answer's next code that is no space, the return at its end.
+// Called via jsp.
+// AC is the code, IO is preserved.
+    local ns1, nsx
+nsp,
+    dap nsx
+ns1,
+    jsp zugc
+    sza i                       // skip unless a space
+    jmp ns1
+nsx,
+    jmp .
+    endloc
+
+// Opens the file that the answer names as internal file zuif, making it for a name alone.
+// Called via jsp.
+// AC is 0 when it is open, else not 0, IO is not preserved.
+    local opx
+opn,
+    dap opx
+    law abuf
+    lio ansn
+    jda zuopn
+opx,
+    jmp .
+    endloc
+
+// Reads the directory of the binary in internal file 1.
+// bo1 is the block's first address and bln its words.
+// Called via jsp.
+// AC is 0 for a binary, else not 0, IO is not preserved.
+    local di9, dix
+dir,
+    dap dix
+    law 1
+    dac zuif
+    law ibuf
+    dac rbf
+    lio [1]
+    jsp rdr
+    sza                         // skip when read
+    jmp dix
+    lac ibuf+ZDBMK
+    sas [ZDBMV]                 // skip for a binary
+    jmp di9
+    lac ibuf+ZDBO1
+    dac bo1
+    spa                         // skip for an address
+    jmp di9
+    lac ibuf+ZDBO2
+    spa                         // skip for an address
+    jmp di9
+    sub [ZDBTOP+1]
+    sma                         // skip when a block may reach it
+    jmp di9
+    lac ibuf+ZDBO2
+    sub bo1
+    spa                         // skip unless before the first
+    jmp di9
+    add [1]
+    dac bln
+    cla
+    jmp dix
+di9,
+    law 1
+dix,
+    jmp .
+    endloc
+
+// Reads record IO of internal file zuif into the buffer at rbf.
+// The Error phantom types a failure of ddsm, which the program does not see, and the buffer is then
+// as it was.
+// So a word that a record seldom begins with is put there first.
+// When it is still there, another such word is put there and the record is read again.
+// Called via jsp.
+// AC is 0 when read, else not 0, IO is not preserved.
+    local rd2, rdx, rdn
+rdr,
+    dap rdx
+    dio rdn
+    lac [PNONE]
+    dac i rbf
+    lac rbf
+    lio rdn
+    jda zudrd
+    sza                         // skip when the file has the record
+    jmp rdx
+    lac i rbf
+    sas [PNONE]                 // skip when it may not have come
+    jmp rd2
+    lac [PNONE2]
+    dac i rbf
+    lac rbf
+    lio rdn
+    jda zudrd
+    lac i rbf
+    sas [PNONE2]                // skip when it did not come
+    jmp rd2
+    law 1
+    jmp rdx
+rd2,
+    cla
+rdx,
+    jmp .
+
+rdn, 0                          // the record
+    endloc
+
+// Starts the tape's words again, for nxw.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local bex
+beg,
+    dap bex
+    law gen
+    dap nwr
+    dzm lst
+bex,
+    jmp .
+    endloc
+
+// Returns the tape's next word.
+// It goes on in gen where gen gave the word before, by giv.
+// lst is not 0 once the word is the last.
+// A binary that cannot be read ends the program.
+// Called via jsp, after beg.
+// AC is the word, IO is not preserved.
+nxw,
+    dap nwx
+nwr,
+    jmp .
+
+// Gives the word in IO to nxw's caller.
+// Called via jsp from gen, and returns at the next nxw.
+giv,
+    dap nwr
+    lai
+nwx,
+    jmp .
+
+// The tape's words, the loader first.
+    local ge1, ge2, ge3, ge4, ge5, ge6, ge7, ge8, ge9
+gen,
+    law ldr
+    dac gp
+ge1,
+    lio i gp
+    jsp giv
+    idx gp
+    sas [ldr+LDRW]              // skip past the loader
+    jmp ge1
+    dzm bk
+    law bfl
+    dac gp
+
+// A bank's block begins with its first address and its last plus one, each with the bank.
+ge2,
+    law 1
+    dac zuif
+    dac zuob1
+    law zuob1+1
+    dac ptr
+ge3,
+    lac i gp
+    dac i ptr
+    idx gp
+    idx ptr
+    sas [zuob1+1+PFWD]          // skip past the name
+    jmp ge3
+    lio [zuob1]
+    ZCOPEN
+    jsp zuinf
+    sza i                       // skip when open
+    jmp bad
+    jsp dir
+    sza                         // skip for a binary
+    jmp bad
+    lio bk
+    jsp bkn
+    rar 6s
+    dac gbk
+    ior bo1
+    lia
+    jsp giv
+
+// A binary ends at ZDBTOP at the highest, and bank ZBTAB's tables go on to the bank's end, so the
+// block is filled out there with 0.
+    dzm gfl
+    lac bo1
+    add bln
+    dac gnd
+    lac gbk
+    sas [ZBTAB<<0d12]           // skip for that bank
+    jmp ge4
+    lac [010000]
+    sub gnd
+    dac gfl
+    lac [010000]
+    dac gnd
+ge4,
+    lac gnd
+    add gbk
+    lia
+    jsp giv
+    law ZDHIR
+    dac grc
+    cla
+    sub bln
+    dac gct
+ge5,
+    law 1
+    dac zuif
+    law ibuf
+    dac rbf
+    dac ip
+    lio grc
+    idx grc
+    jsp rdr
+    sza                         // skip when read
+    jmp bad
+ge6,
+    lio i ip
+    jsp giv
+    isp gct                     // skip after the block's last word
+    jmp ge7
+    jmp ge8
+ge7,
+    idx ip
+    sas [ibuf+ZDRWD]            // skip at the record's end
+    jmp ge6
+    jmp ge5
+ge8,
+    lac gfl
+    sza i                       // skip while 0 fills the block
+    jmp ge9
+    sub [1]
+    dac gfl
+    lio [0]
+    jsp giv
+    jmp ge8
+ge9,
+    idx bk
+    sas [NBKS]                  // skip past the last bank
+    jmp ge2
+
+// The start is the installer.
+    idx lst
+    lio [TEND | (ZBBOOT<<0d12) | ZINST]
+    jsp giv
+    endloc
+
+// Puts the tape's words on the device dev, and counts them in wct.
+// Called via jsp.
+// AC and IO are not preserved.
+    local mk1, mk2, mk3, mkx
+mak,
+    dap mkx
+    jsp beg
+mk1,
+    jsp nxw
+    lia
+    idx wct
+    lac dev
+    sza                         // skip for the file
+    jmp mk2
+    jsp fpt
+    jmp mk3
+mk2,
+    jsp ppt
+mk3,
+    lac lst
+    sza i                       // skip after the last word
+    jmp mk1
+mkx,
+    jmp .
+    endloc
+
+// Compares the tape on the device dev with the tape's words made again.
+// A paper tape must have no more words after them.
+// Called via jsp.
+// AC is 0 when they are the same, else not 0, IO is not preserved.
+    local cm1, cm2, cm3, cm9, cmx
+cmp,
+    dap cmx
+    law ZDTFR
+    dac orc
+    law obuf+ZDRWD
+    dac op
+    dzm cnt
+    dzm blk
+    jsp beg
+cm1,
+    jsp nxw
+    dac wrd
+    lac dev
+    sza                         // skip for the file
+    jmp cm2
+    jsp fgt
+    jmp cm3
+cm2,
+    jsp pgt
+cm3,
+    sas wrd                     // skip when the same
+    jmp cm9
+    lac lst
+    sza i                       // skip after the last word
+    jmp cm1
+    lac dev
+    sza i                       // skip for a paper tape
+    jmp cmx
+    jsp frm
+    sma                         // skip when no line is left
+    jmp cm9
+    cla
+    jmp cmx
+cm9,
+    law 1
+cmx,
+    jmp .
+    endloc
+
+// Puts the word in IO in the tape's file, whose record is written when it is full.
+// Called via jsp.
+// AC and IO are not preserved.
+    local fpx
+fpt,
+    dap fpx
+    dio i op
+    idx op
+    sad [obuf+ZDRWD]            // skip unless the record is full
+    jsp wrr
+fpx,
+    jmp .
+    endloc
+
+// Returns the next word of the tape's file.
+// Called via jsp.
+// AC is the word, IO is not preserved.
+    local fg1, fgx
+fgt,
+    dap fgx
+    lac op
+    sas [obuf+ZDRWD]            // skip when the record is used up
+    jmp fg1
+    law 2
+    dac zuif
+    law obuf
+    dac op
+    dac rbf
+    lio orc
+    idx orc
+    jsp rdr
+    sza                         // skip when read
+    jmp tff
+fg1,
+    lac i op
+    dac tmp
+    idx op
+    lac tmp
+fgx,
+    jmp .
+    endloc
+
+// Writes the directory of the tape's file, with the mark in IO and wct words, and empties obuf.
+// Called via jsp.
+// AC and IO are not preserved.
+    local wd1, wdx
+wdr,
+    dap wdx
+    law obuf
+    dac op
+wd1,
+    dzm i op
+    idx op
+    sas [obuf+ZDRWD]            // skip at the record's end
+    jmp wd1
+    dio obuf+ZDTMK
+    lac wct
+    dac obuf+ZDTCT
+    law 1
+    dac orc
+    jsp wrr
+wdx,
+    jmp .
+    endloc
+
+// Writes obuf in record orc of the tape's file, which is lengthened when it has no such record.
+// orc is then the next record, and obuf is to be filled from its start.
+// Called via jsp.
+// AC and IO are not preserved.
+    local wr1, wr2, wrx
+wrr,
+    dap wrx
+    law 2
+    dac zuif
+wr1,
+    lac zurct+1
+    sub orc
+    sma                         // skip when the file is too short
+    jmp wr2
+    jsp zuext
+    sza                         // skip when lengthened
+    jmp tff
+    jmp wr1
+wr2,
+    law obuf
+    dac op
+    lio orc
+    jda zudwr
+    sza                         // skip when written
+    jmp tff
+    idx orc
+wrx,
+    jmp .
+    endloc
+
+// Punches the word in IO, three lines with six bits each, the first bits first.
+// Called via jsp.
+// AC and IO are not preserved.
+    local pp1, ppx
+ppt,
+    dap ppx
+    dio pw
+    law i 3
+    dac pk
+pp1,
+    lac pw
+    ral 6s
+    dac pw
+    and [077]
+    ior [HOLE8]
+    lia
+    jsp tpf
+    isp pk                      // skip after the third line
+    jmp pp1
+ppx,
+    jmp .
+    endloc
+
+// Returns the paper tape's next word.
+// When the tape has no more, the word is not wrd.
+// Called via jsp.
+// AC is the word, IO is not preserved.
+    local pg1, pg9, pgx
+pgt,
+    dap pgx
+    law i 3
+    dac pk
+    dzm pw
+pg1,
+    jsp frm
+    spa                         // skip for a line
+    jmp pg9
+    dac tmp
+    lac pw
+    ral 6s
+    ior tmp
+    dac pw
+    isp pk                      // skip after the third line
+    jmp pg1
+    lac pw
+    jmp pgx
+pg9,
+    lac wrd
+    cma
+pgx,
+    jmp .
+    endloc
+
+// Puts the line in IO in tbuf, which is punched when full.
+// Called via jsp after tcl.
+// AC and IO are not preserved.
+    local tf1, tfx
+tpf,
+    dap tfx
+    lac hlf
+    sza                         // skip for an odd line
+    jmp tf1
+    dio i tp
+    idx hlf
+    jmp tfx
+tf1,
+    lai
+    ral 9s
+    ior i tp
+    dac i tp
+    dzm hlf
+    idx tp
+    sas [tbuf+ZPTWD]            // skip when full
+    jmp tfx
+    law tbuf
+    dac tp
+    lia
+    ZCRPCH
+tfx,
+    jmp .
+    endloc
+
+// Makes tbuf blank, to be filled from its start.
+// Called via jsp.
+// AC is not preserved, IO is preserved.
+    local tl1, tlx
+tcl,
+    dap tlx
+    law tbuf
+    dac tp
+tl1,
+    dzm i tp
+    idx tp
+    sas [tbuf+ZPTWD]            // skip at its end
+    jmp tl1
+    law tbuf
+    dac tp
+    dzm hlf
+tlx,
+    jmp .
+    endloc
+
+// Returns the six bits of the paper tape's next line that has hole 8.
+// Called via jsp.
+// AC is the bits, or negative when there is no more tape, IO is not preserved.
+    local fr1, fr2, fr3, fr4, fr9, frx, frw
+frm,
+    dap frx
+fr1,
+    lac cnt
+    sza                         // skip when the buffer is used up
+    jmp fr2
+    lac blk
+    sad [TBLNK]                 // skip while there may be more tape
+    jmp fr9
+    idx blk
+    law tbuf
+    dac tp
+    lia
+    ZCRRDR
+    law ZPTFR
+    dac cnt
+    dzm hlf
+fr2,
+    lac cnt
+    sub [1]
+    dac cnt
+    lac hlf
+    sza                         // skip for an odd line
+    jmp fr3
+    lac i tp
+    dac frw
+    idx hlf
+    jmp fr4
+fr3,
+    dzm hlf
+    lac i tp
+    rar 9s
+    dac frw
+    idx tp
+fr4,
+    lac frw
+    and [HOLE8]
+    sza i                       // skip for a line of a word
+    jmp fr1
+    dzm blk
+    lac frw
+    and [077]
+    jmp frx
+fr9,
+    law i 1
+frx,
+    jmp .
+
+frw, 0                          // the line, in bits 10-17
+    endloc
+
+// Returns the number of the tape's bank whose place in bnks is in IO.
+// Called via jsp.
+// AC is the bank, IO is preserved.
+    local bnx
+bkn,
+    dap bnx
+    lai
+    add [bnks]
+    dac bnp
+    lac i bnp
+bnx,
+    jmp .
+    endloc
+
+// Types BANK, a space and the number of the bank whose place in bnks is in IO.
+// Called via jsp.
+// AC and IO are not preserved.
+    local tkx, tkn
+tbk,
+    dap tkx
+    dio tkn
+    law mbnk
+    lio [6]
+    jda zutyb
+    lio tkn
+    jsp tbn
+tkx,
+    jmp .
+
+tkn, 0
+    endloc
+
+// Types the number of the bank whose place in bnks is in IO.
+// Called via jsp.
+// AC and IO are not preserved.
+    local tnx
+tbn,
+    dap tnx
+    law nbuf
+    dac zupp
+    jsp zupbg
+    jsp bkn
+    lia
+    jsp pod
+    jsp tnb
+tnx,
+    jmp .
+    endloc
+
+// Puts the address in IO in zupc's stream, in octal.
+// Called via jsp.
+// AC and IO are not preserved.
+    local po1, po2, po3, pox, pov, pok, poz
+pod,
+    dap pox
+    lai
+    ral 6s
+    dac pov
+    dzm poz
+    law i 4
+    dac pok
+po1,
+    lac pov
+    ral 3s
+    dac pov
+    and [7]
+    ior poz
+    sza                         // skip for a leading zero
+    jmp po2
+    lac pok
+    sas [0777776]               // skip for the last digit
+    jmp po3
+    cla
+po2,
+    ior [KZERO]
+    lia
+    jsp zupc
+    law KZERO
+    dac poz
+po3,
+    isp pok                     // skip after the last digit
+    jmp po1
+pox,
+    jmp .
+
+pov, 0                          // the address, turned as its digits are taken
+pok, 0                          // the digits left, as a negative count
+poz, 0                          // not 0 once a digit is put
+    endloc
+
+// Types the stream that zupc put in nbuf.
+// Called via jsp.
+// AC and IO are not preserved.
+    local tbx
+tnb,
+    dap tbx
+    jsp zupfn
+    law nbuf
+    lio zupn
+    jda zutyb
+tbx,
+    jmp .
+    endloc
+
+// Types the count wct in decimal, WORDS and a return.
+// Called via jsp.
+// AC and IO are not preserved.
+    local tw1, tw2, tw3, tw4, twx, twd, twp, twz, twt
+twc,
+    dap twx
+    law nbuf
+    dac zupp
+    jsp zupbg
+    lac wct
+    dac tmp
+    dzm twz
+    law twt
+    dac twp
+tw1,
+    dzm twd
+tw2,
+    lac tmp
+    sub i twp
+    spa                         // skip while the power goes in
+    jmp tw3
+    dac tmp
+    idx twd
+    jmp tw2
+tw3,
+    lac twd
+    ior twz
+    sza i                       // skip unless a leading zero
+    jmp tw4
+    law KZERO
+    dac twz
+    add twd
+    lia
+    jsp zupc
+tw4,
+    idx twp
+    sas [twt+5]                 // skip past the units
+    jmp tw1
+    jsp tnb
+    law mwds
+    lio [010]
+    jda zutyb
+twx,
+    jmp .
+
+twd, 0                          // the digit
+twp, 0                          // its power's place
+twz, 0                          // not 0 once a digit is put
+twt,
+    0d10000; 0d1000; 0d100; 0d10; 1
+    endloc
+
+bk, 0                           // the bank's place in bnks
+bnp, 0
+rp, 0                           // where the bank's file is kept in bfl
+ansn, 0                         // the answer's codes
+bo1, 0                          // a block's first address
+bln, 0                          // and its words
+rbf, 0                          // the buffer for rdr
+dev, 0                          // the tape's device, 0 the file and 1 the paper tape
+wct, 0                          // the tape's words put on it
+wrd, 0                          // the word that cmp compares
+lst, 0                          // not 0 once nxw gave the last
+gp, 0                           // gen's place in the loader, then in bfl
+gbk, 0                          // the bank, in bits 2-5
+gnd, 0                          // the block's last address plus one
+gfl, 0                          // the words of 0 that fill it out
+gct, 0                          // the binary's words left, as a negative count
+grc, 0                          // the binary's record
+ip, 0                           // the place in ibuf
+op, 0                           // the place in obuf
+orc, 0                          // the tape file's record
+tp, 0                           // the place in tbuf
+hlf, 0                          // 1 when the next line is the second of its word
+cnt, 0                          // the lines left in tbuf
+blk, 0                          // the buffers read since a line with hole 8
+pw, 0                           // the paper tape's word
+pk, 0                           // its lines left, as a negative count
+tmp, 0
+ptr, 0
+
+// The banks, in the tape's order.
+// The Interpreter's image is on the tape in ZBDPY, the Error phantom's in ZBCF and the Iceberg's in
+// ZBC7, which nothing uses before the start.
+bnks,
+    ZBEXEC; ZBTAB; ZBEXT; ZBDPY; ZBCF; ZBBOOT; ZBC7; ZBDSV; ZBCON
+
+// am1's read-in loader, the words the read-in mode takes in pairs and the jump to its start.
+// It is in bank 0 above a binary's highest address, and reads the blocks and the start.
+ldr,
+    0327751; 0724074; 0327752; 0730002; 0327753; 0327773; 0327754; 0642000
+    0327755; 0607766; 0327756; 0730002; 0327757; 0327774; 0327760; 0730002
+    0327761; 0337773; 0327762; 0447773; 0327763; 0527774; 0327764; 0607760
+    0327765; 0607752; 0327766; 0662001; 0327767; 0652000; 0327770; 0617773
+    0327771; 0760400; 0327772; 0607752; 0327773; 0000000; 0327774; 0000000
+    0607751
+
+// The words the answer to CHECK? is compared with, a code each.
+wyes,                           // YES and the return
+    052; 026; 044; ZPCR
+
+// The messages.
+// Each is a stream that begins in the lower case, three codes to a word.
+mbnk,                           // "BANK ", 6 codes
+    0702322; 0373400
+mask,                           // "?", 2 codes
+    0706777
+mque,                           // "?", a return, 3 codes
+    0706773
+mbin,                           // "NOT A BINARY", a return, 14 codes
+    0703740; 0450022; 0002332; 0372243; 0527377
+mgiv,                           // "GIVEN FOR BANK ", 16 codes
+    0703032; 0472637; 0002740; 0430023; 0223734; 0007777
+mins,                           // "NO INSTALLER", a return, 14 codes
+    0703740; 0003237; 0444522; 0353526; 0437377
+mret,                           // a return, 1 code
+    0737777
+mtpf,                           // "TAPE FILE?", 11 codes
+    0704522; 0412600; 0273235; 0266777
+mwrt,                           // "MAY NOT BE WRITTEN", a return, 20 codes
+    0703622; 0520037; 0404500; 0232600; 0504332; 0454526; 0377377
+mnew,                           // "NOT A NEW FILE OR A TAPE", a return, 26 codes
+    0703740; 0450022; 0003726; 0500027; 0323526; 0004043; 0002200; 0452241
+    0267377
+mpbs,                           // "PUNCH BUSY", a return, 12 codes
+    0704146; 0372431; 0002346; 0445273
+mrbs,                           // "READER BUSY", a return, 13 codes
+    0704326; 0222526; 0430023; 0464452; 0737777
+mwds,                           // " WORDS", a return, 8 codes
+    0007050; 0404325; 0447377
+mchk,                           // "CHECK?", 7 codes
+    0702431; 0262434; 0677777
+mrgt,                           // "THE TAPE IS RIGHT", a return, 19 codes
+    0704531; 0260045; 0224126; 0003244; 0004332; 0303145; 0737777
+mdif,                           // "THE TAPE DIFFERS", a return, 18 codes
+    0704531; 0260045; 0224126; 0002532; 0272726; 0434473
+mbad,                           // " FAILED", a return, 9 codes
+    0007027; 0223235; 0262573
+mtff,                           // "THE TAPE FILE FAILED", a return, 22 codes
+    0704531; 0260045; 0224126; 0002732; 0352600; 0272232; 0352625; 0737777
+mdon,                           // "DONE", a return, 6 codes
+    0702540; 0372673
+
+#include "zeusulib.am1"
+
+    constants
+
+// An answer's stream, a number's, the banks' files, the paper tape's lines, a binary's record and
+// the tape file's.
+abuf,
+    table ANSC/3
+nbuf,
+    table 6
+bfl,                            // each bank's binary, its magic number and its name
+    table NBKS*PFWD
+tbuf,
+    table ZPTWD
+ibuf,
+    table ZDRWD
+obuf,
+    table ZDRWD
+    assert . <= ZDBTOP+1
+
+start go

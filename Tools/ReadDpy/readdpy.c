@@ -1,39 +1,33 @@
 /*
  * readdpy - one Philco READ display console of the Stanford PDP-1, as a window.
  *
- * The emulator's READ IOT sends each console's picture over its philcoport, and takes the
- * console's keys and light pen back, as Using Philco READ describes word by word. This client
- * claims one console, draws what the beam draws on it, and sends the keyboard and the mouse,
- * which stands in for the light pen. Twelve copies show the twelve consoles.
+ * The emulator's READ IOT sends each console's image over its philcoport and reads the
+ * console's keys and light pen messages back, see 'Using Philco READ'.
+ * This client claims one console.
+ * Twelve copies can be run, one for each display console.
  *
- * The picture is the points, vectors and characters received since the last end-of-pass
- * message. It is drawn once into a texture when the pass ends, and that texture is redrawn
- * every frame while the program keeps refreshing it. The characters are drawn by their strokes
- * from readglyphs.h, the table the IOT uses for the pen, so the two agree.
+ * The image is the points, vectors and characters received since the last end-of-pass message.
+ * It is drawn once into a texture when the pass ends and that texture is redrawn
+ * every frame as long as the program keeps refreshing it.
+ * The characters are drawn by their strokes from readglyphs.h, the same table the IOT uses
+ * for the pen, so the two agree on point coordinates.
  *
- * The tube's phosphor was P28 (READ Theory and Operation, Feb 1965, p49, the Thomas 16M31P-28
- * of p21). No published decay curve for P28 has been found. Jankowiak's "Cathode Ray Tube
- * Phosphors Of Interest To The Experimenter" (2010) gives it as (Zn,Cd)S:Cu,Cl, yellow to
- * yellow-green, of medium to long persistence. READ's specification asks for the brightness of
- * "a P 7 or P 7 equivalent phosphor" (p10), and P7's long-persistence layer is the same
- * copper-activated zinc-cadmium sulfide. So the fade is t30dpy3's fit to P7's yellow-green
- * curve, RCA TPM-1508A page 13, in P7's yellow-green and without its blue flash. It is rebuilt,
- * not measured.
+ * The tube's phosphor was P28 (READ Theory and Operation, Feb 1965, p49, Thomas 16M31P-28 p21).
+ * No published decay curve for P28 has been found. Jankowiak's
+ * "Cathode Ray Tube Phosphors Of Interest To The Experimenter" (2010) gives it
+ * as (Zn,Cd)S:Cu,Cl, yellow to yellow-green with medium to long persistence.
+ * READ's specification specifies a brightness of "a P 7 or P 7 equivalent phosphor" (p10),
+ * and P7's long-persistence layer is the same copper-activated zinc-cadmium sulfide.
+ * So, the fade is t30dpy3's applied to P7's yellow-green curve, RCA TPM-1508A page 13,
+ * in P7's yellow-green and without its blue flash.
  *
- * Two threads run. The reader thread takes the IOT's messages and hands each finished pass
- * to the main thread under a mutex. The main thread handles the window, the keys and the
- * mouse, and draws 30 frames a second.
+ * Two threads are used.
+ * The reader thread takes the IOT's messages and hands each finished pass
+ * to the main thread under a mutex.
+ * The main thread handles the window, the keys and the mouse and draws 30 frames a second.
  *
- * 18-Dec-2026 Claude, initial version.
- * 20-Dec-2026 Claude, the renderer chosen as t30dpy3 chooses it, and -r.
- * 20-Dec-2026 Claude, strokes drawn the beam's width wide, 1.5 window pixels, so a window
- * smaller than the texture shows them at full brightness. A character's dot drawn larger.
- * 20-Dec-2026 Claude, the default window 1024 pixels, READ's grid and t30dpy's default.
- * 23-Dec-2026 Claude, a fade on the CPU for a renderer that can't do it, and no Vulkan behind
- * SDL's software renderer.
- * 23-Dec-2026 Claude, strokes all of one width, a border around the screen, and the default
- * window 1056 pixels to hold it.
- * 24-Dec-2026 Claude, the comments cleaned for release.
+ * 18-Dec-2026 Claude - initial version.
+ * 28-Dec-2026 wje - rework.
  */
 
 #include <stdio.h>
@@ -64,7 +58,7 @@
 #define DEFAULTAPERTURE 17      // the pen's aperture in screen units, the IOT's default
 #define CONSOLES 12
 
-// The protocol's message types, Using Philco READ, "The clients".
+// The protocol's message types, from 'Using Philco READ, "The clients"'.
 #define MSGCLAIM 1
 #define MSGKEY 2
 #define MSGPEN 3
@@ -79,8 +73,8 @@
 #define REFUSETAKEN 1
 #define REFUSENUMBER 2
 
-// The Philco codes the keyboard sends that are not characters (READ Theory and Operation,
-// table 5-1, p65-66).
+// The Philco codes the keyboard sends that are not characters,
+// (READ Theory and Operation, table 5-1, p65-66).
 #define CODESPACE 000
 #define CODEUPPER 070
 #define CODETAB 071
@@ -89,19 +83,19 @@
 #define CODECALL 074
 #define CODEBACKSPACE 077
 #define CODENONE -1
-#define UPPER 0100              // a table entry's case bit, as the executive holds a character
+#define UPPER 0100              // a table entry's case bit
 
 #define BORDER 16               // dark units around READ's grid, so a character in the first
-                                // column stands clear of the window's edge
+                                // column has some spacing from the window's edge
 #define CENTER (512.0f + (float)BORDER) // the texture pixel of the screen's 0, on both axes
 #define LOGICALSIZE (1024 + (2 * BORDER))
 #define PICTUREPIXELS (LOGICALSIZE * LOGICALSIZE)
 #define MINSIZE 256
 #define DEFAULTSIZE LOGICALSIZE // one window pixel a unit
 #define WINDOWMARGIN 128        // room left for the task bar and the title when the window shrinks
-#define FRAMENS 33333333ULL     // 30 frames a second, the rate the fade table is fitted for
+#define FRAMENS 33333333ULL     // 30 frames a second, the rate the fade table is calibrated for
 #define EVENTPOLLNS 1000000ULL  // events are handled this often while a frame waits
-#define HOLDNS 100000000ULL     // a picture with no new pass for three frames begins to fade
+#define HOLDNS 100000000ULL     // an image with no new pass for three frames begins to fade
 #define READBUFSIZE 65536
 #define MAXPRIMS 400000         // primitives a pass keeps, more are dropped
 #define BEAMPIXELS 1.5f         // the beam's least width in window pixels, so a stroke survives the
@@ -118,7 +112,7 @@ static const float phosphorRgb[3] = { 179.0f / 255.0f, 225.0f / 255.0f, 0.0f };
 
 // The fade's three terms, one row per tail length from 0.8 s to 2.7 s in steps of 0.1 s, as
 // t30dpy3 fits them. Each frame a term's value v, 0 to 255, becomes round(v * n / 255) - s, at
-// least 0. The picture is drawn into every term at full scale and the terms are added to the
+// least 0. The image is drawn into every term at full scale and the terms are added to the
 // screen at their weights. Each row is a least-squares fit to the P7 yellow-green persistence
 // curve of RCA TPM-1508A page 13, (1 + t / 16.9 ms)^-0.73, averaged over each 33 ms frame, over
 // 0 to 400 ms, the range the curve is published for. Past 400 ms a row fades to black by its
@@ -267,7 +261,7 @@ typedef struct Screen {
     SDL_Window *windowP;
     SDL_Renderer *rendererP;
     const char *rendererSettingP; // -r, NULL or "auto" for createRenderer()'s order
-    SDL_Texture *pictureP;      // the last pass, gray at each brightness's level
+    SDL_Texture *imageP;      // the last pass, gray at each brightness's level
     SDL_Texture *termsP[FADETERMS];
     const FadeTerms *fadeP;
     bool gpuFade;               // false when the renderer can't fade, cpuFade is then used
@@ -826,8 +820,8 @@ int i;
     return(0);
 }
 
-// Adds a primitive to a picture, growing it as needed.
-// Returns false if the picture is full or memory ran out.
+// Adds a primitive to an image, growing it as needed.
+// Returns false if the image is full or memory is exhausted.
 static bool
 addPrim(Picture *picP, const Prim *primP)
 {
@@ -918,13 +912,13 @@ int i;
         return(false);
     }
 
-    if( !(scrP->pictureP = SDL_CreateTexture(scrP->rendererP, SDL_PIXELFORMAT_ARGB8888,
+    if( !(scrP->imageP = SDL_CreateTexture(scrP->rendererP, SDL_PIXELFORMAT_ARGB8888,
         SDL_TEXTUREACCESS_TARGET, LOGICALSIZE, LOGICALSIZE)) )
     {
         fprintf(stderr, "readdpy: can't create a render target, %s\n", SDL_GetError());
         return(false);
     }
-    SDL_SetTextureScaleMode(scrP->pictureP, SDL_SCALEMODE_LINEAR);
+    SDL_SetTextureScaleMode(scrP->imageP, SDL_SCALEMODE_LINEAR);
 
     row = ((int)((tail * 10.0f) + 0.5f) - FADETABLEFIRST);
     if( row < 0 )
@@ -943,7 +937,7 @@ int i;
         return(false);          // initializeCpuFade() said why
     }
 
-    SDL_SetRenderTarget(scrP->rendererP, scrP->pictureP);
+    SDL_SetRenderTarget(scrP->rendererP, scrP->imageP);
     SDL_SetRenderDrawColor(scrP->rendererP, 0, 0, 0, 255);
     SDL_RenderClear(scrP->rendererP);
     SDL_SetRenderTarget(scrP->rendererP, NULL);
@@ -1038,7 +1032,7 @@ int got;
     scrP->maxMode = SDL_ComposeCustomBlendMode(SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE,
         SDL_BLENDOPERATION_MAXIMUM, SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE,
         SDL_BLENDOPERATION_MAXIMUM);
-    if( !SDL_SetTextureBlendMode(scrP->pictureP, scrP->maxMode) )
+    if( !SDL_SetTextureBlendMode(scrP->imageP, scrP->maxMode) )
     {
         return(false);
     }
@@ -1150,14 +1144,14 @@ int v;
     SDL_SetTextureBlendMode(cpuP->textureP, SDL_BLENDMODE_NONE);
     SDL_SetTextureScaleMode(cpuP->textureP, SDL_SCALEMODE_LINEAR);
 
-    // The fade starts from the picture read back, so a renderer that can't do that is found here.
-    SDL_SetRenderTarget(scrP->rendererP, scrP->pictureP);
+    // The fade starts from the image read back, a renderer that can't do that is discovered here.
+    SDL_SetRenderTarget(scrP->rendererP, scrP->imageP);
     SDL_SetRenderDrawBlendMode(scrP->rendererP, SDL_BLENDMODE_NONE);
     SDL_SetRenderDrawColor(scrP->rendererP, 0, 0, 0, 255);
     SDL_RenderClear(scrP->rendererP);
     if( !readPicture(scrP) )
     {
-        fprintf(stderr, "readdpy: can't read the picture back, %s\n", SDL_GetError());
+        fprintf(stderr, "readdpy: can't read the image back, %s\n", SDL_GetError());
         return(false);
     }
     SDL_SetRenderTarget(scrP->rendererP, NULL);
@@ -1165,7 +1159,7 @@ int v;
     return(true);
 }
 
-// Reads the picture texture, which must be the current target, into the CPU fade's gray array.
+// Reads the image texture, which must be the current target, into the CPU fade's gray array.
 // Returns false if the renderer can't read it back, the array is then unchanged.
 static bool
 readPicture(Screen *scrP)
@@ -1195,7 +1189,7 @@ int y;
     ok = ((surfaceP->w == LOGICALSIZE) && (surfaceP->h == LOGICALSIZE));
     if( ok )
     {
-        // The picture is gray, so any one color is its level.
+        // The image is gray, so any one color is its level.
         grayP = scrP->cpuFade.grayP;
         for( y = 0; y < LOGICALSIZE; ++y )
         {
@@ -1214,8 +1208,9 @@ int y;
     return(ok);
 }
 
-// Fades every term by one frame, lays the picture into them while it is live, and adds them up
-// into the frame's pixels. The brighter of a term and the picture is kept, as maxMode keeps it.
+// Fades every term by one frame, lays the image into them while it is live, and sums them
+// into the frame's pixels.
+// The brighter of a term and the image is kept.
 static void
 fadeOnCpu(Screen *scrP, bool live)
 {
@@ -1232,7 +1227,7 @@ int j;
     cpuP = &scrP->cpuFade;
     for( i = 0; i < PICTUREPIXELS; i += 8 )
     {
-        // Most of a picture is dark, so it is passed over eight pixels at a time.
+        // Most of an image is dark so it is skipped eight pixels at a time.
         lit = 0;
         for( term = 0; term < FADETERMS; ++term )
         {
@@ -1355,7 +1350,7 @@ bool ok;
     return(ok);
 }
 
-// Draws a pass into the picture texture, gray at each brightness's level, the brighter of two
+// Draws a pass into the image texture, gray at each brightness's level, the brighter of two
 // on one pixel kept where the renderer can.
 // Screen units run -511 to +511 with +Y up.
 // The texture's pixels run 0 to LOGICALSIZE - 1 with +Y down, the border included.
@@ -1383,7 +1378,7 @@ int i;
         }
     }
 
-    SDL_SetRenderTarget(scrP->rendererP, scrP->pictureP);
+    SDL_SetRenderTarget(scrP->rendererP, scrP->imageP);
     SDL_SetRenderDrawBlendMode(scrP->rendererP, SDL_BLENDMODE_NONE);
     SDL_SetRenderDrawColor(scrP->rendererP, 0, 0, 0, 255);
     SDL_RenderClear(scrP->rendererP);
@@ -1603,9 +1598,10 @@ int i;
     }
 }
 
-// Draws one frame. A new pass is drawn into the picture texture first. While passes keep
-// coming the picture is laid into every fade term each frame, and when they stop it fades as
-// the phosphor would. Once it has faded to black no frame is drawn until the next pass.
+// Draws one frame. A new pass is drawn into the image texture first.
+// While passes keep coming the image is mapped into every fade term each frame,
+// When they stop it fades as the phosphor would have.
+// Once it has faded to black no frame is drawn until the next pass.
 static void
 renderFrame(ReadDpy *rdP)
 {
@@ -1650,7 +1646,7 @@ int term;
             fadeTerm(scrP, term);
             if( live )
             {
-                SDL_RenderTexture(scrP->rendererP, scrP->pictureP, NULL, NULL);
+                SDL_RenderTexture(scrP->rendererP, scrP->imageP, NULL, NULL);
             }
         }
         SDL_SetRenderTarget(scrP->rendererP, NULL);
@@ -1754,7 +1750,7 @@ SDL_Event converted;
         break;
 
     case SDL_EVENT_RENDER_TARGETS_RESET:
-        // Direct3D can drop the targets' contents, on a fullscreen toggle for one.
+        // Direct3D can drop the targets' contents, example, on a fullscreen toggle/
         if( rdP->screen.gpuFade )
         {
             clearTerms(&rdP->screen);
@@ -1766,8 +1762,10 @@ SDL_Event converted;
     }
 }
 
-// Handles a key. Ctrl with a key works the window. The rest type on the console, with the
-// left and right Alt keys as the two switches beside the keyboard (p28).
+// Handles a key.
+// Ctrl with a key contols the window itself.
+// The rest are sent to the host with the left and right Alt keys as the two switches
+// on either side of the keyboard as the original had (p28).
 static void
 handleKey(ReadDpy *rdP, const SDL_KeyboardEvent *keyP)
 {
@@ -1775,7 +1773,7 @@ SDL_Keycode key;
 int code;
 int fn;
 
-    // A Philco key typed once, as its solenoid lock allowed (p31).
+    // A Philco key types once, the solenoid lock prevented typeahead (p31).
     if( keyP->repeat )
     {
         return;
@@ -1853,9 +1851,9 @@ int fn;
     }
 }
 
-// Sends a key with the switches held. A character of the case the console is not in is sent
-// after its case key, as a typist presses it, since the case codes are separate keys (table 5-1).
-// The first character with a case always sends its case key, the console's case being
+// Sends a key with the switches pressed.
+// A character of the case the console is not in is sent after its case key.
+// The first character with a case always sends its case key since the console's case is
 // unknown until then.
 static void
 sendKey(ReadDpy *rdP, int code, SDL_Keymod mod)
@@ -1884,7 +1882,7 @@ int wantCase;
     sendWords(&rdP->link, w, 4);
 }
 
-// Sends the pen's place and state.
+// Sends the pen's coordinates and state.
 static void
 sendPen(ReadDpy *rdP)
 {
@@ -1898,9 +1896,9 @@ int32_t w[5];
     sendWords(&rdP->link, w, 5);
 }
 
-// Sets the pen's place from a point in the texture's pixels, +Y down, as screen units from
-// -511 to +511, +Y up.
-// A point in the border is the nearest place on the screen.
+// Sets the pen's coordinates from a point in the texture's pixels, +Y down
+// as screen units from -511 to +511, +Y up.
+// A point in the border area is the nearest point on the screen.
 static void
 penFromEvent(ReadDpy *rdP, float wx, float wy)
 {
@@ -1912,7 +1910,7 @@ int x, y;
     rdP->input.penY = (y < -511) ? -511 : ((y > 511) ? 511 : y);
 }
 
-// Runs the test script's lines that are due, up to its next wait.
+// Runs the test script's lines up to its next wait.
 static void
 runScript(ReadDpy *rdP)
 {
@@ -1948,7 +1946,7 @@ uint64_t passes;
     }
 }
 
-// Carries out one script line.
+// Executes one script line.
 // Returns false if the line is not understood.
 static bool
 scriptLine(ReadDpy *rdP, char *lineP)
@@ -2044,7 +2042,7 @@ int a, b;
     if( !strcmp(wordP, "shot") && (argP = strtok(NULL, "\r\n")) )
     {
         snprintf(rdP->script.shotPath, sizeof(rdP->script.shotPath), "%s", argP);
-        // The shot is taken when the next frame is drawn, so the script waits for it.
+        // The shot is taken when the next frame is drawn so the script waits for it.
         rdP->script.resumeNs = (SDL_GetTicksNS() + (2 * FRAMENS));
         return(true);
     }
@@ -2058,7 +2056,7 @@ int a, b;
     return(false);
 }
 
-// Pushes a mouse event at a place in screen units, as the window would report it.
+// Pushes a mouse event at its location in screen units.
 static void
 pushMouse(ReadDpy *rdP, Uint32 type, Uint8 button, int sx, int sy)
 {
@@ -2086,7 +2084,7 @@ float wx, wy;
     SDL_PushEvent(&event);
 }
 
-// Prints the keyboard's map, -k.
+// Prints the keyboard map, -k.
 static void
 printKeys(void)
 {
@@ -2097,7 +2095,7 @@ const SpecialKey *kP;
     printf("Letters, digits, space and the punctuation below type as on a teletype.\n");
     printf("  * times sign   _ left arrow   . center dot   ^ up arrow   ~ similar   ` open quote\n");
     printf("Return the carriage return, Tab the tab, Esc the CALL key, Backspace the backspace.\n");
-    printf("Left Alt and right Alt, held with a key, are the left and right switches.\n");
+    printf("Left Alt and right Alt held with a key are the left and right keyboard switches.\n");
     printf("The characters ASCII lacks:\n");
     for( shift = 0; shift < 2; ++shift )
     {
@@ -2119,7 +2117,7 @@ const SpecialKey *kP;
     printf("Ctrl F full screen, Ctrl B border, Ctrl Q quit.\n");
 }
 
-// Asks the main loop to end, on SIGINT and SIGTERM.
+// Asks the main loop to end on a SIGINT or SIGTERM.
 static void
 onSignal(int sig)
 {
@@ -2133,7 +2131,7 @@ usage(void)
 {
     fprintf(stderr, "Usage: readdpy -c console [-h host] [-p port] [-a aperture] [-s size] [-t tail] [-n] [-k]\n");
     fprintf(stderr, "               [-r renderer] [-T script]\n");
-    fprintf(stderr, "-c console, the Philco console to show, 1 to %d\n", CONSOLES);
+    fprintf(stderr, "-c console, the Philco console to display, 1 to %d\n", CONSOLES);
     fprintf(stderr, "-h host, the emulator's host, default %s\n", DEFAULTHOST);
     fprintf(stderr, "-p port, the emulator's philcoport, default %d\n", DEFAULTPORT);
     fprintf(stderr, "-a aperture, the light pen's aperture in screen units, 1 to 511, default %d\n",
@@ -2142,8 +2140,8 @@ usage(void)
     fprintf(stderr, "-t tail, seconds until the phosphor fades to black, 0.8 to 2.7, default %.1f\n",
         DEFAULTTAIL);
     fprintf(stderr, "-n, no window border\n");
-    fprintf(stderr, "-k, prints the keyboard's map and exits\n");
+    fprintf(stderr, "-k, prints the keyboard map and exits\n");
     fprintf(stderr, "-r renderer, the SDL renderer, opengl, opengles2, software, vulkan, gpu or auto,\n");
-    fprintf(stderr, "   default auto, the first of opengl, opengles2 and software that opens\n");
-    fprintf(stderr, "-T script, replays a test script of keys, pen moves and screenshots\n");
+    fprintf(stderr, "   default auto, the first of opengl, opengles2, and software that opens\n");
+    fprintf(stderr, "-T script, replays a test script of keys, pen moves, and screenshots\n");
 }

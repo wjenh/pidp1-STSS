@@ -1,0 +1,622 @@
+Zeus parts
+// PARTS, the program of Zeus that puts a program's parts in its file, as zeusdisk put does on the
+// host.
+// A part is code that the program reads into core itself, as the DDT does (zeusdisk.h, ZDPTN).
+// PASS assembles the program's block and each of its parts as a binary.
+// SAVE puts the block in the program's file, and PARTS then puts the parts there.
+// It is an ordinary user program on memo 39's calls, kept on the disk as file 701 parts, loaded by
+// LOAD 701 PARTS and started at 0.
+// It asks PROGRAM? for the program's file, and then PART? for each part's binary, until a return
+// alone.
+// Each answer is a file's magic number and name.
+// A part's number and the address of the program's two words for its place come from the part's
+// mark, so the parts may come in any order.
+// Where a part's binary was assembled does not matter.
+// The two words are written last.
+// SAVE leaves them as PASS assembled them, 0, so until then the program finds none of its parts.
+// A block too long to end before its parts has them in the file's second segment, which PARTS adds
+// to a file with one.
+// Every record written is read back by bare, from the place where the program will read it.
+// It needs zeusulib.am1.
+// 25-Dec-2026, Claude, created.
+// 27-Dec-2026, Claude, a long block's parts, in the file's second segment.
+#include "zeus.ah"
+
+#define ANSC 0d72               // the codes asked of an answer (zurdb), three to a word
+#define KZERO 010               // the digits' codes begin here
+
+0/
+    jmp go                      // started at 0
+
+0100/
+
+go,
+    jsp zuini
+    dzm cnt
+    cla cma
+    dac plc
+
+// The program's file, internal file 1.
+prg,
+    law 1
+    dac zuif
+    law mprg
+    lio [011]
+    jda qst
+    sza i                       // skip unless open
+    jmp pr1
+    sad [1]                     // skip unless a return alone
+    jmp non
+    jmp prg
+pr1,
+    lac zuwrt
+    sza i                       // skip when it may be written
+    jmp pr3
+    jsp dir
+    sza                         // skip for a binary
+    jmp pr4
+    lac bo1
+    dac po1
+    lac bln
+    dac pln
+    law ZDPTR
+    dac prc
+    law ZDPTN
+    dac pmx
+    lac [(ZDPTR-1)*ZDRWD]
+    sub pln
+    sma                         // skip when the block reaches past those records
+    jmp pr2
+    law ZDPLR
+    dac prc
+    law ZDPLN
+    dac pmx
+
+// The file is given a second segment for a long block's parts when it has none.
+pr2,
+    lac zurct
+    sub prc
+    sub pmx
+    sma                         // skip unless the file has the parts' records
+    jmp pr7
+    lac prc
+    sad [ZDPTR]                 // skip for a long block
+    jmp pr5
+    jsp zuext
+    sza                         // skip when lengthened
+    jmp pr5
+    jmp pr2
+pr7,
+    jsp fnd
+    sza                         // skip when found
+    jmp dsk
+    jmp prt
+pr3,
+    law mwrt
+    lio [024]
+    jmp pr6
+pr4,
+    law mbin
+    lio [016]
+    jmp pr6
+pr5,
+    law mrom
+    lio [023]
+pr6,
+    jda zutyb
+    jmp prg
+
+// A part's binary, internal file 2.
+prt,
+    law 2
+    dac zuif
+    law mprt
+    lio [6]
+    jda qst
+    sza i                       // skip unless open
+    jmp pt1
+    sad [1]                     // skip unless a return alone
+    jmp fin
+    jmp prt
+pt1,
+    jsp dir
+    sza                         // skip for a binary
+    jmp pt8
+    lac [ZDRWD]
+    sub bln
+    spa                         // skip when it fits a record
+    jmp pt9
+    law buf
+    lio [ZDHIR]
+    jda zudrd
+    sza                         // skip when read
+    jmp pt9
+
+// The mark's number must be a part's, and its two words must be in the program's block and those
+// of the parts before it.
+    lac buf
+    ral 6s
+    and [077]
+    sza i                       // skip unless 0
+    jmp pt9
+    dac num
+    sub [1]
+    sub pmx
+    sma                         // skip for a part's number
+    jmp pt9
+    lac buf
+    and [07777]
+    dac mrk
+    sub po1
+    spa                         // skip from the block's first word
+    jmp pt9
+    add [1]
+    sub pln
+    sma                         // skip when both words are in the block
+    jmp pt9
+    lac plc
+    spa                         // skip when a part has given the two words
+    jmp pt2
+    sas mrk                     // skip when they are the same
+    jmp pt9
+pt2,
+    lac mrk
+    dac plc
+
+// The part, filled out with 0, goes in its record.
+    law buf
+    add bln
+    dac ptr
+pt3,
+    lac ptr
+    sad [buf+ZDRWD]             // skip until the record's end
+    jmp pt4
+    dzm i ptr
+    idx ptr
+    jmp pt3
+pt4,
+    lac num
+    add prc
+    lia
+    jsp put
+    sza                         // skip when written
+    jmp dsk
+    idx cnt
+    lac num
+    add [KZERO]
+    ral 6s
+    ior [ZPLWS*010000]
+    dac mpin+2
+    law mpin
+    lio [020]
+    jda zutyb
+    jmp prt
+pt8,
+    law mbin
+    lio [016]
+    jda zutyb
+    jmp prt
+pt9,
+    law mnpt
+    lio [014]
+    jda zutyb
+    jmp prt
+
+// The end.
+// The two words are the file's module and the first track of its parts, the first segment's last or
+// the second's first.
+fin,
+    lac cnt
+    sza i                       // skip when a part was put
+    jmp non
+    lio pmd
+    jsp wrd
+    sza                         // skip when written
+    jmp dsk
+    idx plc
+    lio pt2k
+    lac prc
+    sas [ZDPTR]                 // skip unless a long block's
+    jmp fi1
+    lac ptk
+    add [ZDPTR/ZDRTK]
+    lia
+fi1,
+    jsp wrd
+    sza                         // skip when written
+    jmp dsk
+    law mdon
+    lio [6]
+    jda zuend
+non,
+    law mnop
+    lio [012]
+    jda zuend
+dsk,
+    law mdsk
+    lio [014]
+    jda zuend
+
+// Types the question at AC, IO codes of it, and opens the file that the answer names as internal
+// file zuif.
+// An answer that does not begin with a digit is refused with ?, because zuopn would make a file of
+// a name alone.
+// Called via jda.
+// AC is 0 when the file is open, 1 for a return alone, and 2 when the answer was refused.
+// IO is not preserved.
+    local qs1, qs2, qs3, qsx, qsn
+qst,
+    0
+    dap qsx
+    lac qst
+    jda zutyb
+    law abuf
+    lio [ANSC]
+    jda zurdb
+    dio qsn
+    dio zugn
+    law abuf
+    dac zugp
+    dzm zugk
+qs1,
+    jsp zugc
+    sza i                       // skip unless a space
+    jmp qs1
+    sad [ZPCR]                  // skip unless the answer's end
+    jmp qs2
+    sub [KZERO]
+    spa                         // skip from 0
+    jmp qs3
+    sub [012]
+    sma                         // skip through 9
+    jmp qs3
+    law abuf
+    lio qsn
+    jda zuopn
+    sza i                       // skip unless open
+    jmp qsx
+    law 2
+    jmp qsx
+qs2,
+    law 1
+    jmp qsx
+qs3,
+    law mque
+    lio [3]
+    jda zutyb
+    law 2
+qsx,
+    jmp .
+
+qsn, 0                          // the answer's codes
+    endloc
+
+// Reads the directory of the binary in internal file zuif.
+// bo1 is the block's first address and bln its words.
+// A read that fails leaves the buffer as it was, so the mark there is cleared first.
+// Called via jsp.
+// AC is 0 for a binary, else not 0, and IO is not preserved.
+    local di9, dix
+dir,
+    dap dix
+    dzm buf+ZDBMK
+    law buf
+    lio [1]
+    jda zudrd
+    sza                         // skip when read
+    jmp dix
+    lac buf+ZDBMK
+    sas [ZDBMV]                 // skip for a binary
+    jmp di9
+    lac buf+ZDBO1
+    dac bo1
+    spa                         // skip for an address
+    jmp di9
+    lac buf+ZDBO2
+    spa                         // skip for an address
+    jmp di9
+    sub [ZDBTOP+1]
+    sma                         // skip when a block may reach it
+    jmp di9
+    lac buf+ZDBO2
+    sub bo1
+    spa                         // skip unless before the first
+    jmp di9
+    add [1]
+    dac bln
+    cla
+    jmp dix
+di9,
+    law 1
+dix,
+    jmp .
+    endloc
+
+// Finds the place on the disk of the file open as internal file 1.
+// No call gives it, so the master file is read by bare up to the control record that has the file's
+// magic number.
+// pmd is the module, ptk the first track of the file's first segment, and pt2k the second's when
+// the file has one.
+// Called via jsp.
+// AC is 0 when found, else not 0, and IO is not preserved.
+    local fn1, fn2, fn3, fn4, fn5, fnt, fntx, fnx
+fnd,
+    dap fnx
+    dzm bwd
+    law ZDMF/ZDRTK
+    dac bwd+1
+    law 1
+    dac bwd+2
+    law chk
+    dac bwd+3
+fn1,
+    jsp get
+    sza                         // skip when read
+    jmp fnx
+    law chk
+fn2,
+    dac ptr
+    add [ZDFMG]
+    dac pt5
+    lac i pt5
+    sas zumgt                   // skip for the magic number
+    jmp fn3
+    lac ptr
+    add [ZDFUS]
+    dac pt5
+    lac i pt5
+    rar 6s
+    dac pmd
+    and [07700]
+    sas [ZDFMK*0100]            // skip for a record in use
+    jmp fn3
+    lac pmd
+    and [077]
+    dac pmd
+    lac ptr
+    add [ZDFBK]
+    dac pt5
+    lio i pt5
+    jsp fnt
+    dac ptk
+    add [ZDSTK]
+    dac pt2k
+    lac i pt5
+    and [077]
+    sas [1]                     // skip when the block is one segment
+    jmp fn5
+    idx pt5
+    lio i pt5
+    jsp fnt
+    dac pt2k
+fn5,
+    cla
+    jmp fnx
+
+// The record's second file, then the next record.
+fn3,
+    lac ptr
+    sad [chk+ZDFCW]             // skip after the first
+    jmp fn4
+    law chk+ZDFCW
+    jmp fn2
+fn4,
+    idx bwd+2
+    sas [ZDRTK+1]               // skip past the track's last
+    jmp fn1
+    law 1
+    dac bwd+2
+    idx bwd+1
+    sas [(ZDMF+ZDMFN)/ZDRTK]    // skip past the master file
+    jmp fn1
+    law 1
+fnx,
+    jmp .
+
+// Returns the first track of the segment that begins the block whose word is in IO.
+// Called via jsp.
+// AC is the track, IO is not preserved.
+fnt,
+    dap fntx
+    lai
+    rar 6s
+    and [07777]
+    lia
+    ral 2s
+    dac pt2k
+    lai
+    add pt2k                    // times 5, a segment's tracks
+fntx,
+    jmp .
+    endloc
+
+// Reads the record that bare's words name.
+// Called via jsp.
+// AC is 0 when read, else not 0, and IO is not preserved.
+    local gex
+get,
+    dap gex
+    lio [bwd]
+    ZCBARE
+    lai
+gex,
+    jmp .
+    endloc
+
+// Reads record rec of the program's file into the buffer at IO, by its place on the disk.
+// Called via jsp.
+// AC is 0 when read, else not 0, and IO is not preserved.
+    local rd1, rd2, rd3, rdx
+rdp,
+    dap rdx
+    dio bwd+3
+    lac pmd
+    dac bwd
+    lac ptk
+    dac bwd+1
+    lac rec
+    sub [ZDSGR+1]
+    spa                         // skip past the first segment
+    jmp rd3
+    lac pt2k
+    dac bwd+1
+    lac rec
+    sub [ZDSGR]
+    jmp rd1
+rd3,
+    lac rec
+rd1,
+    dac bwd+2
+    sub [ZDRTK+1]
+    spa                         // skip past a track's last
+    jmp rd2
+    idx bwd+1
+    lac bwd+2
+    sub [ZDRTK]
+    jmp rd1
+rd2,
+    jsp get
+rdx,
+    jmp .
+    endloc
+
+// Writes buf to record IO of the program's file, and reads it back.
+// The Error phantom types a failure of ddsm, which the program does not see.
+// Called via jsp.
+// AC is 0 when the record reads back the same, else not 0, and IO is not preserved.
+    local pu3, pu9, pux
+put,
+    dap pux
+    dio rec
+    law 1
+    dac zuif
+    law buf
+    jda zudwr
+    sza                         // skip when written
+    jmp pux
+    lio [chk]
+    jsp rdp
+    sza                         // skip when read
+    jmp pux
+    law buf
+    dac ptr
+    law chk
+    dac pt5
+pu3,
+    lac i ptr
+    sas i pt5                   // skip when the same
+    jmp pu9
+    idx pt5
+    idx ptr
+    sas [buf+ZDRWD]             // skip at the record's end
+    jmp pu3
+    cla
+    jmp pux
+pu9,
+    law 1
+pux,
+    jmp .
+    endloc
+
+// Puts IO in the word of the program's block whose address is plc.
+// The word's record is read by bare, which says when it fails, since all of it is written again.
+// Called via jsp.
+// AC is 0 when written, else not 0, and IO is not preserved.
+    local wr1, wr2, wrx, wrv, wro
+wrd,
+    dap wrx
+    dio wrv
+    law ZDHIR
+    dac rec
+    lac plc
+    sub po1
+wr1,
+    dac wro
+    sub [ZDRWD]
+    spa                         // skip past the record
+    jmp wr2
+    idx rec
+    lac wro
+    sub [ZDRWD]
+    jmp wr1
+wr2,
+    lio [buf]
+    jsp rdp
+    sza                         // skip when read
+    jmp wrx
+    law buf
+    add wro
+    dac ptr
+    lac wrv
+    dac i ptr
+    lio rec
+    jsp put
+wrx,
+    jmp .
+
+wrv, 0                          // the word
+wro, 0                          // its place in the record
+    endloc
+
+cnt, 0                          // the parts put
+plc, 0                          // the address of the program's two words, negative until a part's
+                                // mark gives it
+mrk, 0                          // the one this part's mark gives
+num, 0                          // the part's number
+bo1, 0                          // a block's first address
+bln, 0                          // and its words
+po1, 0                          // the program's
+pln, 0
+pmd, 0                          // the module of the program's file
+ptk, 0                          // the first track of its first segment
+pt2k, 0                         // and of its second
+prc, 0                          // the records before its parts
+pmx, 0                          // and the parts it may have
+rec, 0                          // the record written
+ptr, 0
+pt5, 0
+// The words for bare are the module, the track, the record on it, the buffer and the count.
+bwd,
+    0; 0; 0; chk; ZDRWD
+
+// The messages.
+// Each is a stream that begins in the lower case, three codes to a word.
+mprg,                           // "PROGRAM?", 9 codes
+    0704143; 0403043; 0223667
+mprt,                           // "PART?", 6 codes
+    0704122; 0434567
+mpin,                           // "PART n IS IN", a return, 16 codes, the number put in word 2
+    0704122; 0434500; 0720000; 0703244; 0003237; 0737777
+mque,                           // "?", a return, 3 codes
+    0706773
+mbin,                           // "NOT A BINARY", a return, 14 codes
+    0703740; 0450022; 0002332; 0372243; 0527377
+mwrt,                           // "MAY NOT BE WRITTEN", a return, 20 codes
+    0703622; 0520037; 0404500; 0232600; 0504332; 0454526
+    0377377
+mrom,                           // "NO ROOM FOR PARTS", a return, 19 codes
+    0703740; 0004340; 0403600; 0274043; 0004122; 0434544
+    0737777
+mnpt,                           // "NOT A PART", a return, 12 codes
+    0703740; 0450022; 0004122; 0434573
+mdsk,                           // "DISK ERROR", a return, 12 codes
+    0702532; 0443400; 0264343; 0404373
+mnop,                           // "NO PARTS", a return, 10 codes
+    0703740; 0004122; 0434544; 0737777
+mdon,                           // "DONE", a return, 6 codes
+    0702540; 0372673
+
+#include "zeusulib.am1"
+
+    constants
+
+// An answer's stream, the record to write, and the record read by bare.
+abuf,
+    table ANSC/3
+buf,
+    table ZDRWD
+chk,
+    table ZDRWD
+    assert . <= ZDBTOP+1
+
+start go

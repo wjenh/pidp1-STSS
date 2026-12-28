@@ -1,23 +1,29 @@
 /*
- * passmodel is what passtape and tv2pass share, as passmodel.h describes it.
+ * passmodel is what passtape, tv2pass and am1pass share, as passmodel.h describes it.
  *
  * The model keeps PASS's symbol table by blocks, its forward references and its storage, as
- * zeuspass.am1's ref, dfn, kglb, bend and stw do, and counts the work they would make. A word
- * with forward references takes their values when the text has been read.
+ * zeuspass.am1's ref, dfn, kglb, bend and stw do, and counts the work they would make.
+ * A word with forward references takes their values when the text has been read.
  */
 #include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "passmodel.h"
 
 #define DEFINEDEPTH 100                 // defines within one another at most, to stop a circle
 #define SHIFTMAX 40                     // more bits than a value has
 #define IMAGERECORD 0260                // the words of a disk record, zeusdisk.h's ZDRWD
+#define SIGNBIT 0400000                 // a word's sign
 #define SYMBOLWORDS 4                   // the words PASS keeps for a symbol
 #define REFWORDS 3                      // and for a forward reference
+#define INDIRECT 010000                 // am1's i
+#define UPMAX 4                         // directories above srcdir searched for Tools
+#define INSTALLED "/opt/pidp1-mods"     // where pidp1-mods is installed
+#define PERMSYMS "Tools/AM1/permsyms.def"
 
 struct PoolBlock
 {
@@ -59,11 +65,12 @@ typedef struct
 static const char *keywords[] =
 {
     "BEGIN", "END", "DECIMAL", "OCTAL", "COMMENT", "EXPUNGE", "ORG", "SETTOP", "GLOBAL",
+    "ARRAY", "INTEGER", "SYMSET", "REPEAT",
 };
 
 static Value evalOr(Eval *evalP);
 static Value evalText(Tool *toolP, const char *textP, const Defines *definesP, int depth);
-static Operand sumOf(Model *mP, Cursor *cP, const char *stopP);
+static Operand logicOf(Model *mP, Cursor *cP, const char *stopP);
 
 // Prints the program's name and a message to stderr, and ends the program with status 1.
 void
@@ -92,7 +99,8 @@ PoolBlock *blockP;
     }
 }
 
-// Allocates size bytes on the tool, all zero. Never returns NULL.
+// Allocates size bytes on the tool, all zero.
+// Never returns NULL.
 void *
 poolGet(Tool *toolP, size_t size)
 {
@@ -181,7 +189,8 @@ char *newP;
     textP->textP[textP->length] = 0;
 }
 
-// Appends a string to a list. The string is not copied.
+// Appends a string to a list.
+// The string is not copied.
 void
 stringsAdd(Tool *toolP, Strings *listP, const char *itemP)
 {
@@ -222,7 +231,8 @@ int i;
     return(-1);
 }
 
-// Gives a name's value in *valueP, which may be NULL. Returns false when the list lacks the name.
+// Gives a name's value in *valueP, which may be NULL.
+// Returns false when the list lacks the name.
 bool
 namesGet(const Names *namesP, const char *nameP, Value *valueP)
 {
@@ -239,7 +249,8 @@ int i;
     return(true);
 }
 
-// Adds a name and its value. A name already there takes the value only when replace is set.
+// Adds a name and its value.
+// A name already there takes the value only when replace is set.
 void
 namesSet(Tool *toolP, Names *namesP, const char *nameP, Value value, bool replace)
 {
@@ -276,7 +287,8 @@ int i;
     return(NULL);
 }
 
-// Adds a define. One of the same name takes the new text.
+// Adds a define.
+// One of the same name takes the new text.
 void
 defineSet(Tool *toolP, Defines *definesP, const char *nameP, const char *textP)
 {
@@ -451,7 +463,8 @@ char *endP;
     return(lineP);
 }
 
-// Reads a whole string of octal digits into *valueP. Returns false when it is anything else.
+// Reads a whole string of octal digits into *valueP.
+// Returns false when it is anything else.
 bool
 octalValue(const char *textP, Value *valueP)
 {
@@ -521,7 +534,8 @@ evalFail(Eval *evalP)
     toolFail(evalP->toolP, "the value \"%s\" cannot be read", evalP->wholeP);
 }
 
-// Takes the operator when it is next, past any blanks. Returns false when something else is.
+// Takes the operator when it is next, past any blanks.
+// Returns false when something else is.
 static bool
 evalTake(Eval *evalP, const char *operatorP)
 {
@@ -748,7 +762,8 @@ evalAm1(Tool *toolP, const char *textP, const Defines *definesP)
     return(evalText(toolP, textP, definesP, 0));
 }
 
-// Reads the comment that names an entry, from atP. Returns false when there is none.
+// Reads the comment that names an entry, from atP.
+// Returns false when there is none.
 static bool
 scanEntryName(Tool *toolP, const char *atP, PassEntry *entryP)
 {
@@ -770,8 +785,8 @@ const char *nameP;
     return(true);
 }
 
-// Reads a line of PASS's table of calls, a PCAL whose last argument is the call's name in
-// zeus.ah. Returns false when the line is not one.
+// Reads a line of PASS's table of calls, a PCAL whose last argument is the call's name in zeus.ah.
+// Returns false when the line is not one.
 bool
 scanPassCall(Tool *toolP, const char *lineP, PassEntry *entryP)
 {
@@ -811,8 +826,9 @@ skipOctal(const char *atP)
     return(atP);
 }
 
-// Reads a line of a table of names, one or two octal words and the value, each after the first
-// past a semicolon, and the name as a comment. Returns false when the line is not one.
+// Reads a line of a table of names, one or two octal words and the value, each after the first past
+// a semicolon, and the name as a comment.
+// Returns false when the line is not one.
 bool
 scanPassEntry(Tool *toolP, const char *lineP, PassEntry *entryP)
 {
@@ -846,6 +862,131 @@ const char *endP;
     }
     entryP->valueP = poolString(toolP, atP, (size_t)(endP - atP));
     return(scanEntryName(toolP, endP, entryP));
+}
+
+// Reads PASS's permanent names from its tables, and which of them is the name of each call of
+// zeus.ah.
+void
+readPassNames(Tool *toolP, const char *srcDirP, Strings *permanentsP, Defines *callsP)
+{
+PassEntry entry;
+char *cursorP;
+const char *lineP;
+
+    cursorP = readFile(toolP, poolPrint(toolP, "%s/zeuspass.am1", srcDirP), NULL);
+    while( (lineP = nextLine(&cursorP)) )
+    {
+        if( !scanPassCall(toolP, lineP, &entry) && !scanPassEntry(toolP, lineP, &entry) )
+        {
+            continue;
+        }
+        if( entry.valueP[0] == 'Z' )
+        {
+            defineSet(toolP, callsP, entry.valueP, entry.nameP);
+        }
+        if( !stringsHave(permanentsP, entry.nameP) )
+        {
+            stringsAdd(toolP, permanentsP, entry.nameP);
+        }
+    }
+    cursorP = readFile(toolP, poolPrint(toolP, "%s/zeusrvts.am1", srcDirP), NULL);
+    while( (lineP = nextLine(&cursorP)) )
+    {
+        if( scanPassEntry(toolP, lineP, &entry) && (entry.words == 2)
+            && (entry.valueP[0] == '0') && !stringsHave(permanentsP, entry.nameP) )
+        {
+            stringsAdd(toolP, permanentsP, entry.nameP);
+        }
+    }
+    if( permanentsP->count < PASSNAMESMIN )
+    {
+        toolFail(toolP, "only %d permanent names found in PASS's tables", permanentsP->count);
+    }
+}
+
+// Gives each of memo 39's calls its value from zeus.ah's defines.
+void
+readCallValues(Tool *toolP, const Defines *callsP, const Defines *headerP, Names *valuesP)
+{
+const char *textP;
+int i;
+
+    for( i = 0; i < callsP->count; ++i )
+    {
+        if( !(textP = defineGet(headerP, callsP->itemsP[i].nameP)) )
+        {
+            toolFail(toolP, "%s is not in zeus.ah", callsP->itemsP[i].nameP);
+        }
+        namesSet(toolP, valuesP, callsP->itemsP[i].textP, evalAm1(toolP, textP, headerP), true);
+    }
+}
+
+// Returns the path of am1's permanent symbols, in the nearest directory above the sources that
+// has them, or else in the installed pidp1-mods.
+static const char *
+permSymsPath(Tool *toolP, const char *srcDirP)
+{
+const char *dirP;
+const char *pathP;
+int i;
+
+    dirP = srcDirP;
+    for( i = 0; i <= UPMAX; ++i )
+    {
+        pathP = poolPrint(toolP, "%s/%s", dirP, PERMSYMS);
+        if( access(pathP, R_OK) == 0 )
+        {
+            return(pathP);
+        }
+        dirP = poolPrint(toolP, "%s/..", dirP);
+    }
+    pathP = (INSTALLED "/" PERMSYMS);
+    if( access(pathP, R_OK) == 0 )
+    {
+        return(pathP);
+    }
+    toolFail(toolP, "no %s in a directory above %s or in %s", PERMSYMS, srcDirP, INSTALLED);
+}
+
+// Adds am1's mnemonics with their values, in upper case.
+// A name already there keeps its value.
+void
+readMnemonics(Tool *toolP, const char *srcDirP, Names *valuesP)
+{
+Strings fields;
+Value value;
+char *cursorP;
+const char *lineP;
+const char *atP;
+size_t length;
+
+    cursorP = readFile(toolP, permSymsPath(toolP, srcDirP), NULL);
+    while( (lineP = nextLine(&cursorP)) )
+    {
+        if( *lineP == '#' )
+        {
+            continue;
+        }
+
+        // A line is a name, sometimes in quotes, its kind and its value in octal.
+        memset(&fields, 0, sizeof(fields));
+        for( atP = skipBlanks(lineP); *atP; atP = skipBlanks(atP + length) )
+        {
+            for( length = 0; atP[length] && !isBlank(atP[length]); ++length )
+            {
+                ;
+            }
+            stringsAdd(toolP, &fields, upperString(toolP, atP, length));
+        }
+        if( (fields.count < 3) || !octalValue(fields.itemsP[2], &value) )
+        {
+            continue;
+        }
+        atP = (fields.itemsP[0] + strspn(fields.itemsP[0], "\""));
+        length = strcspn(atP, "\"");
+        namesSet(toolP, valuesP, poolString(toolP, atP, length), value, false);
+    }
+    namesSet(toolP, valuesP, "I", INDIRECT, true);
 }
 
 // Appends the tokens of a statement to the list.
@@ -895,13 +1036,69 @@ const char *atP;
 }
 
 // Adds two words as the machine does, in one's complement.
-static Value
+// A sum of -0 becomes 0.
+Value
 onesAdd(Value a, Value b)
 {
 Value sum;
 
     sum = (a + b);
-    return((sum > WORDMASK) ? ((sum + 1) & WORDMASK):sum);
+    if( sum > WORDMASK )
+    {
+        sum = ((sum + 1) & WORDMASK);
+    }
+    return((sum == WORDMASK) ? 0:sum);
+}
+
+// Subtracts b from a as the machine does, in one's complement.
+// The result is -0 only for -0 less 0.
+static Value
+onesSubtract(Value a, Value b)
+{
+    if( (a == WORDMASK) && !b )
+    {
+        return(WORDMASK);
+    }
+    return(onesAdd(a, (b ^ WORDMASK)));
+}
+
+// Returns a word's magnitude, 17 bits.
+static Value
+magnitudeOf(Value word)
+{
+    word &= WORDMASK;
+    return((word & SIGNBIT) ? (word ^ WORDMASK):word);
+}
+
+// Multiplies two words as PASS does.
+// The result is the low 18 bits of the product's magnitude, complemented when the product is
+// negative.
+// A product with a zero of either sign is 0.
+static Value
+onesMultiply(Value a, Value b)
+{
+Value product;
+Value word;
+
+    product = (magnitudeOf(a) * magnitudeOf(b));
+    word = (product & WORDMASK);
+    return((product && ((a ^ b) & SIGNBIT)) ? (word ^ WORDMASK):word);
+}
+
+// Divides a by b as PASS does, on their magnitudes, and complements the quotient when their signs
+// differ, which makes a zero -0.
+// The result is 0 when b is a zero of either sign.
+static Value
+onesDivide(Value a, Value b)
+{
+Value quotient;
+
+    if( !magnitudeOf(b) )
+    {
+        return(0);
+    }
+    quotient = (magnitudeOf(a) / magnitudeOf(b));
+    return(((a ^ b) & SIGNBIT) ? (quotient ^ WORDMASK):quotient);
 }
 
 static void
@@ -1037,25 +1234,28 @@ Ref *refP;
             ++mP->fixups;
         }
         --mP->refs;
-        if( refP->loc >= 0 )
-        {
-            mP->fixes[refP->loc] = onesAdd(mP->fixes[refP->loc],
-                ((refP->sign > 0) ? value:(value ^ WORDMASK)));
-        }
+        mP->fixes[refP->loc] = onesAdd(mP->fixes[refP->loc],
+            ((refP->sign > 0) ? value:(value ^ WORDMASK)));
+        mP->isFixed[refP->loc] = true;
     }
     symbolP->refsP = NULL;
 }
 
-// Defines a name in the current block. global is a ^ label's, and redefine an assignment's.
+// Defines a name in the current block. global is a ^ name's, and redefine an assignment's.
+// A permanent name may only be given the value it has.
 static void
 defineName(Model *mP, const char *nameP, Value value, bool global, bool redefine)
 {
 Symbol *symbolP;
+Value permanent;
 
     ++mP->lookDefine;
-    if( namesGet(mP->permP, nameP, NULL) )
+    if( namesGet(mP->permP, nameP, &permanent) )
     {
-        modelError(mP, mP->line, "MDS", nameP);
+        if( permanent != value )
+        {
+            modelError(mP, mP->line, "MDS", nameP);
+        }
         return;
     }
     if( !(symbolP = findHere(mP, nameP)) )
@@ -1075,14 +1275,16 @@ Symbol *symbolP;
     }
     resolveRefs(mP, symbolP, value);
     symbolP->defined = true;
+    symbolP->macroP = NULL;
     symbolP->value = value;
     symbolP->global = (symbolP->global || symbolP->declared || global);
     notePeak(mP);
 }
 
-// Does GLOBAL for one name. The name takes an enclosing block's value when one has it defined.
-static void
-declareGlobal(Model *mP, const char *nameP)
+// Does GLOBAL for one name.
+// The name takes an enclosing block's value when one has it defined.
+void
+modelGlobal(Model *mP, const char *nameP)
 {
 Symbol *symbolP;
 Symbol *outerP;
@@ -1120,8 +1322,8 @@ startsAdd(Model *mP)
     mP->startsP[mP->nStarts++] = mP->nTable;
 }
 
-static void
-beginBlock(Model *mP)
+void
+modelBegin(Model *mP)
 {
     ++mP->level;
     if( mP->level > mP->maxLevel )
@@ -1131,10 +1333,11 @@ beginBlock(Model *mP)
     startsAdd(mP);
 }
 
-// Ends a block. Its names seen outside it, and its references with no value yet, go to the
-// enclosing block.
-static void
-endBlock(Model *mP)
+// Ends a block.
+// Its names seen outside it, and its references with no value yet, go to the enclosing block.
+// A macro stays in its block.
+void
+modelEnd(Model *mP)
 {
 Symbol *symbolP;
 Symbol *outerP;
@@ -1192,14 +1395,15 @@ int i;
             continue;
         }
         symbolP->level = (mP->level - 1);
+        symbolP->macroP = NULL;
         tableAdd(mP, symbolP);
     }
     --mP->level;
     notePeak(mP);
 }
 
-// Stores a word and its forward references. lits is how many literals' addresses it holds, the
-// last lits of lineLitsP.
+// Stores a word and its forward references.
+// lits is how many literals' addresses it holds, the last lits of lineLitsP.
 static void
 storeWord(Model *mP, Value loc, Operand word, int lits)
 {
@@ -1211,26 +1415,15 @@ Ref *refP;
         modelError(mP, mP->line, "CFL", poolPrint(mP->toolP, "%llo", (unsigned long long)loc));
         return;
     }
-    if( loc < 0 )
+    if( (loc / IMAGERECORD) != mP->imageRecord )
     {
-        // Only a literal comes here. SETTOP put the storage pointer too low for it.
-        if( !mP->belowLine )
-        {
-            mP->belowLine = mP->line;
-        }
+        ++mP->swaps;
+        mP->imageRecord = (int)(loc / IMAGERECORD);
     }
-    else
-    {
-        if( (loc / IMAGERECORD) != mP->imageRecord )
-        {
-            ++mP->swaps;
-            mP->imageRecord = (int)(loc / IMAGERECORD);
-        }
-        mP->have[loc] = true;
-        mP->words[loc] = word.value;
-        mP->nWordLits[loc] = lits;
-        mP->wordLit[loc] = (lits ? mP->lineLitsP[mP->nLineLits - lits]:0);
-    }
+    mP->have[loc] = true;
+    mP->words[loc] = word.value;
+    mP->nWordLits[loc] = lits;
+    mP->wordLit[loc] = (lits ? mP->lineLitsP[mP->nLineLits - lits]:0);
     for( termP = word.termsP; termP; termP = termP->nextP )
     {
         refP = poolGet(mP->toolP, sizeof(*refP));
@@ -1244,6 +1437,7 @@ Ref *refP;
 }
 
 // Places a literal, whose own literals are the last inner of lineLitsP, and returns its address.
+// A storage pointer below the location is the error CFL, and gives 0.
 static Operand
 placeLiteral(Model *mP, Operand word, int inner)
 {
@@ -1253,6 +1447,12 @@ bool shared;
 int i;
 
     ++mP->litSites;
+    if( mP->storage < mP->dot )
+    {
+        modelError(mP, mP->line, "CFL", "");
+        mP->nLineLits -= inner;
+        return(result);
+    }
     known = !word.termsP;
     if( known )
     {
@@ -1278,10 +1478,7 @@ int i;
     {
         result.value = mP->storage;
         storeWord(mP, mP->storage, word, inner);
-        if( (mP->storage >= 0) && (mP->storage <= BLOCKTOP) )
-        {
-            mP->isLiteral[mP->storage] = true;
-        }
+        mP->isLiteral[mP->storage] = true;
         if( mP->storage < mP->literalLow )
         {
             mP->literalLow = mP->storage;
@@ -1338,7 +1535,8 @@ Term *termP;
     return(operand);
 }
 
-// Reads the number after $D. One that is missing or is not a number is the error ICH, and 0.
+// Reads the number after $D.
+// One that is missing or is not a number is the error ICH, and 0.
 static Value
 decimalAt(Model *mP, Cursor *cP)
 {
@@ -1364,7 +1562,31 @@ Value value;
     return(value);
 }
 
-// Evaluates one operand with the signs before it. A missing one is the error ICH, and 0.
+// Defines the name of a variable as the storage pointer's word, unless its block has defined it,
+// and returns the name's value.
+static Operand
+variableOf(Model *mP, const char *nameP, bool up)
+{
+Operand result = { 0, NULL };
+Symbol *symbolP;
+
+    if( (symbolP = findHere(mP, nameP)) && symbolP->defined )
+    {
+        return(referTo(mP, nameP));
+    }
+    if( mP->storage < mP->dot )
+    {
+        modelError(mP, mP->line, "CFL", nameP);
+        return(result);
+    }
+    result.value = mP->storage;
+    --mP->storage;
+    defineName(mP, nameP, result.value, up, false);
+    return(result);
+}
+
+// Evaluates one operand with the signs before it.
+// A missing one is the error ICH, and 0.
 static Operand
 factorOf(Model *mP, Cursor *cP, const char *stopP)
 {
@@ -1387,13 +1609,13 @@ int first;
     ++cP->at;
     if( isMark(tokenP, '(') )
     {
-        result = sumOf(mP, cP, ")");
+        result = logicOf(mP, cP, ")");
         ++cP->at;
     }
     else if( isMark(tokenP, '[') )
     {
         first = mP->nLineLits;
-        result = sumOf(mP, cP, "]");
+        result = logicOf(mP, cP, "]");
         ++cP->at;
         result = placeLiteral(mP, result, (mP->nLineLits - first));
     }
@@ -1404,6 +1626,11 @@ int first;
     else if( isMark(tokenP, '.') )
     {
         result.value = mP->dot;
+    }
+    else if( (strcmp(tokenP, TOKENVAR) == 0) || (strcmp(tokenP, TOKENUPVAR) == 0) )
+    {
+        // The caller gives a name after each of these.
+        result = variableOf(mP, cP->tokensP->itemsP[cP->at++], (*tokenP == *TOKENUPVAR));
     }
     else if( isDigit(*tokenP) && (strspn(tokenP, "0123456789") == strlen(tokenP)) )
     {
@@ -1419,7 +1646,9 @@ int first;
     return(negative ? negated(result):result);
 }
 
-// Evaluates a product or a quotient. Their operands must be known.
+// Evaluates a product or a quotient.
+// Their operands must be known.
+// A division by 0 is the error ICH, and gives 0.
 static Operand
 productOf(Model *mP, Cursor *cP, const char *stopP)
 {
@@ -1438,39 +1667,34 @@ const char *tokenP;
         }
         if( *tokenP == '*' )
         {
-            left.value = (Value)(((uint64_t)left.value * (uint64_t)right.value) & WORDMASK);
+            left.value = onesMultiply(left.value, right.value);
         }
         else
         {
-            left.value = (right.value ? (left.value / right.value):0);
+            if( !magnitudeOf(right.value) )
+            {
+                modelError(mP, mP->line, "ICH", "");
+            }
+            left.value = onesDivide(left.value, right.value);
         }
         left.termsP = NULL;
     }
     return(left);
 }
 
-// Evaluates an expression up to the stop token, or to the end when stopP is NULL.
-// Notes:
-// - A term with no operator before it is added.
-// - An expression with nothing in it, or with plus signs alone, is 0 and no error.
+// Evaluates a sum or a difference, up to an and, an or, or the stop token.
+// A term with no operator before it is added.
 static Operand
 sumOf(Model *mP, Cursor *cP, const char *stopP)
 {
-Operand left = { 0, NULL };
+Operand left;
 Operand right;
 Term **lastPP;
 const char *tokenP;
 
-    while( isMark((tokenP = tokenAt(cP, stopP)), '+') )
-    {
-        ++cP->at;
-    }
-    if( !tokenP )
-    {
-        return(left);
-    }
     left = productOf(mP, cP, stopP);
-    while( (tokenP = tokenAt(cP, stopP)) )
+    while( (tokenP = tokenAt(cP, stopP)) && !isMark(tokenP, *TOKENAND)
+        && !isMark(tokenP, *TOKENOR) )
     {
         if( isMark(tokenP, '+') || isMark(tokenP, '-') )
         {
@@ -1479,14 +1703,43 @@ const char *tokenP;
         right = productOf(mP, cP, stopP);
         if( isMark(tokenP, '-') )
         {
+            left.value = onesSubtract(left.value, right.value);
             right = negated(right);
         }
-        left.value = onesAdd(left.value, right.value);
+        else
+        {
+            left.value = onesAdd(left.value, right.value);
+        }
         for( lastPP = &left.termsP; *lastPP; lastPP = &(*lastPP)->nextP )
         {
             ;
         }
         *lastPP = right.termsP;
+    }
+    return(left);
+}
+
+// Evaluates an expression up to the stop token, or to the end when stopP is NULL.
+// The operands of and and or must be known.
+static Operand
+logicOf(Model *mP, Cursor *cP, const char *stopP)
+{
+Operand left;
+Operand right;
+const char *tokenP;
+
+    left = sumOf(mP, cP, stopP);
+    while( (tokenP = tokenAt(cP, stopP)) )
+    {
+        ++cP->at;
+        right = sumOf(mP, cP, stopP);
+        if( left.termsP || right.termsP )
+        {
+            modelError(mP, mP->line, "IUS", "");
+        }
+        left.value = (isMark(tokenP, *TOKENAND) ? (left.value & right.value)
+            :(left.value | right.value));
+        left.termsP = NULL;
     }
     return(left);
 }
@@ -1499,7 +1752,156 @@ Cursor cursor;
 
     cursor.tokensP = tokensP;
     cursor.at = first;
-    return(sumOf(mP, &cursor, NULL));
+    return(logicOf(mP, &cursor, NULL));
+}
+
+// Evaluates an expression that must be known, from its token first on.
+// A forward reference in it is the error IUS, printed with nameP.
+static Value
+knownFrom(Model *mP, const Strings *tokensP, int first, const char *nameP)
+{
+Operand word;
+
+    word = expressionFrom(mP, tokensP, first);
+    if( word.termsP )
+    {
+        modelError(mP, mP->line, "IUS", nameP);
+    }
+    return(word.value);
+}
+
+// Sets the location to an address.
+static void
+setLocation(Model *mP, Value value)
+{
+    mP->dot = (value & 07777);
+}
+
+// Sets the storage pointer.
+// A value past the block's top is the error IPS.
+static void
+setStorage(Model *mP, Value value)
+{
+    if( value > BLOCKTOP )
+    {
+        modelError(mP, mP->line, "IPS", "");
+        return;
+    }
+    mP->storage = value;
+
+    // PASS shares only the literals placed since the last SETTOP.
+    mP->nPool = 0;
+}
+
+// Defines a label at the location. up is a ^ label's.
+void
+modelLabel(Model *mP, const char *nameP, bool up)
+{
+    defineName(mP, nameP, mP->dot, up, false);
+}
+
+// Returns the value of an expression that must be known.
+Value
+modelKnown(Model *mP, const Strings *tokensP)
+{
+    return(knownFrom(mP, tokensP, 0, ""));
+}
+
+// Does ORG.
+void
+modelOrg(Model *mP, const Strings *tokensP)
+{
+    setLocation(mP, modelKnown(mP, tokensP));
+}
+
+// Does SETTOP.
+void
+modelSettop(Model *mP, const Strings *tokensP)
+{
+    setStorage(mP, modelKnown(mP, tokensP));
+}
+
+// Gives a name the value of an expression.
+void
+modelAssign(Model *mP, const char *nameP, bool up, const Strings *tokensP)
+{
+    defineName(mP, nameP, knownFrom(mP, tokensP, 0, nameP), up, true);
+}
+
+// Gives a name of INTEGER or ARRAY its words of the storage, its value the lowest one's address.
+// No words is the error IPS, and words that would meet the program CFL.
+void
+modelStorage(Model *mP, const char *nameP, bool up, Value words)
+{
+    if( !words || (words & SIGNBIT) )
+    {
+        modelError(mP, mP->line, "IPS", nameP);
+        return;
+    }
+    if( (mP->storage - words + 1) < mP->dot )
+    {
+        modelError(mP, mP->line, "CFL", nameP);
+        return;
+    }
+    mP->storage -= words;
+    defineName(mP, nameP, (mP->storage + 1), up, false);
+
+    // The literals after an array share none placed before it, as after SETTOP.
+    if( words > 1 )
+    {
+        mP->nPool = 0;
+    }
+}
+
+// Puts an expression's word at the location, which moves on.
+void
+modelWord(Model *mP, const Strings *tokensP)
+{
+Operand word;
+
+    mP->nLineLits = 0;
+    word = expressionFrom(mP, tokensP, 0);
+    storeWord(mP, mP->dot, word, mP->nLineLits);
+    ++mP->dot;
+}
+
+// Makes a name of the current block a macro's, in place of a value or a macro it had.
+// References to it that wait are kept.
+// A permanent name is the error MDS.
+void
+modelMacro(Model *mP, const char *nameP, const void *macroP)
+{
+Symbol *symbolP;
+
+    if( namesGet(mP->permP, nameP, NULL) )
+    {
+        modelError(mP, mP->line, "MDS", nameP);
+        return;
+    }
+    if( !(symbolP = findHere(mP, nameP)) )
+    {
+        symbolP = enterSymbol(mP, nameP, false, 0);
+    }
+    symbolP->defined = false;
+    symbolP->global = false;
+    symbolP->declared = false;
+    symbolP->macroP = macroP;
+}
+
+// Returns the macro of that name in the innermost block that has one, or NULL.
+const void *
+modelFindMacro(const Model *mP, const char *nameP)
+{
+int i;
+
+    for( i = (mP->nTable - 1); i >= 0; --i )
+    {
+        if( mP->tableP[i]->macroP && (strcmp(mP->tableP[i]->nameP, nameP) == 0) )
+        {
+            return(mP->tableP[i]->macroP);
+        }
+    }
+    return(NULL);
 }
 
 // Defines the labels a line begins with, each a name, a colon and a space, and returns the
@@ -1526,8 +1928,7 @@ const char *atP;
         {
             return(lineP);
         }
-        defineName(mP, poolString(mP->toolP, nameP, (size_t)(atP - nameP)), mP->dot,
-            (nameP != lineP), false);
+        modelLabel(mP, poolString(mP->toolP, nameP, (size_t)(atP - nameP)), (nameP != lineP));
         lineP = (atP + 2);
     }
 }
@@ -1537,11 +1938,9 @@ static void
 assembleLine(Model *mP, const char *lineP)
 {
 Strings tokens = { NULL, 0, 0 };
-Operand word;
 const char *headP;
 int i;
 
-    mP->nLineLits = 0;
     lineP = takeLabels(mP, lineP);
     lexPass(mP->toolP, lineP, strcspn(lineP, "<"), &tokens);
     if( !tokens.count )
@@ -1551,11 +1950,11 @@ int i;
     headP = tokens.itemsP[0];
     if( strcmp(headP, "BEGIN") == 0 )
     {
-        beginBlock(mP);
+        modelBegin(mP);
     }
     else if( strcmp(headP, "END") == 0 )
     {
-        endBlock(mP);
+        modelEnd(mP);
     }
     else if( strcmp(headP, "GLOBAL") == 0 )
     {
@@ -1563,32 +1962,25 @@ int i;
         {
             if( !isMark(tokens.itemsP[i], ',') )
             {
-                declareGlobal(mP, tokens.itemsP[i]);
+                modelGlobal(mP, tokens.itemsP[i]);
             }
         }
     }
     else if( strcmp(headP, "ORG") == 0 )
     {
-        mP->dot = (expressionFrom(mP, &tokens, 1).value & 07777);
+        setLocation(mP, knownFrom(mP, &tokens, 1, ""));
     }
     else if( strcmp(headP, "SETTOP") == 0 )
     {
-        mP->storage = expressionFrom(mP, &tokens, 1).value;
+        setStorage(mP, knownFrom(mP, &tokens, 1, ""));
     }
     else if( (tokens.count > 1) && isMark(tokens.itemsP[1], '=') )
     {
-        word = expressionFrom(mP, &tokens, 2);
-        if( word.termsP )
-        {
-            modelError(mP, mP->line, "IUS", headP);
-        }
-        defineName(mP, headP, word.value, false, true);
+        defineName(mP, headP, knownFrom(mP, &tokens, 2, headP), false, true);
     }
     else
     {
-        word = expressionFrom(mP, &tokens, 0);
-        storeWord(mP, mP->dot, word, mP->nLineLits);
-        ++mP->dot;
+        modelWord(mP, &tokens);
     }
 }
 
@@ -1608,22 +2000,17 @@ Model *mP;
     return(mP);
 }
 
-// Assembles a text of one statement a line. The words are in the model's have and words, and
-// what was wrong in its errors.
+// Ends the text.
+// The words are then in the model's have and words, and what was wrong in its errors.
 void
-modelRun(Model *mP, const Strings *linesP)
+modelFinish(Model *mP)
 {
 Symbol *symbolP;
 int i;
 
-    for( i = 0; i < linesP->count; ++i )
-    {
-        mP->line = (i + 1);
-        assembleLine(mP, linesP->itemsP[i]);
-    }
     if( mP->level )
     {
-        modelError(mP, linesP->count, "EOF", "");
+        modelError(mP, mP->line, "EOF", "");
     }
     for( i = 0; i < mP->nTable; ++i )
     {
@@ -1633,15 +2020,25 @@ int i;
             modelError(mP, 0, "UDS", symbolP->nameP);
         }
     }
-    if( mP->belowLine && !mP->nErrors )
-    {
-        modelError(mP, mP->belowLine, "CFL", "");
-    }
     for( i = 0; i < BLOCKWORDS; ++i )
     {
-        if( mP->have[i] )
+        if( mP->have[i] && mP->isFixed[i] )
         {
             mP->words[i] = onesAdd(mP->words[i], mP->fixes[i]);
         }
     }
+}
+
+// Assembles a text of one statement a line, in the forms tv2pass and am1pass write, and ends it.
+void
+modelRun(Model *mP, const Strings *linesP)
+{
+int i;
+
+    for( i = 0; i < linesP->count; ++i )
+    {
+        mP->line = (i + 1);
+        assembleLine(mP, linesP->itemsP[i]);
+    }
+    modelFinish(mP);
 }

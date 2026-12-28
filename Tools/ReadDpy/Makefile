@@ -1,8 +1,9 @@
-# Builds readdpy, the Philco READ console client, for Linux with SDL3.
-# The character strokes come from the READ IOT's readglyphs.h, so the client and the IOT draw
-# the same shapes. The socket shims come from t30dpy's wincompat.h. Both are in the installed
-# pidp1-mods, whose directory is PIDP1.
-# "make install" copies readdpy to its bin.
+# Builds readdpy, the Philco READ console client, with SDL3.
+# The character strokes come from the READ IOT's readglyphs.h so the client and the IOT draw
+# the same shapes.
+# The socket shims come from t30dpy's wincompat.h.
+# Both are in the installed # pidp1-mods whose directory is set by PIDP1.
+# "make install" copies readdpy to PIDP1's bin and links /usr/local/bin/readdpy to it.
 
 GCC=gcc -O2 -Wall -Wextra -Wno-unused-result -Wno-unused-parameter
 PIDP1=/opt/pidp1-mods

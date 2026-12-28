@@ -1,7 +1,11 @@
 # The preinstalled programs for Zeus
 
+This is version 1.1\
+Edit date 28-Dec-2026\
+Add 3dworld documentation.
+
 Zeus comes with programs to write, run, and debug programs, to list and copy text files,
-to manage accounts, and a calculator.
+to manage accounts, to rebuild Zeus, a calculator, and a flight simulator.
 
 This document describes each program and all its commands.\
 `UsingZeus.md` describes the commands, such as OPEN, LOAD and START, that these programs are used with.
@@ -20,7 +24,11 @@ This document describes each program and all its commands.\
 | 77 MERGE | MERGE | MERGE | Adds pages of one text file to another |
 | 387 XTXCOPY | TXCOPY | TXCOPY | Copies files, and reads and punches text files |
 | 702 ACCT | ACCT | LOAD, then START 0 | Lists and changes the accounts |
+| 701 PARTS | PARTS | LOAD, then START 0 | Puts the parts of a debugger or of PASS in the program's file |
+| 700 PATCH | PATCH | LOAD, then START 0 | Corrects the addresses in the text files of the system's banks |
+| 707 SYSTAPE | SYSTAPE | LOAD, then START 0 | Makes the system tape |
 | 706 READDEMO | READDEMO | LOAD, then START 0 | Shows what a display console draws |
+| 708 3DWORLD | 3DWORLD | LOAD, then START 0 | Flight simulator on a READ display |
 
 The magic numbers are decimal.\
 A program with no command is loaded from its file.
@@ -30,20 +38,21 @@ LOAD 704 CALC
 START 0
 ```
 
-The installed disk also has three text files of GUEST, 500 SAMPLE to try the editors on,
-501 READDEMO and 502 ACCT, the PASS text files of the two programs.
+The installed disk also has four text files owned by GUEST, 500 SAMPLE to try the editors on,
+and 501 READDEMO, 502 ACCT, and 503 3DWORLD, the PASS source files for the three programs.
 
 At a teletype type `DUPLEX` first, so that what is typed to a program is shown.
 This is not needed for a READ display.
 
 Every program takes `#` or Backspace as the erase character.\
-<esc> `S` stop any program and START continues it.
+<esc> `S` stops any program and START continues it.
 
 ## Naming a file
 
-ATE, PASS, and GOGOL ask for a file.
+ATE, PASS, GOGOL, PARTS, PATCH, and SYSTAPE ask for a file.
 Answer with the magic number and the name, e.g. `500 SAMPLE`.
 A name alone makes a new file and the program types its magic number.
+PARTS and PATCH take only files that exist, and SYSTAPE makes a new file only for the tape.
 
 LIST, MERGE and TXCOPY use files the user opened first.
 
@@ -507,7 +516,7 @@ Set the test word to 400014
 ADD, REMOVE, RENAME and CLEAR need the test word switches set.
 Set them to 400000 plus the user number that USER types.
 ACCT types the setting it needs when the switches aren't set.
-The switches are on the PDP-1's panel, this prevented somenone not actually at the computer from changing accounts.
+The switches are on the PDP-1's panel, this prevented someone not actually at the computer from changing accounts.
 
 Set them back after the change because that user's programs are privileged while they are set.
 
@@ -531,9 +540,22 @@ Set them back after the change because that user's programs are privileged while
 | The account list cannot be used | The disk's account list is damaged |
 | Disk error | The disk failed |
 
+## PARTS, PATCH, and SYSTAPE
+
+These programs do the steps of rebuilding Zeus that PASS and SAVE cannot.
+`RebuildingSTSSonSTSS.md` describes the complete procedure, with the dialog and the messages of each program.
+
+| Program | Asks for | What it does |
+|---|---|---|
+| PARTS | The file of a debugger or of PASS, then the binary of each part | Puts the parts in the program's file after the code that SAVE put there |
+| PATCH | The text file of each bank of the system and the symbols file of each bank that changed | Corrects the addresses in other banks that each text file uses |
+| SYSTAPE | The binary of each bank of the system, then the tape file | Writes the system tape to the tape file, or punches it when the answer to `TAPE FILE?` is a return alone |
+
+`zeusdisk get` copies the tape file to the host.
+
 ## READDEMO, the display demonstration
 
-READDEMO draws the character set, vectors in multiple direction, the three brightnesses, and the seven character sizes.
+READDEMO draws the character set, vectors in multiple directions, the three brightnesses, and the seven character sizes.
 Run it at a display console.
 
 ```
@@ -551,3 +573,103 @@ This program needs a display console.
 ```
 
 Its source, file 501 GUEST READDEMO is written to be an example of a display program.
+
+## 3DWORLD, a flight simulator
+
+3DWORLD is a flight simulator written at Stanford in 1966 for the READ display consoles.
+It draws the view from an aircraft above an instrument panel and the keyboard flies it.
+The world has a runway, a flagpole, a city, and a highway, all drawn as points.
+
+Run it on a display console.
+
+```
+LOAD 708 3DWORLD
+START 0
+```
+
+The view appears in a few seconds with the aircraft at rest at the near end of the runway.
+It updates about once a second.
+
+<esc> `S` stops the flight, and START with no number continues it.\
+To begin again with the controls centered, LOAD the program again and type `START 0`.
+
+### The controls
+
+Each control has three actions: increase, decrease, and zero.
+The controls ramp up and down in steps, each step increasing or decreasing the effect.
+
+| Action | Pitch | Roll | Yaw | Throttle |
+|---|---|---|---|---|
+| Increase one step | q, nose down | e, bank left | w, nose left | o, more power |
+| Center | a | d | s | l, no power |
+| Decrease one step | z, nose up | c, bank right | x, nose right | ., less power |
+
+Press a key once for each step, up to 18 steps on each side of the center.
+The first steps are small and the last are very large.
+
+Pitch, roll, and yaw set how fast the aircraft turns, so one `z` raises the nose until `a` is typed.
+Centering a control resets the increase/decrease rate but does not reset it to its neutral setting, 
+
+A capital letter or any key that 3DWORLD does not use centers every control and cuts the power.\
+The keys `u`, `j`, `m`, `i`, `k`, and `,` are read and have no effect.
+
+### The screen
+
+The cross in the window indicates straight ahead.\
+The line from the top of the cross is a streamer that shows the direction of the airflow,\
+The instruments are below the window, from left to right.
+
+| Instrument | What it shows |
+|---|---|
+| Left numbers | The horizontal speed, the vertical speed, and the angle of attack |
+| Artificial horizon | The roll and the pitch |
+| Middle number | The lift |
+| Right numbers | The altitude, the rate of climb, and the airspeed |
+| Rate of turn | The yaw rate |
+| Compass | The direction of the runway, up when the aircraft is algined with it |
+
+### Taking off
+
+1. Type `o` 18 times for full power.
+2. Wait about ten seconds.
+   The aircraft leaves the runway with the other controls centered.
+3. To climb faster type `z` five times, wait ten seconds, and type `a`.
+
+Type `l` to cut the power and land.\
+The aircraft cannot crash, it bounces when it hits the ground.\
+The aircraft also turns in place on the ground.
+
+Before taking off, type `w` eight times, wait 18 seconds, and type `s` to see the flagpole.
+The city is a little farther to the left.
+
+### The source
+
+File 503 GUEST 3DWORLD is the PASS source, copied from a paper tape from 1966.
+Only comments differ from the tape, `->` replaces an arrow, and `!` replaces a character that has no name in Zeus.
+
+PASS assembles it in about five minutes.
+
+```zeus
+.PASS
+.START 0
+SOURCE?503 3DWORLD
+BINARY?FLIGHT
+1 is the magic number
+DONE
+```
+
+LOAD that binary by its number and name and START 0 to run it.
+
+The numbers that describe the aircraft are on page 2 of the source, in octal.
+
+| Name | What it sets |
+|---|---|
+| cdx, cdy, cdz | The drag to the side, up, and ahead |
+| cly | The lift |
+| lmax | The angle of attack at which the wings stall |
+| ll | The lift in level flight |
+| m | The mass |
+| maxpwr | The most power the engine gives |
+
+The points of the world are on pages 51 and 52.
+`INIT{x,z}` puts a point on the ground, and `LINE{n,x,z}` continues from the last point to x,z with n more.

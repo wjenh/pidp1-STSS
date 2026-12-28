@@ -1,37 +1,44 @@
 /*
  * tv2pass makes TVEDIT's source in memo 39's PASS forms from zeustv.am1, for Zeus's PASS to
- * assemble. The am1 source stays TVEDIT's source, and the text is made again at every build.
+ * assemble.
+ * The am1 source stays TVEDIT's source, and the text is made again at every build.
  *
  * Usage: tv2pass srcdir out.txt [--model] [--check am1dump]
  * where:
- * srcdir  - the directory of Zeus's am1 sources, zeustv.am1 among them. am1's permanent symbols
- *           are read from Tools/AM1/permsyms.def in a directory above it, or else in the
- *           installed pidp1-mods.
- * out.txt - the text to write. out.map is written beside it, each text line's am1 line.
+ * srcdir  - the directory of Zeus's am1 sources, zeustv.am1 among them.
+ *           am1's permanent symbols are read from Tools/AM1/permsyms.def in a directory above it,
+ *           or else in the installed pidp1-mods.
+ * out.txt - the text to write.
+ *           out.map is written beside it, each text line's am1 line.
  * --model - runs the model of PASS over the text, and prints its counts and its errors
  * --check - runs the model and compares its words with am1's -T dump of the same source
  *
  * The conversion:
- * - TV78's blocks are comment lines in the am1 source, a line "// BEGIN" or "// END" alone. A
- *   BEGIN right after a label line makes the label the block's name, in the enclosing block, as
- *   TV78's "C2: BEGIN". The whole program is one more block, its BEGIN and END the text's first
- *   and last lines.
- * - Each label is its innermost block's. A label used outside that block is written ^name, seen
- *   outside it. Each block opens with GLOBAL for the names it uses that an enclosing block has
- *   defined before the block begins. Their uses then take the value at once, and do not wait as
- *   references for the block's end.
- * - am1's forms become PASS's. "label," is "label:" and "n/" is "ORG n". "table n" is "ORG .+n",
- *   and "table n, f" is n words of f. 0dnnn is $D nnn, and an underscore in a name is a dot.
- * - The defines of zeustv.am1 are assignments, and the defines of zeus.ah are their values. Memo
- *   39's calls take memo 39's names, as PASS's tables in zeuspass.am1 give them.
+ * - TV78's blocks are comment lines in the am1 source, a line "// BEGIN" or "// END" alone.
+ *   A BEGIN right after a label line makes the label the block's name, in the enclosing block, as
+ *   TV78's "C2: BEGIN".
+ *   The whole program is one more block, its BEGIN and END the text's first and last lines.
+ * - Each label is its innermost block's.
+ *   A label used outside that block is written ^name, seen outside it.
+ *   Each block opens with GLOBAL for the names it uses that an enclosing block has defined before
+ *   the block begins.
+ *   Their uses then take the value at once, and do not wait as references for the block's end.
+ * - am1's forms become PASS's.
+ *   "label," is "label:" and "n/" is "ORG n".
+ *   "table n" is "ORG .+n", and "table n, f" is n words of f.
+ *   0dnnn is $D nnn, and an underscore in a name is a dot.
+ * - The defines of zeustv.am1 are assignments, and the defines of zeus.ah are their values.
+ *   Memo 39's calls take memo 39's names, as PASS's tables in zeuspass.am1 give them.
  * - Instructions of one opcode written together, as sci iif, become their value with a comment,
  *   since PASS would add them.
- * - Comments, constants, assert and start are dropped. Memo 39 starts a program at its block's
- *   first word.
- * - The literals go from SVR down. SETTOP SVR-1 follows the assignments.
- * The text is ASCII, upper case, one statement a line, with no line over 120 characters. A name
- * PASS would refuse stops the conversion. It is one of memo 39's permanent names or keywords, or
- * one of two names alike in their first six characters, which are those PASS keeps.
+ * - Comments, constants, assert and start are dropped.
+ *   Memo 39 starts a program at its block's first word.
+ * - The literals go from SVR down.
+ *   SETTOP SVR-1 follows the assignments.
+ * The text is ASCII, upper case, one statement a line, with no line over 120 characters.
+ * A name PASS would refuse stops the conversion.
+ * It is one of memo 39's permanent names or keywords, or one of two names alike in their first six
+ * characters, which are those PASS keeps.
  *
  * The exit status is 0 when the text was made and every check asked for passed, and 1 otherwise.
  *
@@ -39,23 +46,21 @@
  *
  * 24-Dec-2026 Claude initial version
  * 24-Dec-2026 Claude am1's permanent symbols found in the installed pidp1-mods too
+ * 25-Dec-2026 Claude the readers of PASS's names and am1's symbols are passmodel.c's
+ * 26-Dec-2026 Claude the comments cleaned for release
+ * 27-Dec-2026 Claude passmodel.c's arithmetic is signed, and gives 0 and -0 where PASS does
  *
  */
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "passmodel.h"
 
-#define INDIRECT 010000                 // am1's i
 #define OPSHIFT 12                      // a word's bits below its opcode
 #define PROGRAM 0                       // the program's block
 #define NOBLOCK (-1)
-#define UPMAX 4                         // directories above srcdir searched for Tools
-#define INSTALLED "/opt/pidp1-mods"     // where pidp1-mods is installed
-#define PERMSYMS "Tools/AM1/permsyms.def"
 #define SHOWNERRORS 20
 #define SHOWNWORDS 10
 
@@ -145,8 +150,6 @@ typedef struct
 } Convert;
 
 static void usage(void);
-static void readPermanents(Convert *cP);
-static void readValues(Convert *cP);
 static void readSource(Convert *cP);
 static void convertText(Convert *cP, const char *textP, Strings *outP);
 static const char *combineOps(Convert *cP, Strings *tokensP);
@@ -196,8 +199,9 @@ int i;
     convert.toolP = &tool;
     convert.srcDirP = argv[1];
     readDefines(&tool, argv[1], "zeus.ah", &convert.header);
-    readPermanents(&convert);
-    readValues(&convert);
+    readPassNames(&tool, argv[1], &convert.permanents, &convert.calls);
+    readCallValues(&tool, &convert.calls, &convert.header, &convert.values);
+    readMnemonics(&tool, argv[1], &convert.values);
     readSource(&convert);
     buildStatements(&convert);
     findNames(&convert);
@@ -220,124 +224,6 @@ usage(void)
         "sources. out.map is written beside out.txt, each text line's am1 line.\n"
         "--model runs the model of PASS over the text and prints its counts.\n"
         "--check compares its words with am1's -T dump of zeustv.am1.\n");
-}
-
-// Reads PASS's permanent names, and which of them is each call's.
-static void
-readPermanents(Convert *cP)
-{
-PassEntry entry;
-char *cursorP;
-const char *lineP;
-
-    cursorP = readFile(cP->toolP, poolPrint(cP->toolP, "%s/zeuspass.am1", cP->srcDirP), NULL);
-    while( (lineP = nextLine(&cursorP)) )
-    {
-        if( !scanPassCall(cP->toolP, lineP, &entry) && !scanPassEntry(cP->toolP, lineP, &entry) )
-        {
-            continue;
-        }
-        if( entry.valueP[0] == 'Z' )
-        {
-            defineSet(cP->toolP, &cP->calls, entry.valueP, entry.nameP);
-        }
-        if( !stringsHave(&cP->permanents, entry.nameP) )
-        {
-            stringsAdd(cP->toolP, &cP->permanents, entry.nameP);
-        }
-    }
-    cursorP = readFile(cP->toolP, poolPrint(cP->toolP, "%s/zeusrvts.am1", cP->srcDirP), NULL);
-    while( (lineP = nextLine(&cursorP)) )
-    {
-        if( scanPassEntry(cP->toolP, lineP, &entry) && (entry.words == 2)
-            && (entry.valueP[0] == '0') && !stringsHave(&cP->permanents, entry.nameP) )
-        {
-            stringsAdd(cP->toolP, &cP->permanents, entry.nameP);
-        }
-    }
-    if( cP->permanents.count < PASSNAMESMIN )
-    {
-        toolFail(cP->toolP, "only %d permanent names found in PASS's tables",
-            cP->permanents.count);
-    }
-}
-
-// Returns the path of am1's permanent symbols, in the nearest directory above the sources that
-// has them, or else in the installed pidp1-mods.
-static const char *
-permSymsPath(Convert *cP)
-{
-const char *dirP;
-const char *pathP;
-int i;
-
-    dirP = cP->srcDirP;
-    for( i = 0; i <= UPMAX; ++i )
-    {
-        pathP = poolPrint(cP->toolP, "%s/%s", dirP, PERMSYMS);
-        if( access(pathP, R_OK) == 0 )
-        {
-            return(pathP);
-        }
-        dirP = poolPrint(cP->toolP, "%s/..", dirP);
-    }
-    pathP = (INSTALLED "/" PERMSYMS);
-    if( access(pathP, R_OK) == 0 )
-    {
-        return(pathP);
-    }
-    toolFail(cP->toolP, "no %s in a directory above %s or in %s", PERMSYMS, cP->srcDirP, INSTALLED);
-}
-
-// Reads the values of the names the text can use, memo 39's calls and then am1's mnemonics.
-static void
-readValues(Convert *cP)
-{
-Strings fields;
-Value value;
-char *cursorP;
-const char *lineP;
-const char *atP;
-const char *textP;
-size_t length;
-int i;
-
-    for( i = 0; i < cP->calls.count; ++i )
-    {
-        if( !(textP = defineGet(&cP->header, cP->calls.itemsP[i].nameP)) )
-        {
-            toolFail(cP->toolP, "%s is not in zeus.ah", cP->calls.itemsP[i].nameP);
-        }
-        namesSet(cP->toolP, &cP->values, cP->calls.itemsP[i].textP,
-            evalAm1(cP->toolP, textP, &cP->header), true);
-    }
-    cursorP = readFile(cP->toolP, permSymsPath(cP), NULL);
-    while( (lineP = nextLine(&cursorP)) )
-    {
-        if( *lineP == '#' )
-        {
-            continue;
-        }
-
-        // A line is a name, sometimes in quotes, its kind and its value in octal.
-        memset(&fields, 0, sizeof(fields));
-        for( atP = skipBlanks(lineP); *atP; atP = skipBlanks(atP + length) )
-        {
-            for( length = 0; atP[length] && !isBlank(atP[length]); ++length )
-            {
-                ;
-            }
-            stringsAdd(cP->toolP, &fields, upperString(cP->toolP, atP, length));
-        }
-        if( (fields.count < 3) || !octalValue(fields.itemsP[2], &value) )
-        {
-            continue;
-        }
-        atP = (fields.itemsP[0] + strspn(fields.itemsP[0], "\""));
-        length = strcspn(atP, "\"");
-        namesSet(cP->toolP, &cP->values, poolString(cP->toolP, atP, length), value, false);
-    }
-    namesSet(cP->toolP, &cP->values, "I", INDIRECT, true);
 }
 
 // Adds a line of the source.
@@ -410,7 +296,8 @@ size_t length;
         trimmed(cP->toolP, fillP, strcspn(fillP, ",")));
 }
 
-// Reads zeustv.am1 as statements and block marks, in order. Its first line is the title.
+// Reads zeustv.am1 as statements and block marks, in order.
+// Its first line is the title.
 static void
 readSource(Convert *cP)
 {
@@ -584,9 +471,9 @@ int i;
     }
 }
 
-// Makes instructions of one opcode written together their inclusive or, as am1 takes sci iif or
-// cli swp. Memo 39's implied plus would add them, carrying (M39 p155). Returns a comment that
-// names them, or "" when there are none.
+// Makes instructions of one opcode written together their inclusive or, as am1 takes cli swp.
+// Memo 39's implied plus would add them, carrying (M39 p155).
+// Returns a comment that names them, or "" when there are none.
 static const char *
 combineOps(Convert *cP, Strings *tokensP)
 {
@@ -642,8 +529,8 @@ int k;
     return(noteP);
 }
 
-// Adds a statement to the text and returns it. It takes the labels waiting, and the list of them
-// is then empty.
+// Adds a statement to the text and returns it.
+// It takes the labels waiting, and the list of them is then empty.
 static Stmt *
 addStmt(Convert *cP, int am1Line, StmtKind kind, int block, Strings *pendingP)
 {
@@ -828,7 +715,8 @@ int i;
     return(NULL);
 }
 
-// Adds a name the program defines. A second definition ends the program.
+// Adds a name the program defines.
+// A second definition ends the program.
 static void
 addHome(Convert *cP, const char *nameP, int stmt)
 {
@@ -987,8 +875,8 @@ isJoined(char c)
     return((c == '.') || ((c != '_') && isWordChar(c)));
 }
 
-// Returns a statement's line, its labels, its tokens and its comment. A space goes only between
-// two words.
+// Returns a statement's line, its labels, its tokens and its comment.
+// A space goes only between two words.
 static const char *
 statementLine(Convert *cP, const Stmt *stmtP)
 {
@@ -1047,7 +935,8 @@ int i;
     }
 }
 
-// Makes the text's lines. The program's first assignments come before SETTOP, which uses one.
+// Makes the text's lines.
+// The program's first assignments come before SETTOP, which uses one.
 static void
 makeText(Convert *cP)
 {
@@ -1173,8 +1062,9 @@ int i;
         "block, %d GLOBAL\n", cP->lines.count, characters, cP->nBlocks, cP->nHomes, ups, globals);
 }
 
-// Runs the model over the text and prints its counts and errors, and the comparison with am1's
-// dump when dumpPathP is not NULL. Returns 0 when nothing was wrong, else 1.
+// Runs the model over the text and prints its counts and errors, and the comparison with am1's dump
+// when dumpPathP is not NULL.
+// Returns 0 when nothing was wrong, else 1.
 static int
 modelText(Convert *cP, const char *dumpPathP)
 {
@@ -1218,8 +1108,9 @@ int i;
     return(status);
 }
 
-// Reads am1's -T dump, a line for each word, its address and its value, and a last line that is
-// not a word. have tells which addresses of the block it gives.
+// Reads am1's -T dump, a line for each word, its address and its value, and a last line that is not
+// a word.
+// have tells which addresses of the block it gives.
 static void
 readDump(Convert *cP, const char *pathP, bool *haveP, Value *wordsP)
 {
@@ -1268,12 +1159,15 @@ Value word;
 }
 
 // Compares the model's words with am1's dump, and prints those that differ and those the text
-// lacks. Returns 0 when there are none, else 1.
+// lacks.
+// Returns 0 when there are none, else 1.
 // Notes:
 // - The two assemblers put their literals in different places, so a word that holds a literal's
-//   address differs. It matches when the rest of it is the same and the literals are equal.
-// - am1's literals follow its code and PASS's end at SETTOP, so am1's are below PASS's in a
-//   program short of it. Those so matched are not counted as words the text lacks.
+//   address differs.
+//   It matches when the rest of it is the same and the literals are equal.
+// - am1's literals follow its code and PASS's end at SETTOP, so am1's are below PASS's in a program
+//   short of it.
+//   Those so matched are not counted as words the text lacks.
 static int
 checkWords(Convert *cP, const Model *mP, const char *dumpPathP)
 {

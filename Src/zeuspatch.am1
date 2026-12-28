@@ -1,0 +1,1413 @@
+Zeus patch
+// PATCH, the program of Zeus that gives the texts of a program's banks each other's addresses.
+// The host tool am1pass makes a PASS text of each bank of a program of several, as Zeus is.
+// The text's first line names its bank, as BEGIN<BANK 3 does.
+// A name of another bank is assigned before the text's first SETTOP, by a line in a fixed form,
+// ZX5G=026666<2 ZX5G.
+// The line has the six digits of the address, the bank and the name in that bank's text.
+// PASS assembles each text with what its digits say, and writes its symbols to a file.
+// PATCH reads the symbols and writes each address in its digits where it differs.
+// A text that PATCH did not change need not be assembled again.
+// PATCH is an ordinary user program on memo 39's calls, kept on the disk as file 700 patch, loaded
+// by LOAD 700 PATCH and started at 0.
+// It asks TEXT? for a bank's text and then for that bank's symbols, until a return alone at TEXT?.
+// A return alone at the symbols leaves the names of that bank as they are.
+// Each other answer is a file's magic number and name.
+// A bank given again takes the later answers.
+// Then it types what it changed, a line for each bank.
+// Digits replace digits, so no line, record or page of a text moves.
+// A run that stops halfway leaves each address the old one or the right one.
+// A text assembled lower than its bank runs, as four of RAID6's are, is not for PATCH, since its
+// symbols are lower too.
+// It needs zeusulib.am1.
+// 25-Dec-2026, Claude, created.
+#include "zeus.ah"
+
+#define ANSC 0d72               // the codes asked of an answer (zurdb), three to a word
+#define KZERO 010               // the digits' codes begin here
+#define KLETA 022               // and the letters' here
+#define KLETE 054               // the code after the last letter's
+#define KLT 066                 // <
+#define KEQ 060                 // =
+#define KDOT 075                // .
+#define PBKS 020                // the banks
+#define PFWD 5                  // the words kept of a file, its magic number and its name
+#define PLNM 0d30               // the characters kept of a line, more than an import has
+#define PGRD 0742677            // the escape and the record's end, after the record's buffer, which
+                                // stop the reader in a record that has no end
+#define PYSY 0d10               // the symbols in a record of a symbols file, three words each
+#define PDMX 017                // the depth of PASS's blocks at most
+#define PNONE 0777777           // no name's word, in the buffer before symbols are read
+
+// The table of imports.
+// An entry is the name's two words, its bank and link, and its value.
+// Entries whose names have the same hash are linked, the last 0.
+#define PHDS 0200               // the hash's values, a power of two
+#define PEBK 2                  // the bank in bits 2-5, the next entry's address in bits 6-17,
+#define PEFD 0400000            // and this bit once the name is found
+#define PEVL 3                  // the address with its bank
+#define PESZ 4
+#define PETOP (ZDBTOP+1)        // the table's end
+
+0/
+    jmp go                      // started at 0
+
+0100/
+
+go,
+    jsp zuini
+    law txf
+    dac ptr
+go1,
+    dzm i ptr
+    idx ptr
+    sas [hds+PHDS]              // skip when the tables are clear
+    jmp go1
+    law ents
+    dac top
+    dzm tnm
+    dzm tch
+
+// A bank's text, internal file 1.
+ask,
+    law 1
+    dac zuif
+    law mtxt
+    lio [6]
+    jda qst
+    sza i                       // skip unless open
+    jmp as1
+    sad [1]                     // skip unless a return alone
+    jmp wrk
+    jmp ask
+as1,
+    lac zuwrt
+    sza i                       // skip when it may be written
+    jmp as3
+    jsp gbk
+    sza                         // skip for a bank's text
+    jmp as4
+    lio [txf]
+    jsp sav
+
+// Its symbols, internal file 2.
+as2,
+    law 2
+    dac zuif
+    law msym
+    lio [021]
+    jda zutyb
+    lio bk
+    jsp toc
+    law mask
+    lio [2]
+    jda qst
+    sza i                       // skip unless open
+    jmp as5
+    sas [1]                     // skip for a return alone
+    jmp as2
+    lio [syf]
+    jsp row
+    dac ptr
+    dzm i ptr
+    jmp ask
+as3,
+    law mwrt
+    lio [024]
+    jda zutyb
+    jmp ask
+as4,
+    law mntx
+    lio [026]
+    jda zutyb
+    jmp ask
+
+// A symbols file begins with a name, or with the end of a block's names.
+as5,
+    lio [1]
+    jsp srd
+    sza                         // skip when read
+    jmp as7
+    lac tbf
+    sza i                       // skip for a name
+    jmp as6
+    ral 6s
+    and [077]
+    lia
+    jsp okc
+    sza                         // skip for a name's character
+    jmp as7
+    jmp as8
+as6,
+    lac tbf+1
+    sza i                       // skip unless 0, as a new file is
+    jmp as7
+    sub [PDMX+1]
+    sma                         // skip for a block's depth
+    jmp as7
+    lac tbf+2
+    sza                         // skip unless a binary's mark
+    jmp as7
+as8,
+    lio [syf]
+    jsp sav
+    jmp ask
+as7,
+    law mnsy
+    lio [015]
+    jda zutyb
+    jmp as2
+
+// The first pass puts the imports of every text in the table.
+wrk,
+    dzm any
+    dzm bk
+wk1,
+    lio [txf]
+    jsp fil
+    sza i                       // skip for a text
+    jmp wk4
+    spa                         // skip when open
+    jmp bad
+    idx any
+    jsp beg
+    sza                         // skip when read
+    jmp bad
+wk2,
+    jsp imp
+    sza i                       // skip unless an import
+    jmp wk3
+    sad [1]                     // skip unless the list's end
+    jmp wk4
+    jmp bad
+wk3,
+    jsp fnd
+    sza                         // skip when it is not in the table
+    jmp wk2
+    jsp ent
+    sza i                       // skip when the table is full
+    jmp wk2
+    law mful
+    lio [020]
+    jda zuend
+wk4,
+    idx bk
+    sas [PBKS]                  // skip past the last bank
+    jmp wk1
+    lac any
+    sza                         // skip when no text was given
+    jmp sy0
+    law mnon
+    lio [012]
+    jda zuend
+
+// The second pass gives them their values from the symbols.
+sy0,
+    dzm bk
+sy1,
+    lio [syf]
+    jsp fil
+    sza i                       // skip for symbols
+    jmp sy2
+    spa                         // skip when open
+    jmp bad
+    jsp sym
+    sza                         // skip when read to their end
+    jmp bad
+sy2,
+    idx bk
+    sas [PBKS]                  // skip past the last bank
+    jmp sy1
+
+// Names not found are typed, and a bank whose symbols were not given is typed once.
+    law ents
+nf1,
+    dac en
+    sad top                     // skip until the table's end
+    jmp pt0
+    add [PEBK]
+    dac ptr
+    lac i ptr
+    spa                         // skip unless found
+    jmp nf4
+    ral 6s
+    and [PBKS-1]
+    dac bk
+    lio [syf]
+    jsp row
+    dac ptr
+    lac i ptr
+    sza                         // skip when no symbols were given
+    jmp nf3
+    lac bk
+    add [nsb]
+    dac ptr
+    lac i ptr
+    sza                         // skip the first time
+    jmp nf4
+    idx i ptr
+    law mnsb
+    lio [024]
+    jmp nf5
+nf3,
+    lio en
+    jsp tnme
+    law mnin
+    lio [021]
+nf5,
+    jda zutyb
+    lio bk
+    jsp toc
+    law mret
+    lio [1]
+    jda zutyb
+nf4,
+    lac en
+    add [PESZ]
+    jmp nf1
+
+// The third pass writes the addresses that differ.
+pt0,
+    dzm bk
+pt1,
+    lio [txf]
+    jsp fil
+    sza i                       // skip for a text
+    jmp pt6
+    spa                         // skip when open
+    jmp bad
+    dzm nnm
+    dzm nch
+    jsp beg
+    sza                         // skip when read
+    jmp bad
+pt2,
+    jsp imp
+    sza i                       // skip unless an import
+    jmp pt3
+    sas [1]                     // skip at the list's end
+    jmp bad
+    jsp fls
+    sza                         // skip when written
+    jmp bad
+    lac nnm
+    add tnm
+    dac tnm
+    lac nch
+    add tch
+    dac tch
+    law mbnk
+    lio [6]
+    jda zutyb
+    lio bk
+    jsp toc
+    jsp cts
+    jmp pt6
+pt3,
+    idx nnm
+    jsp fnd
+    sza i                       // skip when in the table, as every import is
+    jmp bad
+    add [PEBK]
+    dac ptr
+    lac i ptr
+    sma                         // skip when found
+    jmp pt2
+    idx ptr
+    lac i ptr
+    sad val                     // skip when the digits differ
+    jmp pt2
+    lia
+    jsp dgs
+    idx nch
+    jmp pt2
+pt6,
+    idx bk
+    sas [PBKS]                  // skip past the last bank
+    jmp pt1
+    lac tnm
+    dac nnm
+    lac tch
+    dac nch
+    law mall
+    lio [014]
+    jda zutyb
+    jsp cts
+    law mdon
+    lio [6]
+    jda zuend
+
+// A file of bank bk cannot be opened, read or written, or its records are damaged.
+bad,
+    law mbnk
+    lio [6]
+    jda zutyb
+    lio bk
+    jsp toc
+    law mbad
+    lio [011]
+    jda zuend
+
+// Types the question at AC, IO codes of it, and opens the file that the answer names as internal
+// file zuif.
+// An answer that does not begin with a digit is refused with ?, because zuopn would make a file of
+// a name alone.
+// Called via jda.
+// AC is 0 when the file is open, 1 for a return alone, and 2 when the answer was refused.
+// IO is not preserved.
+    local qs1, qs2, qs3, qsx, qsn
+qst,
+    0
+    dap qsx
+    lac qst
+    jda zutyb
+    law abuf
+    lio [ANSC]
+    jda zurdb
+    dio qsn
+    dio zugn
+    law abuf
+    dac zugp
+    dzm zugk
+qs1,
+    jsp zugc
+    sza i                       // skip unless a space
+    jmp qs1
+    sad [ZPCR]                  // skip unless the answer's end
+    jmp qs2
+    sub [KZERO]
+    spa                         // skip from 0
+    jmp qs3
+    sub [012]
+    sma                         // skip through 9
+    jmp qs3
+    law abuf
+    lio qsn
+    jda zuopn
+    sza i                       // skip unless open
+    jmp qsx
+    law 2
+    jmp qsx
+qs2,
+    law 1
+    jmp qsx
+qs3,
+    law mque
+    lio [3]
+    jda zutyb
+    law 2
+qsx,
+    jmp .
+
+qsn, 0                          // the answer's codes
+    endloc
+
+// Returns the address of bank bk's words in the table of files at IO.
+// Called via jsp.
+// AC is the address, IO is not preserved.
+    local rwx, rwt
+row,
+    dap rwx
+    dio rwt
+    lac bk
+    ral 2s
+    add bk                      // times PFWD
+    add rwt
+rwx,
+    jmp .
+
+rwt, 0
+    endloc
+
+// Keeps the file that zuopn opened last as bank bk's, in the table of files at IO.
+// Called via jsp.
+// AC and IO are not preserved.
+    local sv1, svx, svp
+sav,
+    dap svx
+    jsp row
+    dac svp
+    law zuob1+1
+    dac ptr
+sv1,
+    lac i ptr
+    dac i svp
+    idx svp
+    idx ptr
+    sas [zuob1+1+PFWD]          // skip past the name
+    jmp sv1
+svx,
+    jmp .
+
+svp, 0
+    endloc
+
+// Opens bank bk's file of the table at IO, a text as internal file 1 and symbols as 2.
+// Called via jsp.
+// AC is 0 when the bank has no file there, negative when it does not open, and else its magic
+// number.
+// IO is not preserved.
+    local fi1, fi2, fix, fip
+fil,
+    dap fix
+    law 1
+    dac zuif
+    lai
+    sas [txf]                   // skip for a text
+    idx zuif
+    jsp row
+    dac fip
+    lac i fip
+    sza i                       // skip when it has one
+    jmp fix
+    lac zuif
+    dac zuob1
+    law zuob1+1
+    dac ptr
+fi1,
+    lac i fip
+    dac i ptr
+    idx fip
+    idx ptr
+    sas [zuob1+1+PFWD]          // skip past the name
+    jmp fi1
+    lio [zuob1]
+    ZCOPEN
+    jsp zuinf
+    sza                         // skip unless open
+    jmp fix
+    law i 1
+fix,
+    jmp .
+
+fip, 0
+    endloc
+
+// Reads the directory of the text in internal file 1 and its first text record.
+// Called via jsp.
+// AC is 0 when read, else not 0, IO is not preserved.
+    local be9, bex
+beg,
+    dap bex
+    law 1
+    dac zuif
+    dzm drt
+    dzm tbf+ZTDMK
+    law tbf
+    lio [1]
+    jda zudrd
+    sza                         // skip when read
+    jmp bex
+    lac tbf+ZTDMK
+    sas [ZTDMV]                 // skip for a text
+    jmp be9
+    lac zurct
+    dac lft
+    lio tbf+ZTDPG
+    jsp lod
+    jmp bex
+be9,
+    law 1
+bex,
+    jmp .
+    endloc
+
+// Reads text record IO, its stream to be taken from the start.
+// The Error phantom types a failure of ddsm, which the program does not see, so a word that is
+// never 0 in a record is cleared first.
+// More records than the file has are links that loop.
+// Called via jsp.
+// AC is 0 when read, else not 0, IO is not preserved.
+    local lo9, lox
+lod,
+    dap lox
+    dio rcn
+    lac lft
+    sub [1]
+    dac lft
+    spa                         // skip unless the links loop
+    jmp lox
+    dzm tbf+ZTRUS
+    law tbf
+    dac tp
+    dzm tk
+    lio rcn
+    jda zudrd
+    sza                         // skip when read
+    jmp lox
+    lac tbf+ZTRUS
+    sza i                       // skip when it came
+    jmp lo9
+    cla
+    jmp lox
+lo9,
+    law 1
+lox,
+    jmp .
+    endloc
+
+// Writes the text record back when it was changed.
+// Called via jsp.
+// AC is 0 when done, else not 0, IO is not preserved.
+    local flx
+fls,
+    dap flx
+    lac drt
+    sza i                       // skip when changed
+    jmp flx
+    dzm drt
+    law tbf
+    lio rcn
+    jda zudwr
+flx,
+    jmp .
+    endloc
+
+// Takes the next code of the text record.
+// Called via jsp.
+// AC is the code, IO is preserved.
+    local co1, cox
+cod,
+    dap cox
+    lac tk
+    sza                         // skip when the word is used up
+    jmp co1
+    lac i tp
+    dac tw
+    idx tp
+    law 3
+    dac tk
+co1,
+    lac tk
+    sub [1]
+    dac tk
+    lac tw
+    ral 6s
+    dac tw
+    and [077]
+cox,
+    jmp .
+    endloc
+
+// Reads the text's next line into lbf, its first PLNM characters and the return.
+// A character's word has its code in bits 12-17, without its case, and its place in the record in
+// bits 2-11.
+// The place is the word's offset times 4 and the codes after it in the word.
+// A record that was changed is written before the next is read.
+// A page mark is passed, and so are the case codes and the fillers.
+// Called via jsp.
+// AC is 0 for a line, 1 at the text's end, 2 when a record cannot be read or written.
+// IO is not preserved.
+    local ln0, ln1, ln2, ln3, ln8, ln9, lnx
+lin,
+    dap lnx
+ln0,
+    law lbf
+    dac lp
+ln1,
+    jsp cod
+    sad [ZPNOP]                 // skip unless a filler
+    jmp ln1
+    sad [ZPUPS]                 // skip unless a case code
+    jmp ln1
+    sad [ZPLWS]                 // skip unless a case code
+    jmp ln1
+    sad [ZTESC]                 // skip unless the escape
+    jmp ln3
+    sad [ZPCR]                  // skip unless the line's end
+    jmp ln8
+ln2,
+    dac chr
+    lac lp
+    sad [lbf+PLNM]              // skip while there is room
+    jmp ln1
+    lac tp
+    sub [tbf+1]
+    ral 2s
+    ior tk
+    ral 6s
+    ior chr
+    dac i lp
+    idx lp
+    jmp ln1
+
+// After the escape comes a call, a mark, or the record's end.
+ln3,
+    jsp cod
+    sad [ZTESC]                 // skip unless a call
+    jmp ln2
+    sad [ZTEPG]                 // skip unless a mark
+    jmp ln1
+    sas [ZTEER]                 // skip at the record's end
+    jmp ln9
+    lac tbf+ZTRFW
+    dac nxt
+    sza                         // skip when no record follows
+    jmp .+3
+    law 1
+    jmp lnx
+    jsp fls
+    sza                         // skip when written
+    jmp ln9
+    lio nxt
+    jsp lod
+    sza i                       // skip when it cannot be read
+    jmp ln0
+ln9,
+    law 2
+    jmp lnx
+ln8,
+    dac i lp
+    cla
+lnx,
+    jmp .
+    endloc
+
+// Returns the octal digit at lp, moving lp past it.
+// Called via jsp.
+// AC and dg are the digit, or AC is negative when there is none.
+// IO is preserved.
+    local oc9, ocx
+oct,
+    dap ocx
+    lac i lp
+    and [077]
+    sub [KZERO]
+    spa                         // skip from 0
+    jmp ocx
+    dac dg
+    sub [010]
+    sma                         // skip through 7
+    jmp oc9
+    idx lp
+    lac dg
+    jmp ocx
+oc9,
+    law i 1
+ocx,
+    jmp .
+    endloc
+
+// Returns the bank whose one or two octal digits are at lp, moving lp past them.
+// Called via jsp.
+// AC is the bank, or negative when there is none.
+// IO is preserved.
+    local on1, on2, onx, onn
+onm,
+    dap onx
+    jsp oct
+    spa                         // skip for a digit
+    jmp onx
+    dac onn
+    jsp oct
+    spa                         // skip for another
+    jmp on1
+    lac onn
+    ral 3s
+    ior dg
+    dac onn
+on1,
+    lac onn
+    sub [PBKS]
+    spa                         // skip past the last bank
+    jmp on2
+    law i 1
+    jmp onx
+on2,
+    lac onn
+onx,
+    jmp .
+
+onn, 0
+    endloc
+
+// Tests the code in IO for a character of a name, a digit, a letter or the period.
+// Called via jsp.
+// AC is 0 for one, else not 0, IO is preserved.
+    local ok1, okx
+okc,
+    dap okx
+    lai
+    sad [KDOT]                  // skip unless the period
+    jmp ok1
+    sub [KZERO]
+    spa                         // skip from the digits
+    jmp okx
+    sub [KLETE-KZERO]
+    spa                         // skip past the letters
+    jmp ok1
+    law 1
+    jmp okx
+ok1,
+    cla
+okx,
+    jmp .
+    endloc
+
+// Finds the bank that the first line of the text in internal file 1 names, spaces passed over.
+// Called via jsp.
+// AC is 0 and bk the bank for a bank's text, else AC is not 0, IO is not preserved.
+    local gb1, gb2, gb3, gb4, gb9, gbx
+gbk,
+    dap gbx
+    jsp beg
+    sza                         // skip when read
+    jmp gbx
+    jsp lin
+    sza                         // skip for a line
+    jmp gbx
+    law lbf
+    dac lp
+    law wbnk
+    dac ptr
+gb1,
+    lac i lp
+    and [077]
+    sza i                       // skip unless a space
+    jmp gb2
+    sas i ptr                   // skip while they agree
+    jmp gb9
+    idx ptr
+gb2,
+    idx lp
+    lac ptr
+    sas [wbnk+0d10]             // skip past the last code
+    jmp gb1
+gb3,
+    lac i lp
+    and [077]
+    sza                         // skip for a space
+    jmp gb4
+    idx lp
+    jmp gb3
+gb4,
+    jsp onm
+    spa                         // skip for a bank
+    jmp gb9
+    dac bk
+    lac i lp
+    and [077]
+    sas [ZPCR]                  // skip at the line's end
+    jmp gb9
+    cla
+    jmp gbx
+gb9,
+    law 1
+gbx,
+    jmp .
+    endloc
+
+// Finds the text's next import.
+// Any other line is passed.
+// The first that begins with SETTOP ends the list, and so does the text's end.
+// Called via jsp.
+// AC is 0 for an import, 1 at the list's end, 2 when a record cannot be read or written.
+// The import's name in its bank is in nm1 and nm2, the bank in nbk, the address its digits give in
+// val, and the place in lbf of the first digit in at.
+// IO is not preserved.
+    local im1, im2, im3, im4, im5, im6, im7, im8, im9, ima, imx
+imp,
+    dap imx
+im1,
+    jsp lin
+    sza                         // skip for a line
+    jmp imx
+    law lbf
+    dac lp
+    law wset
+    dac ptr
+im2,
+    lac i lp
+    and [077]
+    sas i ptr                   // skip while they agree
+    jmp im3
+    idx lp
+    idx ptr
+    sas [wset+6]                // skip past the last code
+    jmp im2
+    law 1
+    jmp imx
+
+// The digits come after the first =.
+im3,
+    law lbf
+    dac lp
+im4,
+    lac i lp
+    and [077]
+    sad [ZPCR]                  // skip unless the line's end
+    jmp im1
+    sad [KEQ]                   // skip unless =
+    jmp im5
+    idx lp
+    sas [lbf+PLNM]              // skip past the characters kept
+    jmp im4
+    jmp im1
+im5,
+    idx lp
+    dac at
+    dzm val
+    law i 6
+    dac cnt
+im6,
+    jsp oct
+    spa                         // skip for a digit
+    jmp im1
+    lac val
+    ral 3s
+    ior dg
+    dac val
+    isp cnt
+    jmp im6
+
+// The comment has the bank, a space and the name, and the line ends.
+    lac i lp
+    and [077]
+    sas [KLT]                   // skip for <
+    jmp im1
+    idx lp
+    jsp onm
+    spa                         // skip for a bank
+    jmp im1
+    dac nbk
+    lac i lp
+    and [077]
+    sza                         // skip for a space
+    jmp im1
+    idx lp
+    dzm nm1
+    dzm nm2
+    law i 6
+    dac cnt
+im7,
+    lac i lp
+    and [077]
+    dac chr
+    sad [ZPCR]                  // skip unless the line's end
+    jmp im8
+    lio chr
+    jsp okc
+    sza                         // skip for a name's character
+    jmp im1
+    idx lp
+    jmp im9
+im8,
+    dzm chr
+im9,
+    lac nm1
+    lio nm2
+    rcl 6s
+    dac nm1
+    lai
+    ior chr
+    dac nm2
+    isp cnt
+    jmp im7
+    lac i lp
+    and [077]
+    sas [ZPCR]                  // skip at the line's end
+    jmp im1
+    lac nm1
+    sza i                       // skip for a name
+    jmp im1
+    cla
+imx,
+    jmp .
+    endloc
+
+// Finds the name nm1 and nm2 of bank nbk in the table.
+// Called via jsp.
+// AC is its entry's address, or 0 with hd the place of its chain's first link, for ent.
+// IO is preserved.
+    local fn1, fn2, fnx, fne, fnp
+fnd,
+    dap fnx
+    lac nm1
+    add nm2
+    dac fne
+    rar 7s
+    xor fne
+    and [PHDS-1]
+    add [hds]
+    dac hd
+    lac i hd
+fn1,
+    sza i                       // skip unless the chain's end
+    jmp fnx
+    dac fne
+    lac i fne
+    sas nm1                     // skip when the name's start is the same
+    jmp fn2
+    lac fne
+    add [1]
+    dac fnp
+    lac i fnp
+    sas nm2                     // skip when its end is
+    jmp fn2
+    idx fnp
+    lac i fnp
+    ral 6s
+    and [PBKS-1]
+    sas nbk                     // skip when the bank is
+    jmp fn2
+    lac fne
+    jmp fnx
+fn2,
+    lac fne
+    add [PEBK]
+    dac fnp
+    lac i fnp
+    and [07777]
+    jmp fn1
+fnx,
+    jmp .
+
+fne, 0
+fnp, 0
+    endloc
+
+// Puts the name in the table, after fnd did not find it.
+// Called via jsp.
+// AC is 0 when it is there, else not 0 for a full table, IO is preserved.
+    local en9, enx, enp
+ent,
+    dap enx
+    lac top
+    dac enp
+    sub [PETOP+1-PESZ]
+    sma                         // skip when there is room
+    jmp en9
+    lac nm1
+    dac i enp
+    idx enp
+    lac nm2
+    dac i enp
+    idx enp
+    lac nbk
+    rar 6s
+    ior i hd
+    dac i enp
+    idx enp
+    dzm i enp
+    lac top
+    dac i hd
+    add [PESZ]
+    dac top
+    cla
+    jmp enx
+en9,
+    law 1
+enx,
+    jmp .
+
+enp, 0
+    endloc
+
+// Reads record IO of the symbols in internal file 2.
+// A failure of ddsm leaves the buffer, so its first word is made no name's first.
+// Called via jsp.
+// AC is 0 when read, else not 0, IO is not preserved.
+    local srx
+srd,
+    dap srx
+    law 2
+    dac zuif
+    lac [PNONE]
+    dac tbf
+    law tbf
+    jda zudrd
+    sza                         // skip when read
+    jmp srx
+    lac tbf
+    sas [PNONE]                 // skip when it did not come
+    cla
+srx,
+    jmp .
+    endloc
+
+// Gives the imports of bank bk their addresses, from the symbols in internal file 2.
+// A name in two blocks has the outer one's, which comes last.
+// Called via jsp.
+// AC is 0 when the symbols were read to their end, else not 0, IO is not preserved.
+    local sm1, sm2, sm3, sm4, smx, smr, smq
+sym,
+    dap smx
+    dzm smr
+    lac bk
+    dac nbk
+sm1,
+    idx smr
+    lia
+    jsp srd
+    sza                         // skip when read
+    jmp smx
+    law tbf
+    dac smq
+sm2,
+    lac i smq
+    dac nm1
+    idx smq
+    lac i smq
+    dac nm2
+    idx smq
+    lac nm1
+    sza i                       // skip for a name
+    jmp sm3
+    jsp fnd
+    sza i                       // skip when it is an import
+    jmp sm4
+    add [PEBK]
+    dac ptr
+    lac i ptr
+    ior [PEFD]
+    dac i ptr
+    idx ptr
+    lac bk
+    rar 6s
+    ior i smq
+    dac i ptr
+    jmp sm4
+sm3,
+    lac nm2
+    sza i                       // skip for a block's end
+    jmp smx
+sm4,
+    idx smq
+    sas [tbf+PYSY+PYSY+PYSY]    // skip past the last symbol
+    jmp sm2
+    jmp sm1
+smx,
+    jmp .
+
+smr, 0                          // the record
+smq, 0                          // the place in it
+    endloc
+
+// Writes the address in IO in the digits of the import that imp found, in the record's buffer.
+// Called via jsp.
+// AC and IO are not preserved.
+    local dg1, dg2, dg3, dgx, dgv, dgk
+dgs,
+    dap dgx
+    dio dgv
+    idx drt
+    law i 6
+    dac cnt
+dg1,
+    lac dgv
+    ral 3s
+    dac dgv
+    and [7]
+    ior [KZERO]
+    dac chr
+    lac i at
+    rar 6s
+    and [3]
+    dac dgk
+    add [dmk]
+    dac ptr
+    lac i at
+    rar 8s
+    and [0777]
+    add [tbf]
+    dac lp
+    lac i lp
+    and i ptr
+    dac i lp
+dg2,
+    lac dgk
+    sza i                       // skip until the code is in its place
+    jmp dg3
+    sub [1]
+    dac dgk
+    lac chr
+    ral 6s
+    dac chr
+    jmp dg2
+dg3,
+    lac chr
+    ior i lp
+    dac i lp
+    idx at
+    isp cnt
+    jmp dg1
+dgx,
+    jmp .
+
+dgv, 0                          // the address, turned as its digits are taken
+dgk, 0                          // the codes after the digit in its word
+dmk,                            // the other codes of a word, by those after the digit
+    0777700; 0770077; 0007777
+    endloc
+
+// Types the bank in IO, one or two octal digits.
+// Called via jsp.
+// AC and IO are not preserved.
+    local tox, tob
+toc,
+    dap tox
+    dio tob
+    law nbuf
+    dac zupp
+    jsp zupbg
+    lac tob
+    sub [010]
+    spa                         // skip from 10
+    jmp .+3
+    lio [KZERO+1]
+    jsp zupc
+    lac tob
+    and [7]
+    ior [KZERO]
+    lia
+    jsp zupc
+    jsp tnb
+tox,
+    jmp .
+
+tob, 0
+    endloc
+
+// Types the stream that zupc put in nbuf.
+// Called via jsp.
+// AC and IO are not preserved.
+    local tnx
+tnb,
+    dap tnx
+    jsp zupfn
+    law nbuf
+    lio zupn
+    jda zutyb
+tnx,
+    jmp .
+    endloc
+
+// Types the number in IO in decimal, to 9999.
+// Called via jsp.
+// AC and IO are not preserved.
+    local td1, td2, td3, td4, tdx, tdn, tdd, tdp, tdz
+tdc,
+    dap tdx
+    dio tdn
+    law nbuf
+    dac zupp
+    jsp zupbg
+    dzm tdz
+    law tdt
+    dac tdp
+td1,
+    dzm tdd
+td2,
+    lac tdn
+    sub i tdp
+    spa                         // skip while the power goes in
+    jmp td3
+    dac tdn
+    idx tdd
+    jmp td2
+td3,
+    lac tdd
+    ior tdz
+    sza i                       // skip unless a leading zero
+    jmp td4
+    law KZERO
+    dac tdz
+    add tdd
+    lia
+    jsp zupc
+td4,
+    idx tdp
+    sas [tdt+3]                 // skip past the tens
+    jmp td1
+    lac tdn
+    add [KZERO]
+    lia
+    jsp zupc
+    jsp tnb
+tdx,
+    jmp .
+
+tdn, 0                          // what is left of the number
+tdd, 0                          // the digit
+tdp, 0                          // its power's place
+tdz, 0                          // not 0 once a digit is put
+tdt,
+    0d1000; 0d100; 0d10
+    endloc
+
+// Types the name of the entry at IO.
+// Called via jsp.
+// AC and IO are not preserved.
+    local tm1, tm2, tm3, tmx, tma, tmb, tmc
+tnme,
+    dap tmx
+    dio ptr
+    lac i ptr
+    dac tma
+    idx ptr
+    lac i ptr
+    dac tmb
+    law nbuf
+    dac zupp
+    jsp zupbg
+tm1,
+    lac tma
+    lio tmb
+    rcl 6s
+    dac tma
+    lai
+    and [077]
+    dac tmc
+    lai
+    and [0777700]
+    dac tmb
+    lac tmc
+    sza i                       // skip unless the name's end
+    jmp tm3
+    lio [ZPLWS]
+    sad [KDOT]                  // skip unless the period
+    jmp tm2
+    sub [KLETA]
+    sma                         // skip for a digit
+    lio [ZPUPS]
+tm2,
+    jsp zupc
+    lio tmc
+    jsp zupc
+    jmp tm1
+tm3,
+    jsp tnb
+tmx,
+    jmp .
+
+tma, 0                          // the name, turned as its characters are taken
+tmb, 0
+tmc, 0
+    endloc
+
+// Types the counts nnm and nch, and a return.
+// Called via jsp.
+// AC and IO are not preserved.
+    local ctx
+cts,
+    dap ctx
+    law mhas
+    lio [6]
+    jda zutyb
+    lio nnm
+    jsp tdc
+    law mnms
+    lio [012]
+    jda zutyb
+    lio nch
+    jsp tdc
+    law mchg
+    lio [012]
+    jda zutyb
+ctx,
+    jmp .
+    endloc
+
+bk, 0                           // the bank
+any, 0                          // the texts given
+en, 0                           // the table's entry
+top, 0                          // the next one to use
+hd, 0                           // the first link of a name's chain
+nm1, 0                          // a name, six codes with no case, filled out with 0
+nm2, 0
+nbk, 0                          // the bank it is in
+val, 0                          // the address its digits give
+at, 0                           // the first digit's place in lbf
+nnm, 0                          // the imports of a text
+nch, 0                          // those changed
+tnm, 0                          // and of all
+tch, 0
+rcn, 0                          // the text record in the buffer
+drt, 0                          // not 0 when it was changed
+lft, 0                          // the records that may still be read
+nxt, 0                          // the record after it
+tp, 0                           // its next word's address
+tk, 0                           // the codes left in the word taken
+tw, 0                           // the word, turned as its codes are taken
+lp, 0                           // a place in lbf
+chr, 0                          // a code
+dg, 0                           // a digit
+cnt, 0
+ptr, 0
+
+// The words a line is compared with, a code each.
+wbnk,                           // BEGIN<BANK
+    023; 026; 030; 032; 037; 066; 023; 022; 037; 034
+wset,                           // SETTOP
+    044; 026; 045; 045; 040; 041
+
+// The messages.
+// Each is a stream that begins in the lower case, three codes to a word.
+mtxt,                           // "TEXT?", 6 codes
+    0704526; 0514567
+msym,                           // "SYMBOLS OF BANK ", 17 codes
+    0704452; 0362340; 0354400; 0402700; 0232237; 0340077
+mask,                           // "?", 2 codes
+    0706777
+mque,                           // "?", a return, 3 codes
+    0706773
+mntx,                           // "NOT A TEXT OF A BANK", a return, 22 codes
+    0703740; 0450022; 0004526; 0514500; 0402700; 0220023; 0223734; 0737777
+mwrt,                           // "MAY NOT BE WRITTEN", a return, 20 codes
+    0703622; 0520037; 0404500; 0232600; 0504332; 0454526; 0377377
+mnsy,                           // "NOT SYMBOLS", a return, 13 codes
+    0703740; 0450044; 0523623; 0403544; 0737777
+mful,                           // "TOO MANY NAMES", a return, 16 codes
+    0704540; 0400036; 0223752; 0003722; 0362644; 0737777
+mnon,                           // "NO TEXTS", a return, 10 codes
+    0703740; 0004526; 0514544; 0737777
+mnsb,                           // "NO SYMBOLS OF BANK ", 20 codes
+    0703740; 0004452; 0362340; 0354400; 0402700; 0232237; 0340077
+mnin,                           // " IS NOT IN BANK ", 17 codes
+    0007032; 0440037; 0404500; 0323700; 0232237; 0340077
+mret,                           // a return, 1 code
+    0737777
+mbnk,                           // "BANK ", 6 codes
+    0702322; 0373400
+mbad,                           // " FAILED", a return, 9 codes
+    0007027; 0223235; 0262573
+mall,                           // "THE PROGRAM", 12 codes
+    0704531; 0260041; 0434030; 0432236
+mhas,                           // " HAS ", 6 codes
+    0007031; 0224400
+mnms,                           // " NAMES, ", 10 codes
+    0007037; 0223626; 0447267; 0007777
+mchg,                           // " CHANGED", a return, 10 codes
+    0007024; 0312237; 0302625; 0737777
+mdon,                           // "DONE", a return, 6 codes
+    0702540; 0372673
+
+#include "zeusulib.am1"
+
+    constants
+
+// An answer's stream, a number's or a name's, a line, and a record.
+abuf,
+    table ANSC/3
+nbuf,
+    table 6
+lbf,
+    table PLNM+1
+tbf,
+    table ZDRWD
+    PGRD                        // right after the record
+
+// The tables.
+// The words up to ents are cleared at the start.
+txf,                            // each bank's text, its magic number, 0 for none, and its name
+    table PBKS*PFWD
+syf,                            // and its symbols
+    table PBKS*PFWD
+nsb,                            // each bank, 1 once it is typed that it has no symbols
+    table PBKS
+hds,                            // the first entry of each hash's names
+    table PHDS
+ents,                           // the entries, to PETOP
+    assert . < PETOP-0d300*PESZ
+
+start go

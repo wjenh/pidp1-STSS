@@ -19,6 +19,10 @@
 // feed and carriage return.
 // On output a code with no ASCII here prints as @ and its name from zpnm, which is table C
 // backwards.
+// Table C has no name for less than or equal and greater than or equal, which open and close a
+// macro's text in PASS.
+// Memo 39 prints the first as @LEQ in Gogol's errors (M39 p138a), and @GEQ is Claude's, made after
+// it.
 // These are the star, the quotes, the bar, similar, inclusion and the rest.
 // The call prints nothing, so zpta's # for it serves the Interpreter's line, which begins with the
 // call.
@@ -94,3 +98,5 @@ zpnm,
     110324; 000105                  // ICT inclusion
     110305; 000102                  // ICE include or equal
     111624; 000155                  // INT intersection
+    140521; 000063                  // LEQ less than or equal, not in table C
+    070521; 000004                  // GEQ greater than or equal, not in table C

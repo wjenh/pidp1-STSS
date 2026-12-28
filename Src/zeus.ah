@@ -63,6 +63,7 @@
 #define ZBUSER 4                // the user bank, swapped
 #define ZBCF 5                  // core five, extra core for a program or a group, by creq
 #define ZBBOOT 6                // the bootstrap and the system tape's installer, as in THOR
+#define ZINST 0400              // the installer's first word in the bank, where the tape starts it
 #define ZBCHR ZBBOOT            // table C's code (zeustabc.am1), above them from ZCHRO
 #define ZCHRO 01000             // its first word in the bank, and its image's on field ZFCOR6
 #define ZCHRN 05000             // the span's words, to 065777
@@ -954,7 +955,7 @@
 // the system's code to ASCII, then the names table, ZNMN entries of a name and its code.
 // They end below ZOFP.
 #define ZCHTB 06400
-#define ZNMN 0d20
+#define ZNMN 0d22
 
 // The Philco consoles' display buffers are in core 3, bank ZBDPY (M39 p12-13).
 // From ZDBUF there is a segment of ZDSEG words for each display console, segment n display console

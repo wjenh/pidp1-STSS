@@ -1,5 +1,9 @@
 # Using the Philco READ display system
 
+This is version 1.0\
+Edit date 28-Dec-2026\
+Initial version.
+
 The Stanford PDP-1 drove twelve Philco display consoles through the READ display system.
 Each console had a screen, a keyboard with two switches, one on either side of it, and a light pen.
 This IOT recreates what the PDP-1's programs saw, the display device connected via the 131M data

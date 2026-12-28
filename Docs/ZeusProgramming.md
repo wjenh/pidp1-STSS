@@ -1,5 +1,9 @@
 # Programming for Zeus
 
+This is version 1.1\
+Edit date 28-Dec-2026\
+Add updated PASS instructions.
+
 A program for Zeus is an ordinary PDP-1 program that uses the STSS system's calls in place of the device IOTs.
 It can be written under Zeus in PASS, the Zeus assembler, or in GOGOL II, a small ALGOL.
 It can also be written on the host in am1 or PASS and transferred to the Zeus disk.
@@ -18,8 +22,8 @@ Numbers are octal unless the text says decimal.
 ## The system a program sees
 
 A program has one 4K bank of its own, locations 0 to 7777.
-Zeus swaps the bank between core and the drum  other programs run between a program's turns.
-A program needs no code for the swapping.
+Zeus swaps the bank between core and the drum, other programs run between a program's run slice.
+A program does not handle swapping, that is a system function.
 
 The system command LOAD puts a file's block at the locations it was saved from, at most 0 to 7717.
 Locations 7720 to 7777 are the program's to use at run time.
@@ -28,19 +32,21 @@ START with an address clears AC and IO and starts execution at the address.
 START without an address continues a stopped program.
 
 Every IOT is trapped.
-An IOT that is one of the calls below is carried out by the Zeus kernel.
+
+An IOT that is one of the calls below is handled by the Zeus kernel.
 Any other IOT stops the program with `igl iot`.
-A reference to core that is not the program can't access stops it with `igl mem ref`,
+A reference to core that is not in what the program can access stops it with `igl mem ref`,
 an unused opcode with `igl op`, and `hlt` with `igl halt`.
 
-Zeus then types the user number, AC, the PC, IO, and the instruction, and the console returns to the Interpreter.
+Zeus then types the user number, AC, the PC, IO, and the instruction, then the console returns to the Interpreter.
 
-The PDP-1D instructions are available, `lia`, `lai`, `swp`, `lch`, `dch` and `idc` among them.
-Program flags 1 to 6 an also be used by the program.
+The PDP-1D instructions are available, such as `lia`, `lai`, `swp`, `lch`, `dch` and `idc`.\
+Program flags 1 to 6 can also be used by the program.
 
 A program ends with the call `thor`, 720117.
-The console then talks to the Interpreter which types its dot prompt.
-Put a `jmp` after `thor, because START without an address continues there.
+The console then is talking to the Interpreter which types its dot prompt.
+
+Put a `jmp` after `thor, START without an address continues at that location.
 
 ### The rules in summary
 
@@ -54,14 +60,14 @@ Put a `jmp` after `thor, because START without an address continues there.
 ## The character codes
 
 Zeus uses the Philco display's six-bit code for consoles and text files.
-The character set uses shift codes, like FIODEC does.
+The character set uses shift codes like FIODEC does.
 A code represents two characters, one in the lower case and one in the upper case.
 Code 70 selects upper case for the codes after it and code 72 for lower case.
-Letters are in both cases, and digits and most signs are in one case.
+Letters are in both cases, digits and most signs are in one case.
 Space, tab, return, and the call code are the same regardless of the shift state.
 
 A word holds three characters, the first in bits 0-5.
-A list of such words is called a stream and the system begins it in lower case.
+A list of character words is called a stream and the system starts using it in lower case.
 
 Code 77 types nothing, it is used to pad out a stream's last word.
 
@@ -74,7 +80,7 @@ Packed three to a word with 77 to fill the last, they are 703172, 263535 and 407
 | 01 | > | Equivalence |
 | 02 | ] | @ICE |
 | 03 | / | @CTS |
-| 04 | Greater than or equal | Double arrow |
+| 04 | @GEQ | Double arrow |
 | 05 | [ | @ICT |
 | 06 | : | } |
 | 07 | Divide | ^, the up arrow |
@@ -96,14 +102,14 @@ Packed three to a word with 77 to fill the last, they are 703172, 263535 and 407
 | 60 | = | @NOT |
 | 61 | ( | @SCM |
 | 62 | - | @TEX |
-| 63 | Less than or equal | @OR |
+| 63 | @LEQ | @OR |
 | 64 | _, the left arrow | @UN |
 | 65 | + | @VBR |
 | 66 | < | @AND |
 | 67 | , | ? |
-| 70 | Selects the upper case | The same |
+| 70 | Selects upper case | The same |
 | 71 | Tab | Tab |
-| 72 | Selects the lower case | The same |
+| 72 | Selects lower case | The same |
 | 73 | Return | Return |
 | 74 | The CALL key | The same |
 | 75 | . | & |
@@ -146,7 +152,7 @@ END
 ```
 
 TYPE types the character in the low six bits of IO.
-The message has one character to a word, so the loop needs no unpacking logic.
+The message has one character to a word so the loop needs no unpacking logic.
 
 `[MEND]` is a literal, a word that holds the address of MEND.
 Literals extend down from the address SETTOP gives.
@@ -159,6 +165,7 @@ THOR stops the program and `JMP GO` runs it again when START is typed.
 
 The teletype console first needs DUPLEX so that what is typed to a program also shows on it.
 By default, there is no echo of what is typed.
+The READ display echos automatically.
 
 ATE creates the file when it is given just a name.
 
@@ -288,7 +295,9 @@ A binary with an error is refused by LOAD.
 ## PASS
 
 PASS is a one-pass assembler and its language is that defined in M39 p151-157.
-Type `PASS` and `START 0`.
+It also has the macros, REPEAT, INTEGER and ARRAY that PASS 1966 adds.
+
+Type `PASS` and `START 0`.\
 It asks `SOURCE?` for the source file and `BINARY?` for the file to write.
 Answer each with a magic number and a name.
 At `BINARY?` a name alone creates a new file.
@@ -299,14 +308,17 @@ A statement ends at a return, a semicolon or a comma.\
 Spaces and tabs separate words.\
 Letters are in either case.\
 The program is one block and the END of its first BEGIN ends the program.\
-Blocks can be nested inside the program block.
+Blocks can be nested inside the program block.\
+A statement can follow BEGIN on the same line.
 
 | Form | What it does |
 |---|---|
-| name: | Defines a label, the location's value. Several can lead a statement |
+| name: | Defines a label, the location's value. Multiple can begin a statement |
 | ^name: | Defines a label that is also seen outside its block, a global |
 | name = expression | Defines a name. The same name can be defined again |
-| expression | Puts a word at the location and advances it |
+| name _ expression | Does the same as `=` |
+| name _ {a, b} @LEQ text @GEQ | Defines a macro |
+| expression | Puts a word at the location and advances the program counter |
 | < text | Makes the rest of the line a comment |
 | comment text ; | Makes the text to the next semicolon a comment |
 
@@ -315,8 +327,12 @@ Blocks can be nested inside the program block.
 | BEGIN, END | Open and close a block. A name defined in a block is local to it |
 | GLOBAL a, b | Gives the names to the enclosing block |
 | ORG expression | Sets the location |
-| SETTOP expression | Sets the storage pointer, which starts at 7717 |
-| DECIMAL, OCTAL | Set the radix for numbers, which starts as octal |
+| SETTOP expression | Sets the storage pointer, it starts at 7717 |
+| DECIMAL, OCTAL | Set the radix for numbers, initially octal |
+| INTEGER a, b | Reserves a word for each name at the storage pointer. `^` before a name makes it a global |
+| ARRAY a, b(n) | Reserves n words for each name at the storage pointer. The name is the lowest address |
+| REPEAT n, text | Assembles the text n times |
+| SYMSET n, m | Does nothing. Old programs use it |
 | EXPUNGE | Leaves the block's names out of the symbols file |
 
 ### Names, numbers and expressions
@@ -326,7 +342,7 @@ Blocks can be nested inside the program block.
 - A period by itself is the current location.
 - `$O`, `$D` or `$B` before a number makes it octal, decimal, or binary, as in `$D100`.
 - `I` is the indirect bit, 10000.
-- Two terms with no operator between them are added, so `LAC I PTR` is one sum.
+- Two terms with no operator between them are added, so `LAC I PTR` is the sum of the individual values.
   This is the same (silly) form **macro** uses.
 - `*` multiplies and `/` divides.
   They have higher precedence than `+` and `-` and are done first.
@@ -334,7 +350,10 @@ Blocks can be nested inside the program block.
 - A unary `-` gives the complement.
 - Parentheses group.
 - `[expression]` is a literal.
-  Its value goes at the storage pointer which then moves down and the literal's value is the word's address.
+  Its value is stored at the storage pointer which then moves down and the literal's value is the word's address.
+  The `]` can be left out at the end of a statement.
+- `"` and three characters is a number, the codes of the three characters.
+  It has no shift codes.
 - `@TEX name` is a variable.
   It uses a word at the storage pointer when the block has not defined the name.
 
@@ -342,45 +361,129 @@ A name can be used before it is defined, added, or removed in a word or a litera
 The value must be known when PASS reaches it in a definition, in an argument of ORG or SETTOP, and in the operands of `*`, `/`, `@AND` and `@OR`.
 
 PASS knows the PDP-1's instruction names and PDP-1D additions and the name of each call an ordinary program can give.
-These names cannot be redefined.
-They include `read`, `rskp`, `type`, `thor`, `open`, `disk`, `ddsm`, `bktr`, and the other calls below,
-`cks`, `esm`, `lsm` and `cbs` among them.
+These names cannot be given a different value.
+They include `read`, `rskp`, `type`, `thor`, `open`, `disk`, `ddsm`, `bktr`, and the other calls below, including
+`cks`, `esm`, `lsm` and `cbs`.
+
+### Storage
+
+INTEGER and ARRAY reserve words from the storage pointer down, as `@TEX` does.
+
+```pass
+INTEGER COUNT, ^TOTAL
+ARRAY XTAB, YTAB(100), NAME(5)
+```
+
+XTAB and YTAB each have 100 words, because a size applies to every name before it that has none.
+If there is no size, it is one word.
+
+One INTEGER can have ten names.
+An ARRAY can have ten names before a size.
+
+### Macros
+
+A macro is a name, _, and text, with braces defining its parameters.
+PASS assembles the text wherever the name is used with braces after it.\
+This sample defines two macros, OUT and DIGIT, then uses them.
+
+```pass
+BEGIN
+< Types 1966 and a return, then stops.
+SETTOP 777
+OUT _ {C} @LEQ LIO [C]; TYPE @GEQ
+DIGIT _ {N} @LEQ OUT{N+10} @GEQ
+ORG 0
+GO: DIGIT{1}
+DIGIT{$D9}
+REPEAT 2, DIGIT{6}
+OUT{73}
+THOR
+JMP GO
+END
+```
+
+OUT has one parameter, C, and its text is two statements.
+`OUT{73}` is assembled as `LIO [73]; TYPE`.
+DIGIT uses OUT, and adds 10 to its number because the code for the digit 0 is 10.
+
+- `@LEQ` begins the text and `@GEQ` ends it.
+  They are the less than or equal and the greater than or equal characters.
+- The text can be on several lines and it can use and define other macros.
+- A macro with no parameters is defined and used with empty braces, `NAME{}`.
+- A parameter is replaced only where it is a complete word.
+- `&` joins the words on both sides of it after the parameters are replaced.
+  With A given as `X`, `A&1` is the name X1.
+- An argument that is not given is empty and an extra one is ignored.
+- A comma that is part of an argument must be inside braces or a `"` string.
+- A macro belongs to its block and the blocks inside that block can use it without GLOBAL.
+- A name defined by the text belongs to the block that uses the macro.
+
+A macro can have 15 parameters and arguments for each use can have 158 total characters.
+
+The text file `3DWORLD`, 503 GUEST, is a program from 1966 that uses macros as well as
+REPEAT, ARRAY, and INTEGER.
+
+### REPEAT
+
+`REPEAT n,` assembles the rest of its line n times.
+To repeat several lines, put `@LQ` before them and `@RQ` after them.
+
+```pass
+N _ 0
+REPEAT 10, @LQ
+N
+N _ N+1
+@RQ
+```
+
+This makes a table of the numbers 0 to 7.
+The text is read again each time and the definitions in it change the value.
+
+The value of n must be known.
+When n is 0 or negative the text is skipped, making REPEAT a conditional.
+This skips a statement when SMALL is 0.
+
+```pass
+REPEAT SMALL, JSP CHECK
+```
 
 ### The errors
 
 | Code | Meaning |
 |---|---|
-| CFL | A word past the storage pointer or past 7717 |
-| DTB | A digit the radix does not have |
-| EOF | The source file ends inside the program |
-| ICH | A character out of place, or a division by 0 |
+| CFL | A word past the storage pointer or past 7717, or an array that overwrites the program |
+| DTB | A digit not valid for the radix |
+| EOF | The source file ends before the program ends |
+| ICH | A character out of place or a division by 0 |
 | IDF | A definition of something that is not a name |
 | IPS | A wrong or missing argument |
-| IUS | A name used before its definition where the value must be known |
-| MDS | A name defined twice, or a permanent name defined |
-| MLB | An unmatched bracket |
+| IUS | A name used before its definition when the value must be known |
+| MDS | A name defined twice or a permanent name given a different value |
+| MLB | A `]` with no `[` |
 | MLP | An unmatched left parenthesis |
 | MRP | An unmatched right parenthesis |
 | SFO | Too many forward references |
-| SOV | An expression too complex |
-| STO | Too many names or blocks |
+| SOV | An expression too complex or a macro or a list past its limit |
+| STO | Too many names or blocks or too much macro text |
 | UDS | A name used and never defined |
 
 SFO, SOV and STO end the assembly.
 The others are typed and assembly continues.
+An error in a macro's text shows the line that uses the macro.
 
 ### A display program
 
 The text `READDEMO`, file 501 GUEST, is a commented PASS program that draws on a display console.
 It shows the calls `skpp`, `skfr`, `bktr`, `sim`, `swm`, `read`, and `page`, and the words
 defining the image.
-List it at a teletype with LIST, or copy it with TXCOPY and edit the copy.
+List it with LIST or copy it with TXCOPY and edit the copy.
 
 ## GOGOL II
 
 GOGOL II is the ALGOL dialect defined in M39 p133-138.
+It is a very limited subset of fill ALGOL.
 It has integers and one-dimensional arrays but no real numbers.
-The compiler has no command, so load it from its file.
+The compiler has no built-in command, load it from its file.
 
 ```zeus
 .LOAD 705 GOGOL
@@ -439,7 +542,7 @@ Letters are accepted in either case and only a name's first six characters are u
 | procedure name (a, b); value a; block | A procedure |
 
 Every variable keeps its value when its block ends and is entered again.
-The compiler does not build `external`, and gives the error `EXTERNAL NOT BUILT`.
+The compiler does not build `external` and gives the error `EXTERNAL NOT BUILT`.
 
 ### Statements
 
@@ -542,7 +645,7 @@ A program can be written on the host in am1 and transferred to the Zeus disk.
 Zeus has no am1, so the source stays on the host.
 `UsingAM1.md` describes the assembler.
 
-Four files nZeus's sources give an am1 program what it needs to assemble Zeus programs.
+Four files in Zeus's sources give an am1 program what it needs to assemble Zeus programs.
 
 | File | What it gives |
 |---|---|
@@ -581,7 +684,7 @@ done,
     ZCTHOR
     jmp done
 
-msg,                            // "hello" and a return, six characterss, three a word
+msg,                            // "hello" and a return, six characters, three a word
     0312635; 0354073
 
 #define ZULEAN
@@ -606,14 +709,14 @@ ZD="/opt/pidp1-mods/STSS/zeusdisk -d /opt/pidp1-mods/bin/dsk1301"
 IMG=/opt/pidp1-mods/ibm1301m%d
 ```
 
-Assemble the program  giving `hello.rim`.
+Assemble the program giving `hello.rim`.
 
 ```sh
 /opt/pidp1-mods/bin/am1 -I$ZEUSSRC hello.am1
 ```
 
-Stop the emulator because it cannnot have the disk open while `zeusdisk` changes it.
-Then put the tape on the disk as the file HELLO with the charge number G100 and magic number 600.
+Stop the emulator because it cannot have the disk open while `zeusdisk` changes it.
+Put the tape on the disk as the file HELLO with the charge number G100 and magic number 600.
 
 ```sh
 $ZD put -m 600 $IMG G100 HELLO hello.rim
@@ -654,7 +757,7 @@ $ZD delete $IMG G100 HELLO
 ### An example that reads a text file
 
 This program counts the lines of the text file open on internal file 1.
-It uses `zeustext.am1`, which follows the pages and records of the file and prints one character at a time.
+It uses `zeustext.am1`, which reads the pages and records of the file and prints one character at a time.
 
 ```am1
 Lines for Zeus
@@ -764,7 +867,7 @@ No text on file 1
 ```
 
 Of the installed programs, LIST is the best next example, in `zeuslist.am1`.
-It asks questions, reads answers and types a text.
+It asks questions, reads answers and types a text file.
 
 ### The routines in zeusulib.am1
 
@@ -932,7 +1035,7 @@ Records are numbered from 1 and each holds 260 words.
 |---|---|---|
 | 722414 | open | Opens a file. The pointer is to six words, the internal file, the magic number, and the name |
 | 722514 | clos | Closes the internal file in IO |
-| 722214 | disk | Starts a transfer and continues. The pointer is to five words, the internal file, the operation, the buffer's address, the first record, and the number of records. Operation 0 seeks, 1 reads, and 2 writes. The buffer is in the program's 4K or in core five |
+| 722214 | disk | Starts a transfer and continues. The pointer is to five words, the internal file, the operation, the buffer's address, the first record, and the number of records. Operation 0 seeks, 1 reads, and 2 writes. The buffer is in the program's 4K or in core 5 |
 | 732214 | ddsm | Starts a transfer as `disk` does and waits until it is done |
 | 721516 | finf | Fills in eight words about the internal file. They are its magic number, name, state, and number of records. The state is 570000 when it can be written, 170000 when it is locked, and 0 when none is open |
 | 722416 | make | Creates a file. The pointer is to five words, the first for the magic number that comes back and four for the name. The first is 777777 when the file was refused |
@@ -1018,15 +1121,15 @@ A bit that is read comes back in IO.
 
 ### More core and the drum
 
-Core five is one 4K bank that a program can share with other users.
+Core 5 is one 4K bank that a program can share with other users.
 
 | Code | Name | What it does |
 |---|---|---|
 | 724074 | eem | Turns extend mode on |
 | 720074 | lem | Turns extend mode off |
-| 724116 | creq | Asks for core five, 50000 to 57777, and skips when it is given. IO is -0 for the program alone, or a pointer to a list of users, the caller among them, that ends in -0 |
-| 724216 | crel | Releases core five when IO is -0, or drops the users in the list at the pointer |
-| 724316 | cwho | Returns in IO the user who asked for core five, -0 when it is free |
+| 724116 | creq | Asks for core 5, 50000 to 57777, and skips when it is given. IO is -0 for the program alone, or a pointer to a list of users, the caller among them, that ends in -0 |
+| 724216 | crel | Releases core 5 when IO is -0, or drops the users in the list at the pointer |
+| 724316 | cwho | Returns in IO the user who asked for core 5, -0 when it is free |
 | 721414 | drum | Makes a drum transfer. The pointer is to three words, the IO values of `dia`, `dwc`, and `dcl`, with the core address in 40000 to 47777. Any track can be read, but only the program's own written |
 | 723014 | bare | Reads the disk outside the file system. The pointer is to five words, the module, the track, the record, the address, and the count. Returns IO 0, or 5 when the read failed |
 

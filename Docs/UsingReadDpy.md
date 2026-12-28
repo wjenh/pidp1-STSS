@@ -1,5 +1,9 @@
 # Using readdpy
 
+This is version 1.0\
+Edit date 28-Dec-2026\
+Initial version.
+
 Readdpy is a Philco READ display console for the Stanford PDP-1D STSS system, shown in a window.
 
 It connects to the emulator's Philco READ system, claims one console, and draws what is sent.\

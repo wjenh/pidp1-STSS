@@ -11,12 +11,13 @@
 # where:
 # install   - builds zeusdisk and copies it to /opt/pidp1-mods/STSS, and unpacks the
 #             disk images into /opt/pidp1-mods/ibm1301m0 and ibm1301m1.
+#             Disk images are also copied into /opt/pidp1-mods/Disk as STSS0 and STSS1.
 #             If /opt/pidp1-mods has a pdp23drum, it is copied to STSS as
 #             pdp23drum.bak before it is overwritten.
 #             If /opt/pidp1-mods has a ibm1301m0 or m1, it is copied to STSS as
 #             ibm1301m0.bak or ibm1301m1.bak before it is overwritten.
 #             It also installs the readdpy files into /opt/pidp1-mods/Tools/Readdpy
-#             and runs its 'make install', if readdpy is not there and SDL3 is.
+#             and runs its 'make install' if readdpy is not there and SDL3 is.
 #             zeussys.rim is also copied to STSS, and is the rim to load to start the system.
 # newdisks  - unpacks the prebuilt disk images again.
 #             This will lose anything already on the disk, but as for install, a copy is made first.
@@ -91,8 +92,10 @@ make_disks() {
     local m
     for m in 0 1; do
         gzip -dc "$KIT/prebuilt/ibm1301m$m.gz" > "$OPT/ibm1301m$m"
+        gzip -dc "$KIT/prebuilt/ibm1301m$m.gz" > "$OPT/Disk/STSS$m"
     done
     echo "== new disk images installed in $OPT: accounts GUEST G100 and STAFF S965, and the text file 500 SAMPLE"
+    echo "== copies also installed in $OPT/Disk as STSS0 and STSS1"
 }
 
 # Installs readdpy when it is not there already.
