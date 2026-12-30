@@ -1,8 +1,8 @@
 # Using Zeus
 
-This is version 1.1\
-Edit date 28-Dec-2026\
-Add @LEQ and @GEQ
+This is version 1.2\
+Edit date 30-Dec-2026\
+Give credit where credit is due.
 
 Zeus is the time-sharing system that ran on Stanford's PDP-1D, recreated on the pidp1-mods emulator.
 Up to twenty people can the machine simultaneously, eight on simulated teletypes and
@@ -29,6 +29,10 @@ However, the differences should be minor, Zeus was the documented and cleaned-up
 
 The main document is Stanford Time-Sharing Project Memo 39, the THOR User's Manual, August 1966,
 cited below as M39 by page.
+
+A great deal of thanks goes to Paul McJones for providing both the original Thor user manual and the
+original Tolliver TVEDIT sources, they were invaluable.\
+They came from estate of John Allen, given to him personally by John's widow Ruth Davis.
 
 The display consoles follow Philco's READ Theory and Operation, February 1965.
 

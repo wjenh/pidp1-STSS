@@ -16,6 +16,10 @@ Zeus is built only inside it and everything the install puts in place goes in /o
 
 The system tape and the disk images are prebuilt so nothing needs to be assembled first.
 
+A great deal of thanks goes to Paul McJones for providing both the original Thor user manual and the
+original Tolliver TVEDIT sources, they were invaluable.\
+They came from estate of John Allen, given to him personally by John's widow Ruth Davis.
+
 ## Checking it out
 
 git clone --depth 1 https://github.com/wjenh/pidp1-STSS.git
@@ -34,7 +38,7 @@ git clone --depth 1 https://github.com/wjenh/pidp1-STSS.git
 | Docs | The manuals |
 
 The disk images have the accounts GUEST, charge number G100, and STAFF, S965,
-the installed programs, and three text files owned by GUEST.
+the installed programs, and four text files owned by GUEST.
 `UsingZeusPrograms.md` lists the available programs.
 
 The manuals are in Docs.
@@ -47,6 +51,7 @@ The manuals are in Docs.
 | UsingZeusHostTools.md | zeuskit.sh, zeusdisk, the other host tools, and building Zeus |
 | UsingReadDpy.md | The READ display client |
 | UsingPhilcoREAD.md | The emulator's Philco READ display system |
+| BuildingSTSSonSTSS.md | How to rebuild STSS using itself and its PASS assembler from a login |
 
 The pidp1-mods documents *UsingIBM1301Disk.md* and *UsingTheConfigFile.md* are also relevant.
 
