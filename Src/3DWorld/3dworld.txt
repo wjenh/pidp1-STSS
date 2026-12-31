@@ -1,0 +1,2210 @@
+<< 3DWORLD, a flight simulator for a Philco READ display console
+<< Stanford University, PDP-1 time-sharing system, 1966
+<<
+<< The lines that start with two angle brackets, as these do, were added
+<< in December 2026 to describe the program. Every other line is the 1966
+<< text, with its spelling. Remove the added lines and the 1966 text is
+<< left. The page lines mark the pages of the original tape.
+<<
+<< HOW THE PROGRAM IS LAID OUT
+<<   page 1-2     storage, and the numbers that describe the aircraft
+<<   page 3-4     sine and cosine
+<<   page 5-16    the plot library, which draws lines on the console
+<<   page 17-19   disp3, one point of the world to the screen
+<<   page 20      nacs, the sine and cosine of an angle of any size
+<<   page 21      the start
+<<   page 22-42   the main loop, one lap for each picture
+<<   page 43-45   the tables for the controls
+<<   page 46-49   matrix and square root routines
+<<   page 51-52   the world, as a table of points
+<<
+<< ONE LAP OF THE MAIN LOOP
+<<   1. Show the picture made in the last lap (page 22).
+<<   2. Take every key waiting and set the controls (pages 24-25).
+<<   3. Work out the forces on the aircraft (pages 26-28).
+<<   4. Move the aircraft (page 29).
+<<   5. Turn the aircraft (pages 30 and 39-41).
+<<   6. Draw the window and the instruments (pages 31-38).
+<<   7. Draw the points of the world in view (page 42).
+<<   8. Wait until about a second has passed (page 42).
+<<
+<< READING THE LANGUAGE
+<< The assembler is PASS. Its forms used here are these.
+<<   <        starts a comment. COMMENT starts one that ends at a semicolon.
+<<   raised dot   as an address, this location. In a name, a letter.
+<<   [n       a literal, the address of a word holding n.
+<<   a b      two terms with only a space between them are added.
+<<   $D       makes the next number decimal. Every other number is octal.
+<<   there exists, before a name, makes the name a variable.
+<<   up arrow, before a name, makes the name known outside its block.
+<<   left arrow   gives a name a value, or defines a macro.
+<< Upper and lower case letters are the same, and six characters of a
+<< name count.
+<<
+<< THE COORDINATES
+<< In the world x is to the right, y is up and z is straight ahead, as
+<< seen at the start. In the ship u is to the right, v is up and w is
+<< ahead. The observer is the pilot, and is also the aircraft.
+<<
+<< THE NUMBERS
+<< A word is a sign and 17 bits. MUL and DIV treat a word as a fraction,
+<< so 377777 is just under 1 and 200000 is a half. A product of two whole
+<< numbers therefore comes out divided by 400000 octal, and the shifts
+<< after many of the multiplies bring the result back to a useful size.
+<<
+BEGIN
+
+BEGIN
+<< Three 3 by 3 matrices of nine words each.
+<< The raised dot of their names is written as a period here.
+<<   .T    turns world directions into ship directions
+<<   .DT   the turn made in one lap
+<<   .T1   working space
+<< Every matrix here holds half of each true value, since a word cannot
+<< hold 1. An unturned aircraft has 177777, a half, down the diagonal.
+ Array ·DT,·T,·T1($D9)
+<< Q makes a macro named for its argument, so that T{row,column} is the
+<< address of one element of .T, and DT and T1 work the same way.
+q←{Z}≤Z←{x,y}≤·&z+3×x+y-4≥;≥
+Q{DT};Q{T};Q{T1}
+
+<< x, y and z are the point being worked on. absmag is its brightness.
+Integer x,y,z,absmag
+
+<< ox, oy and oz are where the aircraft is. oy is its altitude.
+integer ox,oy,oz;
+        comment coords of observer;
+
+<< ra, pa and ya are the roll, pitch and yaw made in this lap alone. The
+<< direction the aircraft points in is kept in .T, not in these.
+integer ra,pa,ya;
+
+        comment x→y, y→z, x→z, oritentation of observer
+        ;
+
+<< These are kept at 1/16 of the scale the instruments show.
+integer wxv,wyv,wzv;
+        comment x,y,z vel of observer in world coords ;
+
+integer asx,asy,asz;            < acceleration in ship coords
+
+integer snra, snpa, snya;       < sin of above
+
+integer csra, cspa, csya;       < cos of above
+
+<< The screen runs from -777 to 777 each way. The bottom 200 is the panel.
+hip = 200       < height of instrument panel
+
+<< hip/2+hof/2 is 340, the height on the screen of straight ahead.
+hof = 500       < height of ofset of line of view
+
+<< Not used. 311040 is two pi, with a radian as 40000.
+pi=311040/2;
+
+<< Clears the overflow flag, by testing it with the other skips.
+clo=sma∨spa∨szo∨i
+
+<< Location 0 is the start.
+org 0
+
+        jmp trats
+<< 936 decimal, since 1000 is decimal and 100 is octal.
+ts:     $d 1000-100     < time step in ms
+
+        p                       < pointer to patch space
+
+----- page 2 -----
+<< Change these to make a different aircraft. 377777 is a coefficient of
+<< just under 1. maxpwr is the thrust at full throttle. m is twice the pull
+<< of gravity, since .T holds halves, so the greatest thrust just equals
+<< the aircraft's weight.
+< parameters of plane
+
+cdz:    377777          < coeff of drag in z
+cdx:    377777          < drag in x
+cdy:    377777          < drag in y
+cly:    377777          < coeff of lift
+lmax:   100000          < max lift, kinda
+ll:     100000          < level lift, same scale as lmax
+m:      2000                    < mass of plane
+maxpwr: 1000                    < max engine power
+
+
+----- page 3 -----
+
+BEGIN   <SIN AND COS ROUTINES -- FIXED PT·
+
+<sine-cosine subroutine Adams associates
+<calling sequence= number in AC, jda sin or jda cos·
+<NOTA BENE:
+<Argument must be between plus and minus 2π,
+<with binary point to right of bit 3·
+<Answer has binary point to right of bit 0·  Time = 2·35 ms·
+
+<Translated to THOR! format 14 Feb· 1966; D·Poole·
+
+Comment    To use with the floating pt· package, use following
+        code:
+
+        jda fix <Convert to fixed pt·
+        scl 777 <Put binary pt· after bit 3·
+        scl 37
+        jda  sin        < --- or cos·
+        cli
+        jda floatf      <Reconvert to floating pt·
+
+;;
+
+
+mult=mul;       2s=3; 3s=7
+
+↑cos:   0
+        dap csx
+        lac [62210
+        add cos
+        dac sin
+        jmp ·+4
+
+<< sin and cos take the angle in AC, with a radian as 40000. The argument
+<< word, which JDA fills, is also the working storage. The angle is brought
+<< to within a quarter turn, and the sine is then a polynomial in the
+<< square of the angle. The nested multiplies and adds below are that
+<< polynomial.
+↑sin:   0
+        dap csx
+        lac sin
+        spa
+si1:    add [311040
+        sub [62210
+        sma
+        jmp si2
+        add [62210
+
+----- page 4 -----
+
+si3:    ral 2s
+        mult [242763
+        dac sin
+        mult sin
+        dac cos
+        mult [756103
+        add [121312
+        mult cos
+        add [532511
+        mult cos
+        add [144417
+        mult sin
+        scl 3s
+        dac cos
+        xor sin
+        sma
+        jmp csx-1
+        lac [377777
+        lio sin
+        spi
+        cma
+        jmp csx
+
+        lac cos
+csx:    jmp ·
+
+si2:    cma
+        add [62210
+        sma
+        jmp si3
+        add [62210
+        spa
+        jmp ·+3
+        sub [62210
+        jmp si3
+
+        sub [62210
+        jmp si1
+
+END   <HEERE ENDETH SINE AND COSINE·
+
+
+----- page 5 -----
+Comment
+                PLOT ROUTINES 18 Dec 65 srr
+
+visible symbols: plt, prs
+276 words program
+30 words constants
+;
+
+< generates vectors for philco displays
+< call:
+<   x in ac
+<   y in io
+<   jda plt
+<   law <pen>   where <pen> is the "pen" or line type code
+<   (return)
+
+< "pen" codes are×
+<   0,1  same as last call
+<   2    pen down- - visible line
+<   3    pen up - - no line
+<   4    dashed line (length of dash is in pld)
+<   5    dotted lines (distance between dots in pld)
+<   6   plot point only
+<   7  unused - same as 2 currently
+
+< negative pen codes have the same effect as their positive
+<  counterparts, except that the origin of the coordinate
+<  system is set to (x,y)·
+
+<  the coordinates are integers·  1 is the smallest amount of
+<  motion visible, and the largest  useable coordinates
+< are + or - 777·
+
+comment
+        To initialize buffer, etc· and to clear display
+do:
+        jsp prs < plot reset subroutine
+        (return)
+
+        History: written in the dark ages of ODIN,
+        added to library Dec 65 by S· R· Russell
+;
+
+<< 1s to 9s are shift counts, n ones for a shift of n places.
+----- page 6 -----
+1s=1;2s=3;3s=7;4s=17;5s=37;6s=77;7s=177;8s=377;9s=777
+swm = iot 46;sim = iot 346
+BEGIN
+
+<< The three entries to the plotter. plot3 moves without drawing, plot2
+<< draws a line, and plt takes the pen code after the call. Each takes x in
+<< AC and y in IO, from the center of the screen. The comments on plot3 and
+<< plot2 are exchanged. Pen code 3, plot3's, is the invisible one.
+< plot visible line
+
+↑plot3: 0
+        dap pp5
+        law [law 3
+        dap ppp
+        lac plot3
+        dac plt
+        jmp plott1
+
+< plot invisible line
+
+↑plot2: 0
+        dap pp5
+        law [law 2
+        dap ppp
+        lac plot2
+        dac plt
+        jmp plott1
+
+< plot
+
+↑plt:   0               <x
+        dap pp5
+        dap ppp
+        idx pp5
+plott1: dio ∃pny        < new y coord
+        jsp psv         < set to vector mode
+
+<< A Philco vector moves at most 177 each way, so a longer line is made of
+<< several. pmc is the longer of the two distances, and decides how many.
+< calculate actual line, and max coord· chg·
+
+        lac plt         < new x coord to ac
+        sub ∃↑plx       < old x coord
+        dac ∃pdx        < delta x
+        lac ∃pny        < new y coord
+        sub ∃↑ply       < last y coord
+        dac ∃pdy        < delta y
+
+----- page 7 -----
+< compute max coord difference
+
+        spa             < abs(delta y)
+        cma
+        dac ∃ppt
+        lac ∃pdx        < abs ( delta x )
+        spa
+        cma
+        sub ∃ppt        < max
+        sma
+        jmp pp1
+        lac ∃ppt
+        jmp pp2
+pp1:    add ∃ppt
+pp2:    dac ∃pmc        < max coord change
+
+< switch on line type
+
+ppp:    xct ·           < pen parameter from call to ac
+        spa             < abs (pen)
+        cma
+        sub [2          < <2
+        spa
+        jmp pp3         < yes, use old type
+        add [2
+        dac ∃pap        < abs(pen)
+        dzm ∃pv4        < mode flipper for dashed lines
+pp3:    lac ∃pap
+        and [7
+        add [psw
+        dap · 1
+        jmp ·
+
+< pen code switch
+
+psw:    jmp pdn < error, make visible
+        jmp pdn         < "
+        jmp pdn         < visible line
+        jmp pup         < invisible line
+        jmp pda         < dashed line
+        jmp pdt         < dotted line
+        jmp pup         < point plot only
+        jmp pdn         < usused
+
+----- page 8 -----
+<< Vector types are 0 for a line, 1 for a dot at the end and 2 for a move.
+< dotted lines
+
+pdt:    law 1
+        jmp pl1
+
+< dashed lines
+
+pda:    law 2
+        dac ∃pv4        < vector type flipper for  dashes
+        law 2
+pl1:    dac ∃pvt
+        lac ∃pmc        < calc no of vectors for dotted and
+        scr 9s          < dashed lines
+        scr 8s
+        div pld
+        hlt             < program trouble
+        sar 1s
+        sal 1s          < make no of vectors odd so that
+                                < dashed
+        add [1          < lines begin and end with visible
+        jmp pl3 < lines
+
+< invisible lines
+
+pup:    law 2
+        jmp pl2
+
+< visible lines
+
+pdn:    cla
+pl2:    dac ∃pvt
+        lac ∃pmc        < calc no of vectors for visible or
+                        < invisible
+        scr 9s          < lines
+        scr 8s
+        div [177
+        hlt
+        add [1
+pl3:    dac ∃pnv
+
+<< One pass of this loop makes one vector. pcv divides what is left of the
+<< line by the vectors left, so rounding never builds up.
+----- page 9 -----
+
+< generate vectors for philco finally
+
+        lac ∃pdx
+        jda pcv < compute new vector
+        dac ∃pdx
+        dio ∃pix
+        lac ∃pdy
+        jda pcv < compute new y components
+        dac ∃pdy
+        dio ∃piy
+
+----- page 10 -----
+<< The Philco word has the type in bits 0-1, then x and y, each a sign and
+<< seven bits. READ wants a sign and a size, and the PDP-1's negative
+<< numbers are complements, so the size of a negative one is complemented.
+< assemble vector into philco format
+
+        lai
+        spa             < make sigh magnitude
+        xor [177
+        rcr 8s
+        lac ∃pix
+        spa             < make sign magnitude
+        xor [177
+        rcr 8s
+        law 1
+        sas ∃pnv
+        jmp plott2
+<< Pen code 6 draws only a dot at the end. disp3 plots the world with it.
+        xct ppp
+        sas [6
+        jmp plott2
+        law 1
+        jmp plott3
+
+plott2: lac ∃pvt
+        xor ∃pv4
+        dac ∃pvt
+plott3: rcr 2s
+        jsp ppw < put philco word in buffer
+
+< end of vector calculation
+
+        law i 1
+        add ∃pnv        < reduce count of vectors to produce
+        sza
+        jmp pl3 < go make another
+
+< done, reset origin or update current position
+
+        xct ppp < get pen code
+        sma
+        jmp pp4
+        dzm ∃plx        < reset origin to current position
+        dzm ∃ply
+        jmp pp5
+
+< update current position
+
+pp4:    lac plt
+        dac ∃plx
+        lac ∃pny
+        dac ∃ply
+pp5:    jmp ·           < exit
+
+----- page 11 -----
+< subroutine to compute philco vector
+< call :
+<   lac pdx  (component of vector remaining to be generated)
+<   jda pcv
+<   dac pdx  ( new component of vector remaining )
+<   dio pix  ( component of philco vector to be generated )
+
+pcv:    0
+        dap pcr
+        lac ∃pnv        < divide with rounding
+        sar 1s          < the component remaining to be
+                                < generated
+        lio pcv
+        spi
+        cma
+        add pcv
+        scr 9s
+        scr 8s
+        div ∃pnv        < by the number of vectors yet to be
+                        < generated
+        hlt             < plot routines confused
+        lia             < exit with result in io
+        cma
+        add pcv < and new component remaining in ac
+pcr:    jmp ·
+
+pld:    40      < length of dashed lines
+
+----- page 12 -----
+<< A control word puts the console in character or vector mode. It is sent
+<< only when the mode changes.
+< philco buffer loading routines for ODIN srr 14 nov 64
+
+< call: jsp psv to set to vector mode
+<   jsp pst to set to typewriter mode
+
+pst:    lio [747610     < philco ctl wd to set typewriter
+                                < mode only
+        jmp ps1
+
+psv:    lio [747614     < philco ctl wd to set vector mode
+                                < only
+ps1:    dap psr
+        lai
+        sad ∃pcm        < new mode same as current one?
+        jmp psr < yes don't bother with ctl word
+        dac ∃pcm        < no note, and put in buffer
+        jsp ppw < put ctl word in buffer
+psr:    jmp ·
+
+----- page 13 -----
+<< This entire page is a comment, from its first word to the semicolon at
+<< the end. It is the older way, storing each word directly in the
+<< console's buffer. The next page replaces it.
+
+comment
+
+< put philco word
+< call∂
+<  word in io
+<  jsp ppw
+
+ppw:    dap ppr
+        lac pbl
+        sad pbe < end of philco buffer
+        jmp ppr < if end, don't do anything
+<       eem             < to get to ODIN
+        dio i pbl       < core 3 buffers
+<       lem             < get out quick
+        idx pbl < fix pointer
+        sub pbb < beginning of buffer
+<       lia             < tell ODIN about new word
+<       swm
+ppr:    jmp ·
+
+< philco reset
+< call∂
+<    jsp prs
+<    return
+< resets all the buffer pointers, etc
+
+↑prs:   dap prr
+        lac pbb < beginning of buffer
+        dac pbl < current location pointer
+        dzm ∃pcm        < set current mode undefined
+        cli∨cla
+        swm             < reset THOR
+        lio pbb
+        sim             < some more
+        cli∨cla < reset to center of screen
+        jda pps
+prr:    jmp ·
+
+;
+
+----- page 14 -----
+<< The picture is built in pbbb, in the program, and moved to the console
+<< in one block transfer. The console never shows a half-built picture for
+<< longer than the transfer takes. 507 words is the longest picture, and
+<< ppw drops anything past it.
+lpb = 507;
+
+array pbbb(lpb);
+
+pbb:    30000           < philco buffer beginning
+<pbl:   0               < philco buffer location for next word
+pbe:    30000+lpb               < philco buffer end
+
+< buffered block transfer ppw and prs
+
+<< pin starts an empty picture without sending one.
+↑pin:   dap prr
+        jmp pic
+
+<< ppw adds the word in IO to the picture. pbl is both the instruction that
+<< stores the word and the pointer to the next one.
+↑ppw:   dap ppr
+        lac pbl
+        sad [dio pbbb lpb
+        jmp ppr
+pbl:    dio ·
+        idx pbl
+ppr:    jmp ·
+
+<< prs sends the picture that is finished and starts the next. IOT 317,
+<< BKTR, moves the block. SIM and SWM then tell the system where in the
+<< console's buffer to start and how many words to show.
+↑prs:   dap prr
+        lac pbl
+        sub [dio pbbb
+        dac blktr 2
+        sza i
+        jmp pic
+        lio [blktr
+        iot 317
+        cla
+        lio pbb
+        sim
+        lio blktr 2
+        swm
+pic:    law pbbb
+        dap pbl
+        cla∨cli
+        jda pps
+prr:    jmp ·
+
+<< From, to and count. The first two are extended addresses made of
+<< instruction names. IOR is 40000, the program's bank, and AND I is 30000,
+<< the console's buffer.
+< block xfr params
+
+blktr:  ior pbbb
+        and i
+        0
+
+----- page 15 -----
+<   philco position spot
+<   has the same effect as a call on plot with the pen up
+<   but uses a philco type II vector control word
+<   which may save space, and may be what you want·
+<   It should be used on immediately after reseting the
+<   buffer,
+<   in any case, but not otherwise unless you know you
+<   need it·
+
+<  call∂
+<     x in ac, y in io
+<     jda pps
+<     return
+
+<< A type 2 word jumps to a place on the screen, in steps of 20. It is
+<< called only for the center, 0, which hides a slip. Both halves of the
+<< place are stored in phy, and phx, read below, is never set.
+pps:    0
+        dap pxr
+        dio ∃py2
+        lai
+        sar 4s          < remove 4 low order bits
+        sal 4s
+        dac ∃phy        < high order part for type 2 word
+        lac ∃py2        < remove 4 low order bits of x
+        sar 4s
+        sal 4s
+        dac ∃phy
+        law 2           < assemble type 2 word
+        rcr 2s
+        lac ∃phy
+        dac ∃ply        < set plot to new coords
+        sar 4s
+        scr 6s
+        law 1
+        rcr 1s
+        lac ∃phx
+        dac ∃plx
+        sar 4s
+        scr 6s
+        law 6
+        rcr 3s
+        jsp ppw < put position word in buffer
+
+----- page 16 -----
+        lac pps < get plot to make v1 word
+        lio ∃py2
+        jda plt
+        law i 3 < and reset origin
+pxr:    jmp ·
+
+END
+
+< of PLOT ROUTINES
+
+
+----- page 17 -----
+<< disp3 takes the point x, y, z of the world, turns it into ship
+<< coordinates u, v, w, and plots it if it can be seen. amul uses the same
+<< code only to turn a direction, with no position to subtract and nothing
+<< to plot. Flag 1 tells the two apart.
+BEGIN
+        comment
+        disp3 , a program to call plot after transfroming
+        a point from the world to the observer
+        or something like that
+        ;
+
+        integer ↑u,↑v,↑w,hw,apmag;
+                comment coords of object in observer system,
+                        hw is w/2 for tests, apmag is apparant
+                        magnitude of object
+                ;
+
+        global hip,hof,·T,T
+
+tm ← ·T
+
+↑amul:  stf 1   <Entry to rotate only·
+        skp i
+↑disp3: clf 1   <Entry to translate and rotate·
+        dap ret
+        szf 1
+        jmp foo1
+        lac x   <Translate to observer system·
+        sub ox
+        dac x
+        lac y
+        sub oy
+        dac y
+        lac z
+        sub oz
+        dac z
+<< w is how far ahead the point is.
+foo1:   clo             <Rotate to observer system·
+        lac T{3,1}      <T is the rotation matrix·
+        mul x
+        dac w
+        lac T{3,2}
+        mul y
+        add w
+        dac w
+        lac T{3,3}
+        mul z
+        add w
+        dac w
+szf 1
+jmp foo2
+        sub [20 <Point invisible if too close or
+        spa             < behind observer·
+        jmp invis
+        add [20
+        dac w
+        sar 1s
+        dac ∃uc
+<< The limits of the view. A point shows when u is less than half of w to
+<< either side, which makes the view 53 degrees wide, and when v is between
+<< vc2 below and vc1 above, the bottom and the top of the window.
+        lac w
+        mul [177700-hip×100-hof×100
+        dac ∃vc1
+        lac w
+        mul [177700-hip×100+hof×100
+        dac ∃vc2
+
+----- page 18 -----
+
+<< u is how far to the right.
+foo2:   lac T{1,1}
+        mul x
+        dac u
+        lac T{1,2}
+        mul y
+        add u
+        dac u
+        lac T{1,3}
+        mul z
+        add u
+        dac u
+szf 1
+jmp foo3
+        spa
+        cma
+        sub uc
+        sma
+        jmp invis
+
+<< v is how far up.
+foo3:   lac T{2,1}
+        mul x
+        dac v
+        lac T{2,2}
+        mul y
+        add v
+        dac v
+        lac T{2,3}
+        mul z
+        add v
+        dac v
+szo
+hlt             < overflow, matrix too big, or something
+                < anyway, can‘t happen
+szf 1
+jmp ret
+        spa
+        jmp fooo
+        sub vc1
+        sma
+        jmp invis
+        jmp fooo1
+
+fooo:   add vc2
+        spa
+        jmp invis
+
+fooo1:
+
+----- page 19 -----
+<< Perspective, which is a division by the distance. The fraction becomes a
+<< place on the screen, 1000 octal at the edge of the view.
+
+        lac u   <Transform from observer to
+        div w   < screen coordinates·
+        hlt
+        sar 7s  <Scale to an integer for plot·
+        dac u
+        lac v
+        div w
+        hlt
+        sar 7s
+        add [hip/2+hof/2
+        dac v
+
+        lac u
+        lio v
+        jda plt
+        law 6
+
+invis:
+ret:    jmp ·
+
+END     < of plot3
+
+----- page 20 -----
+<< The call is followed by the address of the angle. The angle is brought
+<< to within one turn and stored back.
+
+BEGIN
+        comment normalize angle and compute sin and cos
+        call:
+                jsp nacs
+                (loc of angle)
+                (return - sin in ac, cos in io)
+        ;
+
+↑nacs:  dap nacr
+        dap i1
+        idx nacr
+i1:     lac ·
+        dap i2
+        dap i3
+        dap i4
+i2:     lac ·
+        sma
+        sub [311040
+        spa
+        add [311040
+i3:     dac ·
+        jda cos
+        dac ∃t
+i4:     lac ·
+        jda sin
+        lio t
+nacr:   jmp ·
+
+END     < of nacs
+
+----- page 21 -----
+
+<< The start. The aircraft is at rest at 0,0,0, at the near end of the
+<< runway and midway between its edges, and faces along it.
+< main computation
+
+trats:  law 0
+        dac ox
+        law 0
+        dac oy
+        law 0
+        dac oz
+        dzm wxv
+        dzm wyv
+        dzm wzv
+        dzm ra
+        law 0
+        dac pa
+        law 0
+        dac ya
+<< Clears .T, then puts a half on its diagonal, so the aircraft is level.
+        law ·T
+        dap ·+1
+        dzm ·
+        idx ·-1
+        sas [dzm ·T+11
+        jmp ·-3
+        lac [177777
+        dac T{1,1}
+        dac T{2,2}
+        dac T{3,3}
+        jsp pin
+
+----- page 22 -----
+<< THE MAIN LOOP starts here. sox is the arm of the cross in the window.
+sox ← 14
+mlp:
+<< IOT 1514, TIME, gives the milliseconds of the current minute in IO.
+        iot 1514        <time for waiting at end
+        dio ∃lastim
+
+<< The picture sent is the one the last lap drew.
+        jsp prs < reset plot and xfr image to core 3
+
+
+----- page 23 -----
+
+< look at keyboard for a while
+
+comment  who put this mess here???
+BRIAN (Damn his dishonest code) TOLLIVER, that's who !!!
+;
+
+----- page 24 -----
+
+< look at keyboard for a while
+
+<< IOT 2014, STAT, gives the state of the program. Bit 6 is on when a key
+<< is waiting. IOT 714, READ, takes the key. The loop takes every key
+<< waiting before it goes on.
+kbl:    iot 2014
+        ral 77
+        sma
+        jmp nkb
+        iot 714
+        lai                     < fine, high-quality character
+        and [77
+<< The key's code finds its word in cmtbl. The word has the number of the
+<< control in its top five bits, 1 for pitch to 6 for throttle, and then a
+<< sign and a step of 1 or 0. A step of 0 centers that control. A word of 0
+<< is a key with no meaning, and centers every control.
+        add [cmtbl
+        dap · 1
+        lac ·
+        sza             < if zero, reset everything
+        jmp chg
+        dzm pr
+        dzm rr
+        dzm yr
+        dzm xv
+        dzm yv
+        dzm zv
+        law nst2
+        dac vs 1
+        dac vs 2
+        dac vs 3
+        dac vs 4
+        dac vs 5
+        dac vs 6
+        jmp nkb
+
+<< Splits the word, and builds the addresses of the control's state, its
+<< scale and its value into the instructions at sti, vsi and vval.
+chg:    cli
+        rcl 5s
+        spa
+        xor [377777
+        swp                     < var number in ac
+        sir 5s          < signed increment in io
+        add [vs
+        dap sti
+        add [vsc-vs
+        dap vsi
+        add [pr-1-vsc
+        dap vval
+        sni i
+        jmp st1         < go change state
+        law nst2                < reset to zero
+        jmp sti
+
+----- page 25 -----
+<< The state goes up or down one place and stays within the table sit.
+st1:    lai             < add increment to current state
+        add i sti       < and check bounds
+        spa
+        cla
+        sub [nst-1
+        sma
+        cla
+        add [nst-1
+sti:    dac ·   <state
+<< sit turns the state into a value. Its steps grow away from the middle,
+<< for fine control near zero.
+        add [sit        < numerical value
+        dap · 1
+        lac ·
+vsi:    mul ·   < scale of variable
+vval:   dac ·   < value of variable
+        jmp kbl < drain off buffer
+
+----- page 26 -----
+< move velocity into ship coords
+
+ascl = 5s       < shift from acc to vel
+vscl = 2s;      < scale for vel
+
+<< The aircraft's velocity in the world is turned into ship directions. u
+<< is then the slip to the right, v the climb through the wings and w the
+<< speed ahead. There is no wind, only the air the aircraft moves through.
+nkb:    lac wxv
+        sal ascl
+        dac x
+        lac wyv
+        sal ascl
+        dac y
+        lac wzv
+        sal ascl
+        dac z
+        jsp amul
+
+< ship velocities now in  u,v,w
+
+<< Forces along the ship's three directions follow. Each has a drag that
+<< goes as the cube of the speed, which keeps its sign. Each has its share
+<< of gravity, from the element of .T that tells how much that direction
+<< points up. The force ahead also has the engine.
+        lac u
+        dac ∃wndx
+        lac v
+        dac ∃wndy
+        lac w
+        dac ∃airspeed
+        mul w
+scl vscl
+scl vscl
+        dac ∃z2         < vel↑2
+        mul w           < vel↑3
+scl vscl
+        mul cdz         < coeff of drag
+        dac asz
+        lac zv          < throttle setting
+        mul maxpwr
+        sub asz         < -drag
+        dac asz
+        lac m           < mass
+        mul t{3,2}      < g component
+        cma
+        add asz
+        dac asz
+        dac z
+
+
+----- page 27 -----
+<< Lift. v/w is the slope of the air against the wings. Outside -100000 to
+<< 100000, a quarter either way, there is none, which is a stall. Inside,
+<< the lift is v/w plus ll, times the square of the speed. The DIV skips
+<< when it works, so the JMP after it is taken when w is too small.
+        lac v           < y comp of wind
+        scr 1s
+        div w           < z comp of wind
+        jmp nolift
+        dac ∃dbg1
+        sal 1s
+        lia
+        sub lmax
+        sma
+        jmp nolift
+        lai
+<< This line was taken out in 1966. With it the lift would fall, not rise,
+<< as the aircraft moves up through the air.
+<       cma
+        add ll
+        spa
+        jmp nolift
+        mul cly         < lift
+        mul z2
+        dac asy
+        dac ∃asp2
+        lac w
+        spa
+nolift: dzm asy         < no lift if flying backward
+<< The force up, through the wings.
+        lac v
+        mul v
+scl vscl
+scl vscl
+        mul v
+scl vscl
+        mul cdy
+        cma
+        add asy
+        dac asy
+        lac m
+        mul t{2,2}      < g
+        cma
+        add asy
+        dac asy
+        dac y
+
+
+----- page 28 -----
+<< The force to the right.
+        lac m
+        mul t{1,2}
+        cma
+        dac asx
+        lac u
+        mul u
+scl vscl
+scl vscl
+        mul u
+scl vscl
+        mul cdx
+        cma
+        add asx
+        dac asx
+        dac x
+
+<< Forces are accelerations here, since m is only the weight.
+        jsp trans               < move acceleration to world coords
+
+
+----- page 29 -----
+< now integrate vel in world coords
+< first get time since last integration
+
+<< The time of one lap is taken as a quarter, however long the lap took.
+<< The program was to measure it, and does not.
+        lac [077777
+        dac ∃eltime
+
+< acceleration now in u,v,w
+
+        lac u
+        mul eltime
+        add wxv
+        dac wxv
+        mul eltime
+        add ox
+        dac ox
+
+<< Up and down is the same, and then the ground is tested. Below 0 the
+<< altitude is made 0 and three quarters of the fall comes back as a rise.
+<< The aircraft bounces, and there is no crash.
+        lac v
+        mul eltime
+        add wyv
+        dac wyv
+        mul eltime
+        add oy
+        dac oy
+        sma
+        jmp yok
+        lac wyv
+        mul [-300000
+        dac wyv
+        dzm oy
+yok:
+        lac w
+        mul eltime
+        add wzv
+        dac wzv
+        mul eltime
+        add oz
+        dac oz
+
+<< The controls set rates. Each is multiplied by the time to give the angle
+<< turned in this lap.
+< compute angles
+
+        lac rr
+        mul eltime
+        dac ra
+        lac pr
+        mul eltime
+        dac pa
+        lac yr
+        mul eltime
+        dac ya
+
+----- page 30 -----
+<< The sines and cosines go to calcd on page 39, which builds .DT.
+< compute sin and cos and set up rotation matirx
+
+        jsp nacs        < roll angle x→y plane
+        ra
+        dac snra
+        dio csra
+        jsp nacs        < pitch angle y→z plane
+        pa
+        dac snpa
+        dio cspa
+        jsp nacs        < yaw angle x→z plane
+        ya
+        dac snya
+        dio csya
+        jmp calcd
+
+----- page 31 -----
+<< THE WINDOW AND THE INSTRUMENTS. This routine draws the cross, the frame
+<< and the panel, all with the plot routines. It runs to compr on page 37.
+compass: dap compr
+
+----- page 32 -----
+<< The cross, which marks straight ahead.
+        law sox < make x in center of window
+        lio [hip/2+hof/2
+        jda plot3
+        law i sox
+        lio [hip/2+hof/2
+        jda plot2
+        cla
+        lio [hip/2-sox+hof/2
+        jda plot3
+        cla
+        lio [hip/2+sox+hof/2
+        jda plot2
+
+<< The streamer, from the top of the cross. It trails to the side the
+<< aircraft slips toward, and down as the aircraft climbs.
+        lac wndy
+        cma
+        sar 6s
+        add [hip/2+sox+hof/2
+        lia
+        lac wndx
+        sar 6s
+        jda plot2               < streamer
+
+        law 777 < make window frame
+        lia
+        jda plot3
+        law 777
+        lio [-777+hip
+        jda plot2
+        law i 777
+        lio [-777+hip
+        jda plot2
+        law 777
+        lia
+        cma
+        jda plot2
+        law 777
+        lia
+        jda plot2
+
+
+----- page 33 -----
+<< The artificial horizon, at the left of the panel. tc3 moves the bar up
+<< or down with the pitch. tc1 and tc2 become the direction of the bar,
+<< from how the ship's right and up stand against the world's up, divided
+<< by their length so that the bar is always the same size.
+        lac t{3,2}      < artificial horiz
+        mul [-100
+        dac ∃tc3
+        lac t{2,2}
+        mul t{2,2}
+        scl 1
+        dac tc1
+        lac t{1,2}
+        mul t{1,2}
+        scl 1s
+        add tc1
+        jda sqrt
+        dac tc1
+        sza
+        jmp ·+3
+        cli∨cla
+        jmp zwrd2
+        lac t{2,2}
+        scr 1s
+        div tc1
+        hlt
+        dac tc2
+        lac t{1,2}
+        scr 1s
+        div tc1
+        hlt
+        dac tc1
+        lio tc2
+        sar 9s
+        sar 2s
+        sir 9s
+        sir 2s
+
+----- page 34 -----
+<< One end of the bar, then the other, opposite it.
+zwrd2:  dac tc1
+        cmi
+        dio tc2
+        add [-777+hip/2
+        add tc3
+        swp
+        add [-300
+        jda plot3
+        lac tc1
+        lio tc2
+        cma∨cmi
+        add [-777+hip/2
+        add tc3
+        swp
+        add [-300
+        jda plot2
+<< The two short marks at the sides do not move. They are the wings.
+        lio [-777+hip/2
+        law i 350
+        jda plot3
+        lio [-777+hip/2
+        law i 340
+        jda plot2
+<< A dot above the middle of the bar, to show which side is up.
+        lac tc2
+        lio tc1
+        cma
+        sir 2s
+        sar 2s
+        add [-777+hip/2
+        add tc3
+        swp
+        add [-300
+        dac tc2
+        dio tc1
+        jda plot3
+        lac tc2
+        lio tc1
+        jda plot2
+        law i 240
+        lio [-777+hip/2
+        jda plot3
+        law i 230
+        lio [-777+hip/2
+        jda plot2
+
+----- page 35 -----
+
+<< The compass, a hand that always points along the world's z, the way the
+<< runway runs. It is made the same way as the horizon bar.
+        lac t{3,1}              < compass
+        mul t{3,1}
+        scl 1s
+        dac tc1
+        lac t{3,3}
+        mul t{3,3}
+        scl 1s
+        add tc1
+        jda sqrt
+        dac tc1
+        sza
+        jmp ·+3
+        cli∨cla
+        jmp zwrd
+        lac t{3,1}
+        scr 1s
+        div tc1
+        hlt
+        dac tc2
+        lac t{3,3}
+        scr 1s
+        div ∃tc1
+        hlt
+        lio ∃tc2
+        sar 9s
+        sar 2s
+        sir 9s
+        sir 2s
+        cmi
+zwrd:   add [-777+hip/2
+        swp
+        add [500
+        jda plot3
+        lio [-777+hip/2
+        law 500
+        jda plot2
+
+----- page 36 -----
+
+<< The rate of turn, a hand that hangs straight down in level flight and
+<< swings to the side of the yaw. The yaw rate is held to 60000.
+        lac yr          < rate of turn
+        sal 2s
+        dac tc2
+        spa
+        cma
+        sub [60000
+        spa
+        jmp nochc
+        lio yr
+        lac [60000
+        spi
+        cma
+        dac tc2
+nochc:  jsp nacs
+        tc2
+        sar 9s
+        sar 3s
+        sir 3s
+        sir 9s
+        cmi∨cma
+        add [340
+        swp
+        add [-777+hip/2
+        swp
+        jda plot3
+        lio [-777+hip/2
+        law 340
+        jda plot2
+<< The short mark below the hand, where it points when there is no yaw.
+        law i 750
+        lia
+        law 340
+        jda plot3
+        law i 740
+        lia
+        law 340
+        jda plot2
+
+----- page 37 -----
+<< The numbers. At the left, top to bottom, are the slip to the right, the
+<< speed up through the wings and half the slope of the air. The one in the
+<< middle is the lift. At the right are the altitude, the rate of climb and
+<< the airspeed. All are decimal.
+        lio [-640
+        law i 777
+        jda plot3
+        lac wndx
+        jda nout
+
+        lio [-700
+        law i 777
+        jda plot3
+        lac wndy
+        jda nout
+
+        lio [-740
+        law i 777
+        jda plot3
+        lac ∃dbg1
+        jda nout
+
+        lio [-700
+        law i 100
+        jda plot3
+        lac asp2
+        jda nout
+
+        lio [-640
+        law 100
+        jda plot3
+        lac oy          < altimeter
+        jda nout
+
+        lio [-700               < rate of climb
+        law 100
+        jda plot3
+        lac wyv
+        jda nout
+
+        lio [-740
+        law 100
+        jda plot3
+        lac airspeed            < airspeed
+        jda nout
+compr:  jmp ·
+
+----- page 38 -----
+
+<< nout shows AC as a sign and six decimal digits at the place the plotter
+<< last moved to. DCH packs the characters three to a word in crs. The
+<< first, 72, is the lower case code. 747670 puts the console in character
+<< mode at size 3, and 747614 puts it back in vector mode.
+< number output
+
+nout:   0
+        dap nrt
+        lac plx
+        dac ∃nsx
+        array crs(3)
+        law crs
+        dac ∃crspt
+        law pot
+        dac ∃potpt
+        law 72
+        rar 77
+        dch i crspt
+        lac nout
+        sma
+        jmp numpos
+        cma
+        dac nout
+        law "  -
+        jmp ·+2
+numpos: cla
+        rar 77
+        dch i crspt
+        law i 5
+        dac ∃ispr
+nout1:  lio nout
+        cla
+        rcl 1
+        div i potpt
+        hlt
+        dio nout
+        add [10
+        rar 77
+        dch i crspt
+        idx potpt
+        isp ispr
+        jmp nout1
+        swp
+        add [10
+        rar 77
+        dch i crspt
+        lio [747670
+        jsp ppw
+        lio crs
+        jsp ppw
+        lio crs+1
+        jsp ppw
+        lio crs+2
+        jsp ppw
+        lio [747614
+        jsp ppw
+<< The console moved as it drew the characters. The plotter is told so.
+        law 200
+        add nsx
+        dac plx
+nrt:    jmp ·
+pot:    $d100000
+        $d10000
+        $d1000
+        $d100
+        $d10
+
+
+----- page 39 -----
+<< Builds .DT, the turn of this lap, from the three angles. It is roll,
+<< pitch and yaw done together, and each line ends by halving the value.
+
+comment calc matrix for world to ship rotation
+        stored row-wise starting at tm·
+        ;
+tm ← ·DT
+
+calcd:  lac snra        <a(1,1)
+        mul snpa
+        mul snya
+sar 1s
+        dac tm
+        lac csra
+        mul csya
+sar 1s
+        sub tm
+        dac tm
+
+        lac snra        < a(1,2)
+        mul cspa
+sar 1s
+        dac tm 1
+
+        lac csra        < a(1,3)
+        mul snya
+sar 1s
+        dac tm 2
+        lac snra
+        mul snpa
+        mul csya
+sar 1s
+        add tm 2
+        dac tm 2
+
+        lac snra        < a(2,1)
+        mul csya
+sar 1s
+        dac tm 3
+        lac csra
+        mul snpa
+        mul snya
+sar 1s
+        add tm 3
+        cma
+        dac tm 3
+
+        lac csra        < a(2,2)
+        mul cspa
+sar 1s
+        dac tm 4
+
+----- page 40 -----
+        lac snra        < a(2,3)
+        mul snya
+sar 1s
+        dac tm 5
+        lac csra
+        mul snpa
+        mul csya
+sar 1s
+        sub tm 5
+        dac tm 5
+
+        lac cspa        < a(3,1)
+        mul snya
+        cma
+sar 1s
+        dac tm 6
+
+        lac snpa        < a(3,2)
+        cma
+sar 1s
+        dac tm 7
+
+        lac cspa        < a(3,3)
+        mul csya
+sar 1s
+        dac tm 10
+
+
+----- page 41 -----
+
+<< .DT times .T is the new direction. It goes to .T1 and is copied to .T.
+        jsp mult
+        ·DT;1;3
+        ·T
+        ·T1
+
+        law ·t1
+        dap shove
+        law ·T
+        dap shove+1
+shove:  lac ·
+        dac ·
+        idx shove
+        idx shove+1
+        sas [dac T{3,4}
+        jmp shove
+<< Rounding slowly spoils .T, so gs makes its columns square again.
+        jsp gs
+
+
+----- page 42 -----
+
+<< The first line draws the panel. The world is a table of four words a
+<< point, x, y, z and brightness, from otb to fo. A brightness of 0 would
+<< hide a point, and no point has one.
+< now that observer is located, run through the world
+< showing him what he can see
+        jsp compas
+        law otb
+        dap olp
+olp:    lac ·   < x
+        dac x
+        idx olp
+        dap · 1
+        lac ·   < y
+        dac y
+        idx olp
+        dap · 1
+        lac ·   < z
+        dac z
+        idx olp
+        dap · 1
+        lac ·   < abs mag
+        dac absmag
+comment now make the object be a point, for now
+;
+        sza             < don display zero magintude
+        jsp disp3
+ndis:   idx olp
+        sas [lac fo
+        jmp olp
+
+< now wait for a civilized while
+
+<< If the lap took less than ts, IOT 316, STMR, starts a timer for what is
+<< left and 100 milliseconds more, and IOT 2114, WAIT, gives the machine to
+<< other users until the timer bit, bit 5, comes on. The minute can end
+<< during a lap, and the 60000 corrects for that.
+        iot 1514
+        lai
+        sub lastim
+        spa
+        add [$d 60000
+        sub tS
+        sma
+        jmp mlp
+        cma
+        add [$d 100
+        lia
+        iot 316
+        lio [i
+        iot 2114
+        jmp mlp
+
+
+----- page 43 -----
+<< Each table here has a word for each control, in the order nothing,
+<< pitch, roll, yaw, x, y and throttle.
+< misc arrays and tables for control
+
+<< The states, places in the table sit. nst2 is its middle, which is 0.
+vs:     repeat 7,       nst2
+
+< scale factors
+
+<< What each value is multiplied by.
+vsc:    1               < sink
+        377777  <pa
+        377777  <ra
+        377777  <ya
+        100000  <x
+        100000  <y
+        377777  <z
+
+< velocities
+
+<< The values the keys set. Nothing uses xv and yv.
+        0               < sink
+pr:     0               < pitch rate
+rr:     0               < roll rate
+yr:     0               < yaw rate
+xv:     0               < x vel
+yv:     0               < y vel
+zv:     0               < z vel
+
+
+----- page 44 -----
+<< A word for each of the 100 codes. ORG puts each one at the code of its
+<< key, which the string gives. The words with no key stay 0.
+< character meaning table
+
+cmtbl:
+begin
+c:
+
+< pitch
+
+org c+"  q;     20001
+org c+"  a;     20000
+org c+"  z;     30001
+
+< roll
+
+org c+"  e;     40001
+org c+"  d;     40000
+org c+"  c;     50001
+
+< yaw
+
+org c+"  w;     60001
+org c+"  s;     60000
+org c+"  x;     70001
+
+<< The X and Y keys work these two controls, but the program never uses
+<< them.
+< x
+
+org c+"  u;     100001
+org c+"  j;     100000
+org c+"  m;     110001
+
+< y
+
+org c+"  i;     120001
+org c+"  k;     120000
+org c+"  ,;     130001
+
+< z
+
+org c+"  o;     140001
+org c+"  l;     140000
+org c+"  ·;     150001
+
+org c+100
+
+end
+
+----- page 45 -----
+<< The 37 values, in decimal, of a control, from full one way through 0 to
+<< full the other.
+< sit state interpretation table
+
+sit:    -377777
+        -200000
+        -140000
+        -100000
+        -60000
+        -40000
+        -30000
+        -20000
+        -14000
+        -10000
+        -6000
+        -4000
+        -3000
+        -2000
+        -1400
+        -1000
+        -600
+        -400
+        0
+        400
+        600
+        1000
+        1400
+        2000
+        3000
+        4000
+        6000
+        10000
+        14000
+        20000
+        30000
+        40000
+        60000
+        100000
+        140000
+        200000
+        377777
+nst = ·-sit
+nst2=nst/2
+
+
+
+
+----- page 46 -----
+<< trans turns a direction from the ship to the world, the opposite of
+<< amul. It uses .T with its rows and columns exchanged.
+↑trans: BEGIN  a ← {x,y} ≤·T+3×(x-1)+y-1≥
+                        global x,y,z,·T,u,v,w
+        dap r
+        clo
+        lac x
+        mul a{1,1}
+        dac u
+        lac y
+        mul a{2,1}
+        add u
+        dac u
+        lac z
+        mul a{3,1}
+        add u
+        dac u
+
+        lac x
+        mul a{1,2}
+        dac v
+        lac y
+        mul a{2,2}
+        add v
+        dac v
+        lac z
+        mul a{3,2}
+        add v
+        dac v
+
+        lac x
+        mul a{1,3}
+        dac w
+        lac y
+        mul a{2,3}
+        add w
+        dac w
+        lac z
+        mul a{3,3}
+        add w
+        dac w
+        szo
+        hlt             < overflow , matrix scale bad
+r:      jmp ·
+
+
+END
+
+<< mult multiplies two matrices. The words after the call are the first
+<< matrix, the step along its row, the step to its next row, the second
+<< matrix and the result. Steps of 1 and 3 take the first as it is, and
+<< steps of 3 and 1 take it with rows and columns exchanged.
+
+----- page 47 -----
+
+↑mult:  BEGIN
+        dap r
+        lac i r
+        dap aptr
+        dac ∃saptr
+        idx r
+        lac i r
+        dap ∃ar
+        idx r
+        lac i r
+        dac ∃ac
+        idx r
+        lac i r
+        dap bptr
+        dap b
+        idx r
+        lac i r
+        dap tptr
+        idx r
+        law i $D9
+        dac ∃elcnt
+
+row: b: law ·
+        dap bptr
+
+col:    law i 3
+        dac ∃colcnt
+dot:
+        law i 3
+        dac ∃cnt
+        dzm ∃tmp
+aptr:   lac ·
+bptr:   mul ·
+        scl 1s
+        add tmp
+        dac tmp
+        isp cnt
+        skp i
+        jmp dot1
+        lac ar
+        add aptr
+        dap aptr
+        law 3
+        add bptr
+        dap bptr
+        jmp aptr
+
+dot1:   lac tmp
+tptr:   dac ·
+        idx tptr
+        isp elcnt
+        skp i
+r:      jmp ·
+        lac saptr
+        dap aptr
+        law i $D5
+        add bptr
+        dap bptr
+        isp colcnt
+        jmp dot
+
+        lac ac
+        add saptr
+        dap aptr
+        dap saptr
+        jmp row
+END
+
+----- page 48 -----
+
+<< sqrt gives the square root of half of AC. Its callers double their
+<< squares first. It improves a guess by averaging the guess with half of
+<< AC divided by the guess, in at most 7 steps, and stops when two guesses
+<< are the same.
+BEGIN   N ← $D8;
+
+↑sqrt:  0
+        dap r
+        law i n
+        dac ∃cnt
+        lac sqrt
+        jmp l2
+l:
+        lac sqrt
+        cli
+        scr 3
+        div x
+        lac [377777
+        add x1
+        sad x
+        jmp r
+l2:     dac ∃x
+        sar 1
+        dac ∃x1
+        isp cnt
+        jmp l
+        lac x
+r:      jmp ·
+
+END
+
+
+----- page 49 -----
+<< orth and norm keep .T a true rotation. orth takes from one column the
+<< part that lies along another. norm brings a column back to its proper
+<< length, and trusts it to be nearly right already.
+
+orth:   0
+BEGIN  s1: dap sr
+        lac i sr
+        dap v1
+        idx sr
+        lac i sr
+        dap v2
+        idx sr
+        law i 3
+        dac ∃cnt
+        lac orth
+v1:     mul ·   < v2 ← v2-k×v1
+        scl 1s  <Scaling·
+        cma
+v2:     add ·
+        dac i v2
+        law 3
+        add v1
+        dap v1
+        law 3
+        add v2
+        dap v2
+        isp cnt
+        jmp v1
+sr:     jmp ·
+
+↑norm: s2:      0       <law [k <k is a scalar close to 1·
+        dap s2r <jda norm
+        lac i s2r       <[v             <v is a col· of a 3×3 matrix·
+        dap v
+        idx s2r
+        lac i s2        <Take sqrt; sqrt(1+ε) = 1+ε/2;
+        sub [200000     <Scaled 1·
+        sar 1
+        add [200000
+        dac ∃tmp
+        law i 3
+        dac cnt
+v:      lac ·   < v ← v/sqrt(k)
+        scr 1s
+        div tmp
+        hlt
+        dac i v
+        law 3
+        add v
+        dap v
+        isp cnt
+        jmp v
+s2r:    jmp ·
+
+END
+
+↑gs:    dap gsrtn       <Gramm - Schmidt normalizes ·T;
+
+        jsp mult        <Mult· ·T on left by its transpose;
+        ·T;3;1  < the elements of the product are
+        ·T              < useful things·
+        ·T1
+
+        law T1{3,3}
+        jda norm        <Normalize col· 3·
+        T{1,3}
+
+        lac T1{1,3}     <Make col· 1 orth· to col· 3;
+        jda orth
+        T{1,3}
+        T{1,1}
+
+        law T1{1,1}     <Normalize col· 1·
+        jda norm
+        T{1,1}
+
+        lac T1{2,3}     <Make col· 2 orth· to col· 3;
+        jda orth
+        T{1,3}
+        T{1,2}
+
+        lac T1{2,1}     < ···also to col· 1;
+        jda orth
+        T{1,1}
+        T{1,2}
+
+        law T1{2,2}     <Norm· col· 2;
+        jda norm
+        T{1,2}
+
+gsrtn:  jmp ·
+
+
+----- page 50 -----
+END     <of program block·
+
+----- page 51 -----
+
+<< THE WORLD. Each point is four words. The macros below write them.
+<<   INIT   puts one point on the ground, and is where the next line starts
+<<   LINE   puts n points on the ground, evenly spaced, to x0,z0
+<<   3INIT and 3LINE do the same at any height
+<< The lines join up, since each starts where the last one ended.
+Comment  This here is the Universe;
+
+otb:
+BEGIN   <Bury the junk symbols···
+BEGIN
+BEGIN
+
+3LINE ← {n,x0,y0,z0} ≤ dx←(x0-x)/n;dy←(y0-y)/n
+         dz←(z0-z)/n
+        repeat n,‘x←x+dx;y←y+dy;z←z+dz;x;y;z;1';≥
+
+LINE ← {n,x0,z0} ≤y←0;3LINE{n,x0,0,z0}≥
+
+3INIT ← {x0,y0,z0} ≤x←x0;y←y0;z←z0;x;y;z;1;≥
+
+INIT ← {x,z} ≤ 3INIT{x,0,z} ≥
+
+<< The flagpole is to the left of the runway, 12 points high.
+Comment  Flagpole;
+px = -3000
+pz = 2400
+
+INIT{px,pz}             <Mast·
+3LINE{$D11,px,$D11×200,pz}
+
+3LINE{5,px,$D10×200,pz+600} <Pennant·
+3LINE{4,px,$D9×200,pz}
+
+INIT{px+300,pz-300}     <Base·
+LINE{3,px+300,pz+300}
+LINE{3,px-300,pz+300}
+LINE{3,px-300,pz-300}
+LINE{3,px+300,pz-300}
+
+<< The runway has an edge at each side and runs ahead from the start.
+Comment  Runway;
+        INIT{-500,0}
+        LINE{30,-500,27000}
+        INIT{500,0}
+        LINE{30,500,27000}
+
+<< A wedge to the right of the runway that widens and rises going away. Its
+<< low end is at tx,tz.
+Comment  Tetrahedron (?);
+
+tx ← 10000; tz ← 14000;
+tx;0;tz;1
+t ← 0; dt ← -20
+δ ← 4; α ← 12; ε ← -4;
+n ← 4
+repeat n,‘ t ← t+dt;tx+δ×t; 0;tz-α×t;1
+          tx-δ×t;0;tz-α×t;1;tx;ε×t;tz-α×t;1 '
+tx;0; z ← tz-n×α×dt;z;1
+dx←(n×δ×dt)/2;tx-dx;y ←(4×ε×dt)/2;y;z;1
+tx +dx;y;z;1
+
+
+----- page 52 -----
+<< The city is far to the left and ahead. dt is the length of a block.
+Comment Gotham City;
+
+α← -1; δ ← 2;
+cx ← -50000; cz ← 30000;
+ dt ← 2000;
+
+<First Ave·
+
+t ← -dt;
+repeat 4, t ← t+dt;cx+α×t;0;cz+δ×t;1
+
+        erx ← cx -α×dt; erz ← cz -δ×dt
+<Main Street
+t ←-3×dt; x ←cx-δ×dt; z ← cz+α×dt
+repeat 7,t ← t+dt;x+α×t;0;z+δ×t;1
+xx ← x+α×t; zz← z + δ×t;
+
+<Whiskey Gulch·
+π ←-3; λ ← 4;
+ddt ← dt
+t ← 0
+repeat 3,t ← t+ddt/2;rx ← xx+π×t;rx;0;rz←zz+λ×t;rz;1
+
+<Third Ave·
+x ← x - δ×dt;z ←z +α×dt
+t ←-2×dt;
+repeat 5,t ← t+dt; x+α×t;0;z + δ×t;1
+
+<< The highway leaves the end of Whiskey Gulch, runs far ahead, then around
+<< behind the start of the runway, and comes back to the city.
+Comment The Great Highway;
+
+
+INIT {rx,rz}
+n1 ← 10
+LINE{n1,-340000,377777}
+
+n2 ← 4;
+LINE{n2,-377777,-200000}
+
+n3 ← 12; x ← 377777
+LINE {n3,0,-100000}
+
+n4 ← 4
+LINE {n4,erx,erz}
+
+
+END
+END
+END
+
+<< fo marks the end of the world. The rest of the bank up to the variables
+<< is free, for patches.
+fo:
+
+p:      org · 100       < patch space
+
+symset 100,5000
+END
+!!
+end
+
+----- page 53 -----
+
+
+(end of text: codes 74 74, then blank tape)

@@ -27,7 +27,7 @@ SYSTEM=zeussys.am1 zeuscore.am1 zeusboot.am1 zeusintp.am1 zeuserr.am1 zeusice.am
 SHARED=zeus.ah zeusdisk.h zeusulib.am1 zeusuini.am1 zeusuend.am1 zeustext.am1
 PROGRAMS=zeusedit zeuspass zeusddt zeuscalc zeuswise zeustv zeusgogol zeuslist zeusmerge zeustxcopy \
     zeusparts zeuspatch zeussystape
-TEXTS=readdemo zeusacct 3dworld
+TEXTS=readdemo zeusacct 3DWorld/3dworld
 CONVERTED=zeuscalc zeuswise zeuslist zeusmerge zeustxcopy zeusedit zeusgogol zeusparts \
     zeuspatch zeussystape
 PASSBANKS=0 1 2 3 4 5 6 7
@@ -148,7 +148,7 @@ prebuilt: zeusdisk build/zeussys.rim $(TAPES)
 	$(ZD) put -m 706 $(IMAGE) SYS READDEMO build/readdemo.rim
 	$(ZD) put -t -m 502 $(IMAGE) G100 ACCT zeusacct.txt
 	$(ZD) put -m 702 $(IMAGE) SYS ACCT build/zeusacct.rim
-	$(ZD) put -t -m 503 $(IMAGE) G100 3DWORLD 3dworld.txt
+	$(ZD) put -t -m 503 $(IMAGE) G100 3DWORLD 3DWorld/3dworld.txt
 	$(ZD) put -m 708 $(IMAGE) SYS 3DWORLD build/3dworld.rim
 	gzip -9 -n -c build/ibm1301m0 > build/ibm1301m0.gz
 	gzip -9 -n -c build/ibm1301m1 > build/ibm1301m1.gz
